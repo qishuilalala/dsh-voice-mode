@@ -938,3 +938,20 @@ class AgentDefaultModelConfig extends Service {
 - **当前结论**：`✓ engines.dsh >=0.1.1-rc.2 <0.3.0-0 与矩阵自洽：现行 10 版 / 历史 28 版、区间内已发布 39 版全部有线级实证`。
 - **登记的唯一已知缺口**：`0.1.3` 线——上游只发布过 `0.1.3-alpha.2`，从未成为 latest/next；实测其 9 个注入锚点齐全、宿主 peer 为 cordis `^4.0.2`，技术上可补验（typecheck 映射 + 隔离核心冒烟），因无实际用户面而登记为「已声明未验证」。若要收编，路径已写在 `DECLARED_UNVERIFIED_LINES` 注释里。
 - **说明 R5 的粒度选择**：按 `major.minor`（小版本线）而非三段粒度判定上界。本项目对外声明的是**准入范围**（可宽于逐版实证，README/CONTEXT 有明示），逐版强制会让声明失去意义；而「跨到一条从没验证过的小版本线」是可执行的红线，正对应本次事故。
+
+## 34. 0.2.3-alpha.3 复核（2026-11-29，alpha 线小步跟进）
+
+- **发现途径**：`dsh upstream version check` 每日比对发现 `alpha` 由 `0.2.3-alpha.2` 前进到 **`0.2.3-alpha.3`**（`latest`/`next` 仍为 `0.2.2-rc.5`）。
+- **依赖面变化**：cordis peer 由 `~4.2.0-alpha.1` 上调为 **`~4.2.0-alpha.2`** → `typecheck-dual.sh` 按线细分为
+  `0.2.3-alpha.2 → 4.2.0-alpha.1`、`0.2.3-alpha.3 → 4.2.0-alpha.2`（保留旧映射，不合并成通配，避免下次仍靠猜）。
+- **四层结果**：
+
+| 层 | 0.2.3-alpha.3 |
+|---|---|
+| L1 锚点 | ✅ 8 项存在 + 1 项已登记例外（`settings-plugins` 在该线停发） |
+| L2 双 typecheck（host + client，cordis 4.2.0-alpha.2） | ✅ 全绿 |
+| L3 runtime 冒烟（隔离核心 `/tmp/dshcore/dsh-0-2-3-alpha-3`，端口 3170） | ✅ 全绿（mic、设置卡、写入 400/403、console 0 error） |
+| L4 真 LLM 闭环 | ⏸ 未在本版本单独跑（`npm run verify:l4` 走引擎直连，与宿主版本无关） |
+
+- **矩阵**：现行集保持 10 版（`0.2.3-alpha.2` → `0.2.3-alpha.3` 轮换，符合「每条线最新已验证版」）；历史全集 28 → **29 版**、核心冒烟 25 → **26**。CI typecheck 矩阵与 `check-anchors` 默认集同步。
+- **兼容声明**：`engines.dsh` 不变；对外「已验证至」更新为 **0.2.3-alpha.3**。本轮无产品代码变更，**不发版**。

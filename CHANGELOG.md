@@ -9,6 +9,10 @@
 
 ### 维护
 
+- 覆盖 dsh **0.2.3-alpha.3**：cordis peer 由 `~4.2.0-alpha.1` 上调至 `~4.2.0-alpha.2`，映射按小版本细分保留旧值；锚点 8 + 1 已登记例外、双 typecheck、隔离核心 runtime 冒烟全绿。现行集保持 10 版（alpha.2→alpha.3 轮换）、历史全集 28→29 版、核心冒烟 25→26。实证见 `docs/compat-contract.md` §34。本轮无产品代码变更，不发版。
+
+### 维护
+
 - 新增 DSH Store 上架状态跟进工具（`npm run check:store`）：拉取商店 catalog 条目的权威 JSON，与仓库内基线快照比对，逐条列出阻断原因的新增/消失，并判断「商店检查的 commit 是否落后本地 HEAD」以区分未复检与复检仍不合规。机制、已修项与判据见 `docs/qa/dsh-store-submission.md`；不纳入 CI 必过项（依赖第三方定时产物）。
 
 ### 修复
