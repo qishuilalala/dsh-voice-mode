@@ -9,6 +9,8 @@
 
 ### 修复
 
+- 朗读补投/挂起恢复补**不依赖定时器**的推进路径：后台标签页会把 `setTimeout` 节流到分钟级，此前 hold 缓冲补投与 AudioContext 恢复都依赖定时器（真机表现仍是「这一句要等到下一轮/切回页面才响」）。现改为：① 任何**后续帧到达**时若 hold 已过期，先同步补投缓冲（保持句序）再处理新帧；② 页面重新可见（`visibilitychange`）时补投已过期缓冲并恢复被挂起的上下文；定时器降级为兜底。附带：`dispose` 摘除 document 监听（防热重载累积），hold 设置/补投加 `backchannel-hold*` 诊断日志。回归锁 `hold-clear.test.mjs` 新增「定时器节流」用例（先红后绿，8 项断言）。
+
 - AudioContext 挂起兜底补 **statechange** 覆盖：原看门狗只在「调度时已挂起」时武装，若挂起发生在**尾句调度完成之后**（设备休眠/独占设备切换），该句仍会冻结到下一轮首个帧才响。现监听上下文的 `statechange`，落回非 running 且有在途源即武装重试；真 Chromium 实测：调度完成后 `suspend()`，0.9s 内恢复 running。回归锁 `test/audio-context-resume.test.mjs` 新增对应断言（先红后绿）。
 
 ### 维护

@@ -173,5 +173,30 @@ console.log('④ 行为：打断（skipAudio）与卸载（dispose）都会丢�
   }
 }
 
+console.log('⑤ 行为：定时器被节流（后台标签页）时，后续帧到达也要能推进补投')
+{
+  const c = await newClient()
+  const realSetTimeout = globalThis.setTimeout
+  try {
+    // 模拟 Chrome 隐藏页策略：≥30ms 的定时器一律不执行（分钟级节流）。
+    // hold 补投的定时器正是这个量级——此时只能靠「下一帧到达」的同步补投路径。
+    globalThis.setTimeout = (fn, ms, ...a) => (ms >= 30 ? -1 : realSetTimeout(fn, ms, ...a))
+    c.bus.setBackchannelHold(Date.now() + 40)
+    sentence(c, 0) // 缓冲（定时器被节流，不会自动补投）
+    c.bus.hasHeldAudio() === true || assert.fail('前提不成立：帧未进入缓冲')
+    await new Promise((r) => realSetTimeout(r, 90)) // 越过 hold 到期点，但定时器不执行
+    assert.equal(c.audios.some((a) => a.paused === false), false, '定时器节流期间本不该起播（前提校验）')
+    sentence(c, 1) // 下一句帧到达：应先把缓冲的句 0 同步补投，再处理句 1
+    await new Promise((r) => realSetTimeout(r, 120))
+    assert.equal(c.audios.some((a) => a.paused === false), true, '定时器被节流时完全没有声音——补投被饿死')
+    // 关键区分：现在播的必须是**先缓冲的句 0**（而不是后来的句 1）——否则句 0 仍被饿死。
+    assert.equal(c.bus.ui.playingCaption, 'S0', '先缓冲的句子没有补投起播（后台标签页会表现成「上一句到下一轮才响」）')
+    t('定时器节流时由后续帧同步补投（不依赖 setTimeout，且保持句序）')
+  } finally {
+    globalThis.setTimeout = realSetTimeout
+    c.close()
+  }
+}
+
 rmSync(tmp, { recursive: true, force: true })
 console.log(`\nhold-clear：${passed} 项断言通过`)

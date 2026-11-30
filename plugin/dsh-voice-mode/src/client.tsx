@@ -698,6 +698,8 @@ function createAudioEngine(
   resetFallback(): void
   /** Issue #78：停掉 AudioContext 挂起兜底重试（skip/dispose 时调用）。 */
   stopResumeWatchdog(): void
+  /** Issue #78：页面恢复可见/需要时，若上下文非 running 且有在途源，主动恢复并武装看门狗。 */
+  recoverIfSuspended(): void
 } {
   // --- 待播放：串行解码，decode 完成即调度（句序天然保持）。 ---
   const pending: PlayFrame[] = []
@@ -1011,6 +1013,13 @@ function createAudioEngine(
       if (resumeWatchdog !== null) {
         clearInterval(resumeWatchdog)
         resumeWatchdog = null
+      }
+    },
+    /** Issue #78：上下文被挂起且有在途音频时主动恢复（可见性恢复等时机调用）。 */
+    recoverIfSuspended() {
+      if (ctx && ctx.state !== 'running' && (activeSrcs.size > 0 || pending.length > 0)) {
+        void ctx.resume?.()
+        armResumeWatchdog()
       }
     },
     resetFallback() {
@@ -1848,6 +1857,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     // 会把 drained 清成 false；补投完成后要恢复「宿主队列已空」的事实，否则 once 模式
     // 只能等 ONCE_STALL_MS 兜底才退出（用户感知为「说完不退出」）。
     const drainedBefore = ui.ttsDrained === true
+    debugLog('backchannel-hold-flush', { frames: frames.length, play })
     for (const f of frames) processAudioFrame(f)
     if (drainedBefore && heldFrames.length === 0) {
       ui.ttsDrained = true
@@ -1864,8 +1874,25 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       }
       return
     }
+    // 定时器不可依赖：后台标签页会把 setTimeout 节流到分钟级（Chrome 隐藏页策略），
+    // 那样补投会被拖到「下一轮才响」。任何后续帧到达时若 hold 已过期，先同步补投
+    // 缓冲（保持句序：缓冲帧更早），再处理本帧。
+    if (heldFrames.length > 0) flushHeldFrames(true)
     processAudioFrame(frame)
   })
+
+  // 同理：页面重新可见时立即补投已过期的缓冲并把被挂起的上下文救回来（不依赖定时器）。
+  // 句柄留存，dispose 时摘除——热重载反复挂载不会累积 document 监听。
+  const onVisibilityChange = (): void => {
+    if (typeof document.hidden === 'boolean' && document.hidden) return
+    if (heldFrames.length > 0 && (!backchannelHoldUntil || Date.now() >= backchannelHoldUntil)) flushHeldFrames(true)
+    engine.recoverIfSuspended()
+  }
+  try {
+    document.addEventListener?.('visibilitychange', onVisibilityChange)
+  } catch {
+    // 无 document（非浏览器环境）：忽略
+  }
 
   /** 双重奏根治：停播 + 记拒绝线（skip 时在途/已入队句的最大 sentenceId，其后 ≤ 线帧丢弃）。
    *  sidArg：模式让出/抢占时传被让出会话 id（此时 activeSessionId 已切到新会话）。 */
@@ -2063,6 +2090,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
         return
       }
       backchannelHoldUntil = untilMs
+      debugLog('backchannel-hold', { untilMs, held: heldFrames.length })
       // 窗口被延长/重置时重新武装补投定时（旧的清掉，避免提前补投）。
       if (holdFlushTimer !== null) {
         clearTimeout(holdFlushTimer)
@@ -2164,6 +2192,12 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       ui.captionLinger = false
       source?.close()
       source = null
+      // Issue #78 边界：卸载时摘除 document 监听、清掉 hold 缓冲与定时器（防热重载累积）。
+      try {
+        document.removeEventListener?.('visibilitychange', onVisibilityChange)
+      } catch {
+        // 忽略
+      }
       // Issue #78 边界：卸载时把 hold 缓冲与定时器一并清掉（防卸载后补播/定时器泄漏）。
       flushHeldFrames(false)
       engine.stopResumeWatchdog()
