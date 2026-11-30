@@ -75,6 +75,7 @@
 | v0.7.46（修复前，同环境对照） | 2 | 2 | 该环境无回声/hold 触发，不暴露缺陷（说明缺陷依赖环境触发条件，与三机制结论一致） |
 | **v0.7.47 + once 模式** | 6 | **6** | once 模式同样每句起播，且回复读完后自动退出（`hasHeldAudio`/`drained` 交互无回归） |
 | 修复后 + 真 Chromium 挂起实验 | 2 已调度 | 2 | 调度完成后 `ctx.suspend()` → statechange 看门狗 0.9s 内恢复 running |
+| **v0.7.48 + dsh 0.2.3-alpha.3** | 6 | **6** | 跨宿主版本复验：新 alpha 线同样每句起播（含尾句），说明修复不依赖单一宿主形态 |
 
 `smoke-voice-chain.mjs --loop` 已新增**永久断言**：`final 句数 == 真实起播次数`（通过包装
 `AudioBufferSourceNode.start` 计数），覆盖「帧到齐但最后一句不播」这一整类回归；旧版只断言
