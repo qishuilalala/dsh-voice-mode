@@ -7285,7 +7285,7 @@ function telemetryDeltas(tel) {
   }
   return out;
 }
-var BUILD_TAG = "5cb3a3d";
+var BUILD_TAG = "355eae8";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = (() => {
   try {
@@ -7581,6 +7581,41 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
       ctx = null;
     }
   };
+  let resumeWatchdog = null;
+  const armResumeWatchdog = () => {
+    if (!ctx || ctx.state === "running" || resumeWatchdog !== null) return;
+    const startedAt = Date.now();
+    resumeWatchdog = setInterval(() => {
+      if (!ctx || ctx.state === "running" || Date.now() - startedAt > 5e3) {
+        if (resumeWatchdog !== null) clearInterval(resumeWatchdog);
+        resumeWatchdog = null;
+        return;
+      }
+      void ctx.resume?.();
+    }, 200);
+  };
+  let fallbackGuardTimer = null;
+  const clearFallbackGuard = () => {
+    if (fallbackGuardTimer !== null) {
+      clearTimeout(fallbackGuardTimer);
+      fallbackGuardTimer = null;
+    }
+  };
+  const armFallbackStallGuard = (myGen, advance) => {
+    clearFallbackGuard();
+    const dur = Number.isFinite(fallbackAudio.duration) && fallbackAudio.duration > 0 ? fallbackAudio.duration : 0;
+    const waitMs = Math.min(3e4, Math.round((dur > 0 ? dur * 1e3 : 8e3) + 3e3));
+    fallbackGuardTimer = setTimeout(() => {
+      fallbackGuardTimer = null;
+      if (myGen !== fallbackGen || !fallbackBusy) return;
+      try {
+        fallbackAudio.pause();
+      } catch {
+      }
+      debugLog("tts-fallback-stall", { dur, waitMs });
+      advance();
+    }, waitMs);
+  };
   const playFallback = () => {
     const frame = pending.shift() ?? null;
     if (!frame) {
@@ -7599,6 +7634,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
     fallbackAudio.src = url;
     const next = () => {
       if (myGen !== fallbackGen) return;
+      clearFallbackGuard();
       revokeFallbackUrl();
       fallbackBusy = false;
       if (!fallback && ctx) {
@@ -7628,6 +7664,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
     };
     setUi({ playing: true, playingCaption: frame.text, ttsNotice: null });
     fixtureRecorder.mark("tts-sentence", frame.text);
+    armFallbackStallGuard(myGen, next);
     void fallbackAudio.play().catch((err) => {
       if (myGen !== fallbackGen || err?.name === "AbortError") return;
       next();
@@ -7662,6 +7699,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
           };
           src.start(at);
           nextEndAt = at + buf.duration;
+          armResumeWatchdog();
           try {
             const outLat = ctx.outputLatency ?? 0;
             const wallMs = performance.now() + (at + outLat - ctx.currentTime) * 1e3;
@@ -7708,6 +7746,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
     skip() {
       pending.length = 0;
       fallbackGen++;
+      clearFallbackGuard();
       fallbackBusy = false;
       revokeFallbackUrl();
       nextEndAt = 0;
@@ -7727,6 +7766,13 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
       setUi({ playing: false, playingCaption: null });
     },
     warm,
+    /** Issue #78：停掉挂起兜底重试（skip/dispose 时调用，避免卸载后仍在 resume）。 */
+    stopResumeWatchdog() {
+      if (resumeWatchdog !== null) {
+        clearInterval(resumeWatchdog);
+        resumeWatchdog = null;
+      }
+    },
     resetFallback() {
       fallback = false;
       decodeFailStreak = 0;
@@ -8329,7 +8375,10 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
       const isOgg = buf.length >= 4 && buf[0] === 79 && buf[1] === 103 && buf[2] === 103 && buf[3] === 83;
       const isFlac = buf.length >= 4 && buf[0] === 102 && buf[1] === 76 && buf[2] === 97 && buf[3] === 67;
       const isAudioMime = typeof frame.mime === "string" && frame.mime.toLowerCase().startsWith("audio/");
-      if (!isMp3 && !isWav && !isOgg && !isFlac && !isAudioMime) return;
+      if (!isMp3 && !isWav && !isOgg && !isFlac && !isAudioMime) {
+        debugLog("tts-drop-container", { bytes: buf.length, head: buf[0], mime: frame.mime ?? null, sentenceId: frame.sentenceId });
+        return;
+      }
       engine.push({
         sessionId: frame.sessionId,
         seq: frame.sentenceId,
@@ -8386,6 +8435,8 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
     clearCaptionLinger();
     captionPinned = false;
     ui.captionLinger = false;
+    flushHeldFrames(false);
+    engine.stopResumeWatchdog();
     skippingAudio = true;
     try {
       engine.skip();
@@ -8617,6 +8668,8 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
       ui.captionLinger = false;
       source?.close();
       source = null;
+      flushHeldFrames(false);
+      engine.stopResumeWatchdog();
       skippingAudio = true;
       try {
         engine.skip();
