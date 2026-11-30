@@ -2224,6 +2224,19 @@ function estimateBulkDelay(mic, ref, opts = {}) {
   return { lag: bestLag * ds, peak: bestPeak };
 }
 
+// src/version-guard.ts
+function isVersionMismatch(clientTag, hostTag) {
+  const norm = (v) => typeof v === "string" ? v.trim().toLowerCase() : "";
+  const client = norm(clientTag);
+  const host = norm(hostTag);
+  if (!client || !host) return false;
+  if (client === "unknown" || host === "unknown") return false;
+  return client !== host;
+}
+function versionMismatchText(template, clientTag, hostTag) {
+  return String(template).replace("{client}", String(clientTag || "?")).replace("{host}", String(hostTag || "?"));
+}
+
 // src/errors.ts
 var ERROR_I18N_KEY = {
   voice_disabled: "disabled",
@@ -2256,6 +2269,7 @@ var zh = {
   ttsNoticeFail: "\u6717\u8BFB\u8FDE\u63A5\u5931\u8D25\uFF1A\u6B63\u5728\u91CD\u8BD5\u2026",
   ttsSkipNotice: "\u6709\u4E00\u53E5\u6717\u8BFB\u5931\u8D25\uFF0C\u5DF2\u8DF3\u8FC7\uFF08\u53EF\u91CD\u53D1\u8FD9\u6761\u6D88\u606F\uFF09",
   ttsUnavailableNotice: "\u6717\u8BFB\u8FDE\u7EED\u5931\u8D25\uFF1A\u4E91\u7AEF\u6717\u8BFB\u6682\u4E0D\u53EF\u7528\u3002\u53EF\u7A0D\u540E\u518D\u8BD5\uFF0C\u6216\u5728\u8BBE\u7F6E\u91CC\u628A\u6717\u8BFB\u5F15\u64CE\u5207\u6362\u4E3A\u672C\u5730 VITS / Kokoro",
+  versionMismatchNotice: "\u754C\u9762\u4E0E\u5BBF\u4E3B\u7248\u672C\u4E0D\u4E00\u81F4\uFF08\u754C\u9762 {client} / \u5BBF\u4E3B {host}\uFF09\uFF1A\u5BBF\u4E3B\u4FA7\u4FEE\u590D\u8981\u91CD\u542F dsh \u624D\u751F\u6548\uFF0C\u8BF7\u5148\u5237\u65B0\u9875\u9762\uFF0C\u4ECD\u63D0\u793A\u5219\u91CD\u542F\u5BBF\u4E3B\u8FDB\u7A0B",
   ttsProbeFail: "\u6717\u8BFB\u5F15\u64CE\u81EA\u68C0\u672A\u901A\u8FC7\uFF1A\u53EF\u80FD\u662F\u4E91\u7AEF\u63A5\u53E3\u53D8\u5316\u6216\u7F51\u7EDC\u95EE\u9898\u3002\u53EF\u5728\u8BBE\u7F6E\u91CC\u5207\u6362\u672C\u5730/\u5176\u5B83\u5F15\u64CE\uFF0C\u518D\u70B9\u300C\u81EA\u6D4B\u300D\u786E\u8BA4",
   enterFail: "\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u5931\u8D25",
   disabled: "\u8BED\u97F3\u6A21\u5F0F\u5DF2\u7981\u7528\uFF08\u63D2\u4EF6 enabled=false\uFF09",
@@ -2693,6 +2707,7 @@ var en = {
   ttsNoticeFail: "Read-aloud connection failed: retrying\u2026",
   ttsSkipNotice: "One sentence failed to read and was skipped (resend the message to retry)",
   ttsUnavailableNotice: "Read-aloud keeps failing: cloud TTS is unavailable. Try again later, or switch the read-aloud engine to local VITS / Kokoro in settings",
+  versionMismatchNotice: "UI and host builds differ (UI {client} / host {host}): host-side fixes only apply after restarting dsh. Refresh the page first; if this persists, restart the host process",
   ttsProbeFail: "Read-aloud self-check failed: the cloud endpoint may have changed, or the network is down. Switch to local/another engine in settings, then run Self-test",
   enterFail: "Failed to enter voice mode",
   disabled: "Voice mode disabled (plugin enabled=false)",
@@ -7285,7 +7300,7 @@ function telemetryDeltas(tel) {
   }
   return out;
 }
-var BUILD_TAG = "ab28ae5";
+var BUILD_TAG = "4c994f7";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = (() => {
   try {
@@ -9052,11 +9067,24 @@ function MicButton({
     localRef.current = m;
     setLocal(m);
   };
+  let versionNoticeShown = false;
   const fetchConfig = async () => {
     try {
       const res = await fetch(`${location.origin}${BASE_PATH2}/config`, { signal: AbortSignal.timeout(TOGGLE_TIMEOUT_MS) });
       if (!res.ok) return bootNow();
       const c = await res.json();
+      try {
+        const clientTag = String("4c994f7");
+        const hostTag = typeof c.buildTag === "string" ? c.buildTag : "";
+        if (!versionNoticeShown && isVersionMismatch(clientTag, hostTag)) {
+          versionNoticeShown = true;
+          const msg = versionMismatchText(t("versionMismatchNotice"), clientTag, hostTag);
+          bus.setNotice(msg);
+          debugLog("version-mismatch", { client: clientTag, host: hostTag });
+          console.warn(`[dsh-voice-mode] ${msg}`);
+        }
+      } catch {
+      }
       const cur = bootNow();
       const next = {
         basePath: c.basePath ?? cur.basePath,

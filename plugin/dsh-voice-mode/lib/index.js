@@ -3607,6 +3607,7 @@ var en = {
   ttsNoticeFail: "Read-aloud connection failed: retrying\u2026",
   ttsSkipNotice: "One sentence failed to read and was skipped (resend the message to retry)",
   ttsUnavailableNotice: "Read-aloud keeps failing: cloud TTS is unavailable. Try again later, or switch the read-aloud engine to local VITS / Kokoro in settings",
+  versionMismatchNotice: "UI and host builds differ (UI {client} / host {host}): host-side fixes only apply after restarting dsh. Refresh the page first; if this persists, restart the host process",
   ttsProbeFail: "Read-aloud self-check failed: the cloud endpoint may have changed, or the network is down. Switch to local/another engine in settings, then run Self-test",
   enterFail: "Failed to enter voice mode",
   disabled: "Voice mode disabled (plugin enabled=false)",
@@ -5845,7 +5846,10 @@ function apply(ctx, config) {
           ttsEngine: currentEngine(),
           openaiPreset: vset.openaiPreset,
           audioMime: queue.mime,
-          allowLan: config.allowLan
+          allowLan: config.allowLan,
+          // Issue #78 排查副产物：宿主构建标签，供界面检测「宿主与界面版本不一致」
+          // （插件升级后只刷新页面不重启宿主时，宿主侧修复不会生效，需明确提示）。
+          buildTag: true ? "4c994f7" : "unknown"
         });
       }
     })
