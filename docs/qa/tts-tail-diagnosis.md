@@ -14,7 +14,7 @@
 |---|---|---|
 | 分句器把尾句扣住不给 | ❌ 排除 | 实测 `SentenceSegmenter.feed('第一句话。第二句话。')` 两句都在 **feed 阶段**返回，`flush()` 为空；单句同理 |
 | 队列「pump 跨回合滞留 pending」 | ❌ 排除 | 真实 `TtsQueue` 探针：3 句入队 + 立刻 `noteTurnEnd`，事件序为 `data→final→…→final#3→idle`，`idle` 在尾帧之后 |
-| 宿主先发 `tts-idle` 再发尾帧 | ❌ 排除（最紧时序也不成立） | 同上探针；且上游 `dsh-agent-loop@0.2.2-rc.5` 的 `agent/turn-stopping` 在 `await this.step()` **之后**派发（`agent.ts:402`），尾句在流的 finally/feed 阶段已入队 |
+| 宿主先发 `tts-idle` 再发尾帧 | ❌ 排除（最紧时序也不成立） | 同上探针；且上游 `dsh-agent-loop@0.2.2-rc.5` 的 `agent/turn-stopping` 在 `await this.step()` **之后**派发（源码位于该包 `src` 的 `agent` 模块、dispatch 调用在其第 402 行），尾句在流的 finally/feed 阶段已入队 |
 | 客户端按「回合状态」门控丢帧 | ❌ 排除 | `client.tsx` 的 SSE `audio` 分发是纯 fan-out，不带 turn/idle 条件；`tts-idle` 处理只置 `ttsDrained` 标志 |
 | 客户端「hold 最后一块再播」设计 | ❌ 排除 | 播放引擎 `push(frame)` → `drainPending()` 即时 decode 并 `src.start(at)`，无尾块保留 |
 | `noteTurnEnd` 提前返回导致 idle 丢失 | ✅ 存在但**只在**「尾句在 noteTurnEnd 之后才入队」时 | `tts-queue.ts` 的 `openTurns` 会被后续 enqueue 重新打开，pump finally 不再补发 → 该轮 idle 丢失（不会导致静默，只会让 once 模式延后退） |
@@ -39,5 +39,5 @@
 
 ## 维护
 
-- 诊断开关 `DSHVM_TTS_DEBUG=1` 是**零行为影响**的（只加日志），保留在 `tts-queue.ts` 顶部，用于后续同类「某句没播」问题的第一现场取证。
+- 诊断开关 `DSHVM_TTS_DEBUG=1` 是**零行为影响**的（只加日志），接线在宿主的队列订阅与 idle 回调处（每句帧 + idle 各一行），用于后续同类「某句没播」问题的第一现场取证。
 - 根因确定并修复后，把本文件改写为「复盘 + 回归测试位置」，并删除已排除项表。

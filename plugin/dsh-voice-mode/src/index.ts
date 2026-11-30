@@ -1253,7 +1253,7 @@ export function apply(ctx: Context, config: Config): void {
     // streak = 连续被跳过的句数：客户端据此区分偶发抖动与「云端整体不可用」（如服务端拒绝握手）。
     onSkip: (sessionId, text, streak) => broadcast('tts-skip', { sessionId, text: text.slice(0, 80), streak }),
     onRetry: (sessionId, attempt, maxAttempts) => broadcast('tts-retry', { sessionId, attempt, maxAttempts }),
-    onIdle: (sessionId) => broadcast('tts-idle', { sessionId, turn: turnOfSession.get(sessionId)?.turn }),
+    onIdle: (sessionId) => { ttsDebug(`idle sid=${sessionId}`); broadcast('tts-idle', { sessionId, turn: turnOfSession.get(sessionId)?.turn }) },
     // R15（Issue #15 Important-2 host 侧接线）：onIdle 降级为「候选空闲」——「队列排空」不等于
     // 「回合结束」。带工具调用的回合会在工具执行期间把队列排空一次，据此发 tts-idle 会让
     // mode:once 在空档里提前 exitMode（麦克风熄灭、后半段回复永不朗读）。置 true 后 tts-idle
@@ -1270,7 +1270,7 @@ export function apply(ctx: Context, config: Config): void {
     return { keyRequired: false, keyPresent: false }
   }
   queue.updateVoice(vset.voice, vset.rate)
-  const unsubscribe = queue.subscribe((frame) => broadcast('audio', frame))
+  const unsubscribe = queue.subscribe((frame) => { ttsDebug(`frame sid=${frame.sessionId} seq=${frame.sentenceId} kind=${frame.final ? 'final' : 'data'}`); broadcast('audio', frame) })
   ctx.effect(() => unsubscribe)
   // 生命周期收尾：插件卸载/热重载时关闭 TTS WebSocket（否则连接悬挂泄漏）。
   ctx.effect(() => () => void queue.close())
@@ -2683,4 +2683,15 @@ async function* tapActiveStream(
     if (!aborted) flushOnce()
     onTurn('listening') // P2-4：回合结束 → 回听（用户可随时开口）
   }
+}
+
+/**
+ * 尾句丢失排查（默认关，零行为影响）：`DSHVM_TTS_DEBUG=1` 时按时间序打「每句帧」与「idle」。
+ * 用途：判定尾句音频是没离开宿主、还是离开后客户端没起播——配方见 docs/qa/tts-tail-diagnosis.md。
+ * 放在文件末尾是刻意的：函数声明提升可用，同时不加/不移任何已有行，避免 doc-anchors 行号漂移。
+ */
+function ttsDebug(line: string): void {
+  const on = process.env.DSHVM_TTS_DEBUG
+  if (on !== '1' && on !== 'true') return
+  console.error(`[dsh-voice-mode][tts-debug] ${Date.now()} ${line}`)
 }
