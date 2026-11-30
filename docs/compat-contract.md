@@ -897,7 +897,7 @@ class AgentDefaultModelConfig extends Service {
 | 层 | 0.2.3-alpha.2 | 根因 |
 |---|---|---|
 | L1 锚点（9 个 client.inject） | ❌ **8/9** | `@deepseek-ai/dsh-client-ui-settings-plugins` 在 0.2.3 线**不再发布**（该包最高版本停在 `0.2.2-rc.5`）；`@deepseek-ai/dsh-web-app@0.2.3-alpha.2` 的依赖表已**移除**该包（`0.2.2-rc.5` 中仍存在） |
-| L2 双 typecheck（host+client） | ❌ host 1 error，client 通过 | `AssembledSection` 新增**必填** `order: number`（`dsh-system-prompt@0.2.3-alpha.2` `lib/types/index.d.ts:103`；`0.2.2-rc.5` 同文件**无** `order` 字段）→ `src/index.ts:1404` 的 `system-prompt/assemble` 注入 `{name,text}` 缺 `order` |
+| L2 双 typecheck（host+client） | ❌ host 1 error，client 通过 | `AssembledSection` 新增**必填** `order: number`（`dsh-system-prompt@0.2.3-alpha.2` `lib/types/index.d.ts:103`；`0.2.2-rc.5` 同文件**无** `order` 字段）→ `src/index.ts:1420` 的 `system-prompt/assemble` 注入 `{name,text}` 缺 `order` |
 | L3 runtime 冒烟 | ⏸ 未跑 | L1/L2 前置失败，按纪律不伪造通过 |
 | L4 真 LLM 闭环 | ⏸ 未跑 | 沿既有口径（账户 `is_available=false`） |
 
