@@ -8,7 +8,8 @@
  *
  * 本测试用「resume() 需要第二次调用才生效」的假上下文模拟被挂起的设备/浏览器：
  *  ① 调度尾句后，看门狗应在无新帧的情况下把上下文拉回 running（修复前恒 suspended）；
- *  ② skipAudio() 后看门狗必须停止（不得对已结束的回合继续 resume）。
+ *  ② 调度完成之后才被挂起时，statechange 同样能武装看门狗救回（否则尾句冻结到下一次帧）；
+ *  ③ skipAudio() 后看门狗必须停止（不得对已结束的回合继续 resume）。
  *
  * 说明：不触碰 <audio> 降级路径（该路径由浏览器媒体元素自行处理）。
  */
@@ -50,7 +51,17 @@ class FakeCtx {
     this.destination = {}
     this.state = 'suspended' // 关键：起始挂起（模拟设备休眠/策略挂起）
     this.resumeCalls = 0
+    this.listeners = new Map()
     FakeCtx.last = this
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set())
+    this.listeners.get(type).add(fn)
+  }
+  /** 测试钩子：切换状态并按浏览器语义派发 statechange（用于模拟「调度完成后才被挂起」）。 */
+  _setState(next) {
+    this.state = next
+    for (const fn of this.listeners.get('statechange') ?? []) fn()
   }
   resume() {
     this.resumeCalls += 1
@@ -121,6 +132,15 @@ try {
   assert.equal(ctx.state, 'running', '上下文仍 suspended：看门狗没有把「已调度但静默」的句子救回来')
   assert.ok(ctx.resumeCalls >= 2, `resume 调用 ${ctx.resumeCalls} 次，看门狗未重试`)
   console.log(`✓ 挂起上下文被看门狗恢复（resume 调用 ${ctx.resumeCalls} 次，state=${ctx.state}）`)
+
+  // ② 调度完成之后才被挂起（设备休眠/独占切换）：没有新帧，只能靠 statechange 武装的看门狗救回。
+  ctx.state = 'running' // 先回到正常运行（上一段已恢复）
+  const callsBeforeSuspend = ctx.resumeCalls
+  ctx._setState('suspended') // 模拟系统在调度完成后挂起，并派发 statechange
+  await sleep(700)
+  assert.equal(ctx.state, 'running', '调度完成后被挂起时未恢复：尾句会冻结到下一次帧（真机=下一轮才响）')
+  assert.ok(ctx.resumeCalls > callsBeforeSuspend, 'statechange 后看门狗没有重试 resume')
+  console.log(`✓ 调度完成后被挂起也能被看门狗救回（resume 累计 ${ctx.resumeCalls} 次）`)
 
   // skip 之后看门狗必须停：再等两个周期，resume 调用数不得增长
   const beforeSkip = ctx.resumeCalls

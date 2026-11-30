@@ -750,6 +750,15 @@ function createAudioEngine(
         analyser = null
         duckGain.connect(ctx.destination)
       }
+      // Issue #78 补强：挂起可能发生在「调度完成之后」（设备休眠/独占切换），此时没有
+      // 新帧来触发 push→warm。监听 statechange，一旦落回非 running 且有在途源就武装看门狗。
+      try {
+        ctx.addEventListener?.('statechange', () => {
+          if (ctx && ctx.state !== 'running' && (activeSrcs.size > 0 || pending.length > 0)) armResumeWatchdog()
+        })
+      } catch {
+        // 老浏览器/无事件支持：忽略（warm 路径仍覆盖「调度时已挂起」）
+      }
       void ctx.resume?.()
     } catch {
       ctx = null // warm 失败：后续整段走 <audio> 降级

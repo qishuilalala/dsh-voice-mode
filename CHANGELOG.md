@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### 修复
+
+- AudioContext 挂起兜底补 **statechange** 覆盖：原看门狗只在「调度时已挂起」时武装，若挂起发生在**尾句调度完成之后**（设备休眠/独占设备切换），该句仍会冻结到下一轮首个帧才响。现监听上下文的 `statechange`，落回非 running 且有在途源即武装重试；真 Chromium 实测：调度完成后 `suspend()`，0.9s 内恢复 running。回归锁 `test/audio-context-resume.test.mjs` 新增对应断言（先红后绿）。
+
 ### 维护
 
 - 端到端冒烟新增**尾句起播断言**：`smoke-voice-chain.mjs --loop` 统计每句 final 帧与真实起播次数并要求相等（旧版只看「收到帧 + tts-error=0」，对尾句丢失是盲区）。真机链路实测（dsh 0.2.2-rc.5 + 真 LLM + 真 Edge TTS）：final 4 句 / 起播 4 次。

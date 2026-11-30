@@ -51,7 +51,7 @@
 | 5 | 拼帧 `chunkId` 校验 | SSE 丢帧 | 合理（宁少一句不播坏音频） | 已有 `tts-drop-sentence` 诊断 |
 | 6 | 空音频（0 字节） | 合成成功但无内容 | 合理 | — |
 | 7 | B7 容器校验 | 未知容器且无 audio/* MIME | 合理，但**原来静默无痕** | 已补 `tts-drop-container` 诊断 |
-| 8 | **AudioContext 被系统挂起** | 设备休眠/独占设备/策略挂起，且恰好发生在「尾句已调度未走动」窗口 | **缺陷**（静默到下一轮首个帧才补响） | **已修**：resume 看门狗（≤5s 重试），skip/dispose 停止 |
+| 8 | **AudioContext 被系统挂起** | 设备休眠/独占设备/策略挂起，且恰好发生在「尾句已调度未走动」窗口 | **缺陷**（静默到下一轮首个帧才补响） | **已修**：resume 看门狗（≤5s 重试）+ **statechange 监听**（覆盖「调度完成之后才被挂起」，真 Chromium 实测 0.9s 内自愈），skip/dispose 停止 |
 | 9 | **`<audio>` 降级链卡死** | 降级后媒体元素既不 ended 也不 error | **缺陷**（`fallbackBusy` 永久为真，此后全静默） | **已修**：按「时长 + 宽限」推进并记 `tts-fallback-stall` |
 | 10 | `decodeAudioData` 失败 | 浏览器解码器不认该容器 | 合理（降级 `<audio>`） | 连续 2 次粘滞降级（既有） |
 | 11 | 宿主 tap 未生效 | 非语音会话 / `readAloud=off` / purpose 流 | 合理 | — |
@@ -72,6 +72,8 @@
 |---|---:|---:|---|
 | **v0.7.47（含修复）** | 4 | **4** | 每句都起播，含最后一句 ✅ |
 | v0.7.46（修复前，同环境对照） | 2 | 2 | 该环境无回声/hold 触发，不暴露缺陷（说明缺陷依赖环境触发条件，与三机制结论一致） |
+| **v0.7.47 + once 模式** | 6 | **6** | once 模式同样每句起播，且回复读完后自动退出（`hasHeldAudio`/`drained` 交互无回归） |
+| 修复后 + 真 Chromium 挂起实验 | 2 已调度 | 2 | 调度完成后 `ctx.suspend()` → statechange 看门狗 0.9s 内恢复 running |
 
 `smoke-voice-chain.mjs --loop` 已新增**永久断言**：`final 句数 == 真实起播次数`（通过包装
 `AudioBufferSourceNode.start` 计数），覆盖「帧到齐但最后一句不播」这一整类回归；旧版只断言
