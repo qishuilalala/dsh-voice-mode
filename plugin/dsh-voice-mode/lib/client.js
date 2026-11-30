@@ -7285,7 +7285,7 @@ function telemetryDeltas(tel) {
   }
   return out;
 }
-var BUILD_TAG = "9ff7dc6";
+var BUILD_TAG = "5cb3a3d";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = (() => {
   try {
@@ -7327,7 +7327,6 @@ var ECHO_DELAY_MS = 0;
 var AUTO_SEND_EXTRA_MS = 1200;
 var ECHO_TAIL_MS = 400;
 var TOGGLE_TIMEOUT_MS = 8e3;
-var HOLD_CLEAR_FRAMES = 2;
 var WAVE_BARS = 14;
 var BASE_PATH2 = "/voice-mode";
 function displaySettings(c) {
@@ -7851,7 +7850,6 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
   let source = null;
   let playingEndAt = 0;
   let backchannelHoldUntil = 0;
-  let holdSpeechFrames = 0;
   const telemetryStages = {};
   const stampTelemetry = (stage, at) => {
     if (!telemetryEnabled) return;
@@ -8288,7 +8286,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
   let curChunks = [];
   let curBytes = 0;
   let curChunkCount = 0;
-  audioListeners.add((frame) => {
+  const processAudioFrame = (frame) => {
     if (frame.sessionId === activeSessionId && ui.ttsDrained) {
       ui.ttsDrained = false;
       notify();
@@ -8299,15 +8297,6 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
     if (frame.sessionId !== activeSessionId && !alwaysHere) return;
     const rejectLine = rejectSeqUpTo.get(frame.sessionId);
     if (rejectLine !== void 0 && frame.sentenceId <= rejectLine) return;
-    if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
-      holdSpeechFrames += 1;
-      if (holdSpeechFrames >= HOLD_CLEAR_FRAMES) {
-        backchannelHoldUntil = 0;
-        holdSpeechFrames = 0;
-      } else {
-        return;
-      }
-    }
     stampTelemetry("first-tts-chunk");
     if (frame.sentenceId !== curSentenceId) {
       curSentenceId = frame.sentenceId;
@@ -8357,6 +8346,30 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
     curChunks.push(bytes);
     curBytes += bytes.length;
     curChunkCount += 1;
+  };
+  let heldFrames = [];
+  let holdFlushTimer = null;
+  const MAX_HELD_FRAMES = 240;
+  const flushHeldFrames = (play) => {
+    if (holdFlushTimer !== null) {
+      clearTimeout(holdFlushTimer);
+      holdFlushTimer = null;
+    }
+    const frames = heldFrames;
+    heldFrames = [];
+    if (!play) return;
+    for (const f of frames) processAudioFrame(f);
+  };
+  audioListeners.add((frame) => {
+    if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
+      heldFrames.push(frame);
+      if (heldFrames.length > MAX_HELD_FRAMES) heldFrames.shift();
+      if (holdFlushTimer === null) {
+        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10);
+      }
+      return;
+    }
+    processAudioFrame(frame);
   });
   const doSkipAudio = (sidArg) => {
     const sid = sidArg ?? activeSessionId ?? focusedSessionId;
@@ -8505,8 +8518,18 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
       };
     },
     setBackchannelHold(untilMs) {
+      if (!untilMs || untilMs <= Date.now()) {
+        backchannelHoldUntil = 0;
+        flushHeldFrames(false);
+        return;
+      }
       backchannelHoldUntil = untilMs;
-      holdSpeechFrames = 0;
+      if (holdFlushTimer !== null) {
+        clearTimeout(holdFlushTimer);
+        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10);
+      } else if (heldFrames.length > 0) {
+        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10);
+      }
     },
     skipAudio() {
       doSkipAudio();
