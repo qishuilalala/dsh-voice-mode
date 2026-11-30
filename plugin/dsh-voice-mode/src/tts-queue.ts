@@ -304,6 +304,20 @@ interface SessionQueue {
   backoff: number
 }
 
+/**
+ * 尾句丢失排查用开关（默认关，零行为影响）：`DSHVM_TTS_DEBUG=1` 时把「每句帧广播」与
+ * 「tts-idle 发出」按时间顺序打到 stderr，用来回答一个此前只能靠猜的问题——
+ * 尾句的 final 帧到底有没有离开宿主、以及它相对 tts-idle 的先后。
+ * 排查配方见 docs/qa/tts-tail-diagnosis.md。
+ */
+function ttsDebugEnabled(): boolean {
+  const v = process.env.DSHVM_TTS_DEBUG
+  return v === '1' || v === 'true'
+}
+function ttsDebug(line: string): void {
+  if (ttsDebugEnabled()) console.error(`[dsh-voice-mode][tts-debug] ${Date.now()} ${line}`)
+}
+
 export class TtsQueue {
   /**
    * 各会话队列：只在**有活**时存在（见 pump finally 的退休处置），不再随历史会话数增长。
@@ -450,7 +464,11 @@ export class TtsQueue {
     if (this.closed) return // I-1 同构：close 后不得再对外发信号
     this.openTurns.delete(sessionId)
     if (this.isIdle(sessionId)) this.queues.delete(sessionId)
-    if (!this.awaitTurnEnd || !this.isIdle(sessionId)) return // 仍有在途/积压：排空时由 pump finally 发
+    if (!this.awaitTurnEnd || !this.isIdle(sessionId)) {
+      ttsDebug(`noteTurnEnd sid=${sessionId} deferred (busy or pending)`)
+      return // 仍有在途/积压：排空时由 pump finally 发
+    }
+    ttsDebug(`idle sid=${sessionId} from=noteTurnEnd`)
     try {
       this.onIdle?.(sessionId)
     } catch {
@@ -756,6 +774,7 @@ export class TtsQueue {
           audio: buf.toString('base64'),
           mime,
         }
+        ttsDebug(`frame sid=${sessionId} seq=${sentenceId} kind=data bytes=${buf.length} mime=${mime}`)
         for (const fn of this.listeners) {
           try {
             fn(dataFrame)
@@ -772,6 +791,7 @@ export class TtsQueue {
           audio: '',
           mime,
         }
+        ttsDebug(`frame sid=${sessionId} seq=${sentenceId} kind=final chars=${item.text.length}`)
         for (const fn of this.listeners) {
           try {
             fn(finalFrame)
@@ -806,6 +826,7 @@ export class TtsQueue {
         // （工具执行 / 长思考），不是「朗读结束」——此时不发 onIdle，否则 mode:once
         // 会在空档里提前 exitMode，后半段回复永不朗读。等 host 的 noteTurnEnd 确认。
         if (!this.openTurns.has(sessionId)) {
+          ttsDebug(`idle sid=${sessionId} from=pump-drain`)
           try {
             this.onIdle?.(sessionId)
           } catch {
