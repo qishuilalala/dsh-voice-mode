@@ -2685,7 +2685,7 @@ export function MicButton({
       const c = (await res.json()) as Partial<VoiceBootConfig> & { buildTag?: unknown }
       // Issue #78：宿主/界面版本一致性（混合版本会让宿主侧修复静默不生效）。
       try {
-        const clientTag = String(__BUILD_TAG__)
+        const clientTag = String(BUILD_TAG)
         const hostTag = typeof c.buildTag === 'string' ? c.buildTag : ''
         if (!versionNoticeShown && isVersionMismatch(clientTag, hostTag)) {
           versionNoticeShown = true

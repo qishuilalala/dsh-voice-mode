@@ -4965,6 +4965,7 @@ function readLegacyVoiceSettings(dir, keys) {
 }
 
 // src/index.ts
+var BUILD_TAG = "4f75d10";
 var name = "voice-mode";
 var NS_VOICE_MODE = "voice-mode";
 var MUTED_STREAMS_WITHOUT_TURN = 4;
@@ -5849,7 +5850,7 @@ function apply(ctx, config) {
           allowLan: config.allowLan,
           // Issue #78 排查副产物：宿主构建标签，供界面检测「宿主与界面版本不一致」
           // （插件升级后只刷新页面不重启宿主时，宿主侧修复不会生效，需明确提示）。
-          buildTag: true ? "5897815" : "unknown"
+          buildTag: typeof BUILD_TAG === "string" ? BUILD_TAG : "unknown"
         });
       }
     })
