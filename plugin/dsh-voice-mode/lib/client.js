@@ -7285,7 +7285,7 @@ function telemetryDeltas(tel) {
   }
   return out;
 }
-var BUILD_TAG = "355eae8";
+var BUILD_TAG = "0822c27";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = (() => {
   try {
@@ -8407,7 +8407,12 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
     const frames = heldFrames;
     heldFrames = [];
     if (!play) return;
+    const drainedBefore = ui.ttsDrained === true;
     for (const f of frames) processAudioFrame(f);
+    if (drainedBefore && heldFrames.length === 0) {
+      ui.ttsDrained = true;
+      notify();
+    }
   };
   audioListeners.add((frame) => {
     if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
@@ -8567,6 +8572,9 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
       return () => {
         audioListeners.delete(fn);
       };
+    },
+    hasHeldAudio() {
+      return heldFrames.length > 0;
     },
     setBackchannelHold(untilMs) {
       if (!untilMs || untilMs <= Date.now()) {
@@ -9316,7 +9324,7 @@ function MicButton({
     const running = useSession ? runningRef.current : bus.ui.turn === "agent-speaking";
     if (running) o.sawRun = true;
     const quiet = o.sawRun && !running && !bus.ui.playing;
-    const done = onceFinished(o, running, bus.ui.ttsDrained === true, bus.ui.playing);
+    const done = onceFinished(o, running, bus.ui.ttsDrained === true && !bus.hasHeldAudio(), bus.ui.playing);
     if (done && !o.settle) {
       setOnceEnding(true);
       o.settle = setTimeout(() => {
