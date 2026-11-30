@@ -138,9 +138,11 @@ await buildAtomically({
   bundle: true,
   format: 'esm',
   platform: 'node',
-  // Issue #78：宿主 /config 需要暴露自身构建标签（供界面检测「宿主/界面混合版本」），
-  // 与客户端同名 define——此前只有客户端注入，宿主 use 到会 ReferenceError。
-  define: { __BUILD_TAG__: JSON.stringify(BUILD_TAG) },
+  // Issue #78：宿主 /config 需要暴露自身构建标签（供界面检测「宿主/界面混合版本」）。
+  // 用 banner 写 globalThis，而不是 esbuild define：define 会把标识符内联成字面量，
+  // check-lib-drift 的行级归一化只认 `var BUILD_TAG = "…"` 这一行，内联字面量会造成
+  // 每次提交都被判「产物漂移」。banner 文本不参与打包分析，便于归一化忽略。
+  banner: { js: `globalThis.__DSHVM_BUILD_TAG__ = ${JSON.stringify(BUILD_TAG)};` },
   plugins: [
     {
       name: 'msedge-tts-local-cjs',

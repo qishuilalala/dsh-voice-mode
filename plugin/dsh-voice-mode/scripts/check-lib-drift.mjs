@@ -18,10 +18,19 @@ function filesIn(dir, prefix = 'lib') {
 }
 
 function normalize(file, bytes) {
-  // 仅忽略 client.js 的构建哈希赋值；版本、依赖、空白及其它字符串均参与比较。
-  if (file !== 'lib/client.js') return bytes
+  // 只忽略「构建标签赋值」这一行；版本、依赖、空白及其它字符串均参与比较。
+  //   · lib/client.js：界面侧构建标签（用于 /config 比对与埋点）
+  //   · lib/index.js：宿主侧构建标签（0.7.49 起 /config 暴露 buildTag，供界面检测混合版本）
+  // 该值等于构建时的 git 短哈希，每次提交都会变，属于"按设计非确定"的内容；若不忽略，
+  // 每次「源码提交 + lib 重建」都会被误判为产物漂移（0.7.49 实测踩到）。
+  // 接受 var/const/let 三种声明形态（esbuild 对不同 format 的输出不同）。
+  if (file !== 'lib/client.js' && file !== 'lib/index.js') return bytes
   const text = bytes.toString('utf8')
-  const normalized = text.replace(/^(var BUILD_TAG = ")(?:[0-9a-f]{7,40}|unknown)(";)$/m, '$1<BUILD_TAG>$2')
+  let normalized = text
+  // 客户端：var BUILD_TAG = "<hash>";
+  normalized = normalized.replace(/^((?:var|const|let) BUILD_TAG = ")(?:[0-9a-f]{7,40}|unknown)(";)$/m, '$1<BUILD_TAG>$2')
+  // 宿主（0.7.49+）：banner 写入的 globalThis 标签
+  normalized = normalized.replace(/^(globalThis\.__DSHVM_BUILD_TAG__ = ")(?:[0-9a-f]{7,40}|unknown)(";)$/m, '$1<BUILD_TAG>$2')
   return normalized === text ? bytes : Buffer.from(normalized)
 }
 

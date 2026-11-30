@@ -1,3 +1,5 @@
+globalThis.__DSHVM_BUILD_TAG__ = "2b540c4";
+
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
 import { dirname as dirname2, join as join5 } from "node:path";
@@ -4965,7 +4967,10 @@ function readLegacyVoiceSettings(dir, keys) {
 }
 
 // src/index.ts
-var BUILD_TAG = "4f75d10";
+var BUILD_TAG = (() => {
+  const v = globalThis.__DSHVM_BUILD_TAG__;
+  return typeof v === "string" && v ? v : "unknown";
+})();
 var name = "voice-mode";
 var NS_VOICE_MODE = "voice-mode";
 var MUTED_STREAMS_WITHOUT_TURN = 4;

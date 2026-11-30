@@ -11,9 +11,11 @@ try {
   for (const dir of ['scripts', 'lib', 'tmp']) mkdirSync(join(fixture, dir))
   copyFileSync(new URL('../scripts/check-lib-drift.mjs', import.meta.url), join(fixture, 'scripts/check-lib-drift.mjs'))
   const original = 'var BUILD_TAG = "abcdef0";\nconst message = "hello";\n'
-  const outputs = { 'client.js': original.replace('abcdef0', '1234567'), 'nested/worker.cjs': 'worker\n', '.msedge-tts.meta.json': 'metadata' }
+  const hostOriginal = 'var BUILD_TAG = "abcdef0";\nexport const name = "voice-mode";\n'
+  const outputs = { 'client.js': original.replace('abcdef0', '1234567'), 'nested/worker.cjs': 'worker\n', '.msedge-tts.meta.json': 'metadata', 'index.js': hostOriginal.replace('abcdef0', '1234567') }
   mkdirSync(join(fixture, 'lib/nested'))
   writeFileSync(join(fixture, 'lib/client.js'), original)
+  writeFileSync(join(fixture, 'lib/index.js'), hostOriginal)
   writeFileSync(join(fixture, 'lib/nested/worker.cjs'), outputs['nested/worker.cjs'])
   // 不创建提交；仅用临时索引定义入库文件集。
   git('init', '--quiet')
@@ -43,11 +45,18 @@ for (const [file, text] of Object.entries(JSON.parse(readFileSync('outputs.json'
     assert.deepEqual(readdirSync(join(fixture, 'tmp')), [], '成功或失败均应删除临时构建目录')
     count++
   }
-  check(0, /2 个入库产物与重建一致/)
+  check(0, /3 个入库产物与重建一致/)
   outputs['client.js'] = outputs['client.js'].replace('hello', 'changed')
   check(1, /lib\/client\.js：首处差异：字节 \d+，第 2 行/)
   outputs['client.js'] = original.replace('abcdef0', 'unknown')
   check(0, /与重建一致/)
+  // 宿主产物（lib/index.js）同样忽略 BUILD_TAG 赋值差异（0.7.49 起 /config 暴露 buildTag），
+  // 但其它内容差异仍必须检出——否则漂移检查会对宿主失明。
+  outputs['index.js'] = hostOriginal.replace('abcdef0', '9999999')
+  check(0, /与重建一致/)
+  outputs['index.js'] = 'var BUILD_TAG = "1234567";\nexport const name = "changed";\n'
+  check(1, /lib\/index\.js：首处差异/)
+  outputs['index.js'] = hostOriginal.replace('abcdef0', '1234567')
   outputs['client.js'] = original + 'const other = "abcdef0";\n'
   check(1, /首处差异/)
   outputs['client.js'] = original

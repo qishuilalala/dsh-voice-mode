@@ -12,10 +12,11 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 
-/** 构建时注入（build.mjs define）：构建来源的 git 短哈希；供 /config 暴露给界面做版本一致性检测。 */
-declare const __BUILD_TAG__: string
-/** 模块级构建标签：用变量引用（而非直接内联字面量），使 check-lib-drift 的 BUILD_TAG 归一化对宿主同样生效。 */
-const BUILD_TAG = __BUILD_TAG__
+/** 构建来源的 git 短哈希：由 build.mjs 以 banner 写入 globalThis（源码直接 import 时为 unknown）。 */
+const BUILD_TAG: string = (() => {
+  const v = (globalThis as { __DSHVM_BUILD_TAG__?: unknown }).__DSHVM_BUILD_TAG__
+  return typeof v === 'string' && v ? v : 'unknown'
+})()
 import z from '@deepseek-ai/schemastery'
 // Type-only: pulls the webServer Context merge (ctx.webServer) into scope.
 import type {} from '@deepseek-ai/dsh-host-webserver'
