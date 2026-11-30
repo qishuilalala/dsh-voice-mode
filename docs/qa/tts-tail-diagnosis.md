@@ -19,6 +19,23 @@
 | 客户端「hold 最后一块再播」设计 | ❌ 排除 | 播放引擎 `push(frame)` → `drainPending()` 即时 decode 并 `src.start(at)`，无尾块保留 |
 | `noteTurnEnd` 提前返回导致 idle 丢失 | ✅ 存在但**只在**「尾句在 noteTurnEnd 之后才入队」时 | `tts-queue.ts` 的 `openTurns` 会被后续 enqueue 重新打开，pump finally 不再补发 → 该轮 idle 丢失（不会导致静默，只会让 once 模式延后退） |
 
+## 已复现的客户端机制（2026-11-30 探针实测）
+
+用仓库现成台架（真 `voiceClient` + `micRenderer` + AudioContext 桩）跑了下列场景，逐条记录「真正被调度起播的句数」：
+
+| 场景 | 时序 | 结果 |
+|---|---|---|
+| A | 句0、句1 帧 → 无 idle | 2/2 起播 ✅ |
+| B | 句0、句1 → tts-idle | 2/2 ✅ |
+| C | 单句 → 结束 | 1/1 ✅ |
+| D | 单句 → turn=listening → tts-idle | 1/1 ✅ |
+| E | toggle 语音模式进入后两句 | 2/2 ✅ |
+| **F** | 句0 播完 → **backchannel hold 生效** → 句1 帧（data+final） | **1/2，尾句整句消失** ❌ |
+
+**F 是本轮唯一复现出的静默丢句机制，且它结构性只吃「最后一句」**：`client.tsx` 的 hold 分支在 `holdSpeechFrames >= HOLD_CLEAR_FRAMES(=2)` 之前 `return` 丢弃帧；每句恒 2 帧（data+final），若 hold 恰好覆盖最后一句的两帧，该句**永远不会再被投递**（后面没有帧来触发恢复）。用户外放扬声器时，AI 自身声音被采到并被判成「用户附和（backchannel）」正是触发源，与「外放」「toggle 持续收音」这两个报告特征吻合。
+
+**但是**：F 只能解释「尾句没播」，**解释不了「下一轮才念出来」**——被丢弃的帧不会重播。因此该症状仍可能是两种成因叠加（F 丢句 + 用户把下一轮首句误听成上一轮尾句），或另有「延迟起播」机制（下一轮 `warm()` 恢复被挂起的 AudioContext 时，已调度但未走动的 source 一起响起），需现场数据区分。
+
 ## 一键取证（下次复现时按此抓数据）
 
 1. **宿主侧**：以 `DSHVM_TTS_DEBUG=1` 重启 dsh（`systemctl restart dsh.service` 或对应 profile），复现一轮回复，抓服务日志：
