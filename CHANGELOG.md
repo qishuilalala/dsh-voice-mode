@@ -13,6 +13,7 @@
   ① backchannel 让位窗口直接丢帧 → 改为缓冲 + 到期补投（`hold-no-loss` / `hold-clear`）；
   ② AudioContext 被系统/设备挂起后，最后一句「已调度未走动」会静默到下一轮首个帧 → 新增 resume 看门狗（`audio-context-resume`）；
   ③ `<audio>` 降级链媒体元素既不 ended 也不 error 时永久卡死、此后全静默 → 新增按「时长 + 宽限」推进（`fallback-stall-guard`）。
+  hold 缓冲还补齐了与 once 收尾的交互（新增 `hasHeldAudio()`，缓冲未清空时不判「读完」；补投后恢复 `ttsDrained` 语义）。
   另补两处诊断痕迹（`tts-drop-container` / `tts-fallback-stall`），并逐点审计全部静默丢句入口（18 处，见 `docs/qa/tts-tail-diagnosis.md`）。
 - **backchannel 让位窗口会整句吞掉朗读**（Issue #78 的根因候选，已确证并修复）：hold 期原实现直接丢帧，而每句恰 2 帧（data+final），若窗口覆盖**一轮的最后一句话**，该句后面没有任何帧能触发恢复 → 整句永久丢失。真机表现为「每轮最后一句从不朗读」，外放扬声器时 AI 自身声音被采到、被判成用户附和正是触发源。现改为：窗口内**缓冲**、到期**补投**（让位语义保留：窗口内不出声，但话不丢）；显式清 hold（硬打断/退出/让步）仍丢弃缓冲，避免打断后补播旧句。回归锁：`test/hold-no-loss.test.mjs`、`test/hold-clear.test.mjs`（后者按新语义重写）。
 

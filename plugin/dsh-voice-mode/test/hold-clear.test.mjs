@@ -109,11 +109,15 @@ console.log('② 行为：hold 期整句缓冲，窗口结束补投起播')
   try {
     c.bus.setBackchannelHold(Date.now() + 120)
     sentence(c, 0)
+    // hold 期间 host 可能已发 tts-idle（队列空但音频还压在缓冲里）
+    c.emit('tts-idle', { sessionId: 'A' })
     await sleep(60)
     assert.equal(c.bus.ui.playing, false, 'hold 窗口内不应起播（让位语义保留）')
+    assert.equal(c.bus.hasHeldAudio(), true, 'hold 期间应报告「缓冲中有未播音频」')
     await sleep(240)
     assert.ok(c.audios.some((a) => a.paused === false), 'hold 结束后必须补投并起播，不得整句丢失')
-    t('hold 期整句在窗口结束后补投起播')
+    assert.equal(c.bus.hasHeldAudio(), false, '补投后缓冲应清空')
+    t('hold 期整句在窗口结束后补投起播（含 hasHeldAudio 语义）')
   } finally {
     c.close()
   }

@@ -320,6 +320,8 @@ interface VoiceBus {
   onAudioFrame(fn: (frame: TtsChunkFrame) => void): () => void
   /** 批 5：设置/清除 backchannel 让位窗口（hardBreak 路径清 0；onBackchannel 触发设 now+1500）。 */
   setBackchannelHold(untilMs: number): void
+  /** Issue #78：hold 缓冲中是否还有待补投的音频（once 收尾判定据此把「缓冲中」视作未读完）。 */
+  hasHeldAudio(): boolean
   /** 清播放队列 + 停当前句（本地 skip，打断第一层）。 */
   skipAudio(): void
   /** 收起播后驻留字幕（或钉住回看抽屉期间暂停自动消隐）。 */
@@ -1833,7 +1835,15 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     const frames = heldFrames
     heldFrames = []
     if (!play) return
+    // hold 期间 host 可能已发 tts-idle（队列空了，但音频还压在缓冲里）。processAudioFrame
+    // 会把 drained 清成 false；补投完成后要恢复「宿主队列已空」的事实，否则 once 模式
+    // 只能等 ONCE_STALL_MS 兜底才退出（用户感知为「说完不退出」）。
+    const drainedBefore = ui.ttsDrained === true
     for (const f of frames) processAudioFrame(f)
+    if (drainedBefore && heldFrames.length === 0) {
+      ui.ttsDrained = true
+      notify()
+    }
   }
   audioListeners.add((frame) => {
     if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
@@ -2031,6 +2041,9 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       return () => {
         audioListeners.delete(fn)
       }
+    },
+    hasHeldAudio() {
+      return heldFrames.length > 0
     },
     setBackchannelHold(untilMs) {
       // Issue #78：hold 期帧改为缓冲。显式清（hardBreak/退出传 0）必须丢弃缓冲——
@@ -3009,7 +3022,8 @@ export function MicButton({
     const running = useSession ? runningRef.current : bus.ui.turn === 'agent-speaking'
     if (running) o.sawRun = true
     const quiet = o.sawRun && !running && !bus.ui.playing
-    const done = onceFinished(o, running, bus.ui.ttsDrained === true, bus.ui.playing)
+    // Issue #78：hold 缓冲里还有音频时不得判「读完」（否则 once 会退出并丢弃缓冲）。
+    const done = onceFinished(o, running, bus.ui.ttsDrained === true && !bus.hasHeldAudio(), bus.ui.playing)
     if (done && !o.settle) {
       setOnceEnding(true)
       o.settle = setTimeout(() => {
