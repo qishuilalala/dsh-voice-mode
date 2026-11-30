@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-mode",
-  "version": "0.7.46",
+  "version": "0.7.47",
   "description": "DSH 语音插件：本地流式语音识别输入、按住说话、回复朗读、实时字幕与发声打断（含 VITS/Kokoro/Edge/OpenAI/MiMo）。",
   "author": {
     "name": "qishuilalala",
