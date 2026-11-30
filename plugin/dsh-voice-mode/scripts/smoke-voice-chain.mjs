@@ -303,6 +303,36 @@ if (ttsDown && heard) {
       ? ok(`每句 final 帧都真实起播（${fmt}，含最后一句）`)
       : bad(`有句子收到音频却未起播（${fmt}）——尾句静默缺陷回归`)
   }
+  // DSHVM_VC_MULTI=N：同一语音会话连续 N 轮，逐轮断言「每句 final 帧 → 真实起播」。
+  // 单轮通过不代表多轮通过——跨回合状态（seq/拒绝线/队列回收/焦点）只在第 2 轮起出现。
+  const multiTurns = Number(process.env.DSHVM_VC_MULTI) || 1
+  if (multiTurns > 1) {
+    const activeSid = await page.evaluate(async () => (await (await fetch('/voice-mode')).json()).active)
+    for (let turn = 2; turn <= multiTurns; turn++) {
+      await page.evaluate(() => { window.__vc.audio = 0; window.__vc.finals = 0; window.__vc.starts = 0; window.__vc.lastFinalId = -1 })
+      const status = await page.evaluate(async ([sid, t]) => {
+        const r = await fetch('/api/session/prompt', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ type: 'client-request', rpcId: 'vc-mt-' + t, method: 'session/prompt', payload: { args: { request: { sessionId: sid, requestId: 'vc-mt-req-' + t, mode: 'queue', content: [{ type: 'text', text: '请用中文连续说三句关于第' + t + '个话题的短句，每句以句号结尾，不要列表和代码。' }] } } } }),
+        })
+        return r.status
+      }, [activeSid, turn])
+      let prevAudio = -1
+      let stableTurns = 0
+      let mv = { audio: 0, finals: 0, starts: 0 }
+      for (let i = 0; i < 120; i++) {
+        await page.waitForTimeout(500)
+        mv = await page.evaluate(() => window.__vc)
+        if (mv.audio === prevAudio) stableTurns++
+        else { stableTurns = 0; prevAudio = mv.audio }
+        if (mv.finals > 0 && stableTurns >= 6) break
+      }
+      const mfmt = `turn=${turn} http=${status} audio=${mv.audio} final=${mv.finals} 起播=${mv.starts}`
+      mv.finals > 0 && mv.starts >= mv.finals
+        ? ok(`多轮第 ${turn} 轮：每句 final 帧都真实起播（${mfmt}）`)
+        : bad(`多轮第 ${turn} 轮：有句子收到音频却未起播（${mfmt}）`)
+    }
+  }
   if (once && vc.audio >= 1) {
     // once：回复读完（回合结束 + host tts-idle + 本地播完 + 1.2s 稳定窗）后自动退出，按钮回到未激活
     let exited = false

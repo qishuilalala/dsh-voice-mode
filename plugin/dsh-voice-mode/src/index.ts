@@ -11,6 +11,9 @@
  *  - 模型：懒下载 + .part 断点续传至 cacheDir（默认 ~/.cache/dsh-voice-mode/models/）。
  */
 import type { Context } from '@deepseek-ai/cordis'
+
+/** 构建时注入（build.mjs define）：构建来源的 git 短哈希；供 /config 暴露给界面做版本一致性检测。 */
+declare const __BUILD_TAG__: string
 import z from '@deepseek-ai/schemastery'
 // Type-only: pulls the webServer Context merge (ctx.webServer) into scope.
 import type {} from '@deepseek-ai/dsh-host-webserver'
@@ -1619,6 +1622,9 @@ export function apply(ctx: Context, config: Config): void {
             openaiPreset: vset.openaiPreset,
             audioMime: queue.mime,
             allowLan: config.allowLan,
+            // Issue #78 排查副产物：宿主构建标签，供界面检测「宿主与界面版本不一致」
+            // （插件升级后只刷新页面不重启宿主时，宿主侧修复不会生效，需明确提示）。
+            buildTag: typeof __BUILD_TAG__ === 'string' ? __BUILD_TAG__ : 'unknown',
           })
       },
     }),

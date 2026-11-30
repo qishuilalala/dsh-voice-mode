@@ -138,6 +138,9 @@ await buildAtomically({
   bundle: true,
   format: 'esm',
   platform: 'node',
+  // Issue #78：宿主 /config 需要暴露自身构建标签（供界面检测「宿主/界面混合版本」），
+  // 与客户端同名 define——此前只有客户端注入，宿主 use 到会 ReferenceError。
+  define: { __BUILD_TAG__: JSON.stringify(BUILD_TAG) },
   plugins: [
     {
       name: 'msedge-tts-local-cjs',

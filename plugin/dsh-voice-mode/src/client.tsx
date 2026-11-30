@@ -14,6 +14,7 @@ import { createAsrEngine, type AsrEngine, type AsrState, type EchoRefSource } fr
 import { NlmsAec, estimateBulkDelay } from './aec.ts'
 import { resampleLinear } from './resample.ts'
 import { fixtureRecorder } from './fixture-recorder.ts'
+import { isVersionMismatch, versionMismatchText } from './version-guard.ts'
 import { errorText } from './error-text.ts'
 import { shouldSteerSubmit, trySteerSubmit, type SteerSession } from './steer-submit.ts'
 import { composeDraft, shouldWritePartial } from './draft-compose.ts'
@@ -2675,11 +2676,27 @@ export function MicButton({
    *  批 B：fetchConfig 白名单补 5 ASR 字段透传（plan §12 批 B 周全修复）；
    *  host-only 字段 cacheDir / allowLan / audioMime / ttsEngine / modelHost 不透传（对抗性审查 B3 决定）——
    *  这些字段 host 内部使用，client 不消费，透传暴露抽象边界 + 增加传输体积。 */
+  /** Issue #78：版本不一致提示只弹一次（每次页面加载一次）。 */
+  let versionNoticeShown = false
   const fetchConfig = async (): Promise<VoiceBootConfig> => {
     try {
       const res = await fetch(`${location.origin}${BASE_PATH}/config`, { signal: AbortSignal.timeout(TOGGLE_TIMEOUT_MS) }) // I-7：超时走 catch 兜底 bootNow()
       if (!res.ok) return bootNow()
-      const c = (await res.json()) as Partial<VoiceBootConfig>
+      const c = (await res.json()) as Partial<VoiceBootConfig> & { buildTag?: unknown }
+      // Issue #78：宿主/界面版本一致性（混合版本会让宿主侧修复静默不生效）。
+      try {
+        const clientTag = String(__BUILD_TAG__)
+        const hostTag = typeof c.buildTag === 'string' ? c.buildTag : ''
+        if (!versionNoticeShown && isVersionMismatch(clientTag, hostTag)) {
+          versionNoticeShown = true
+          const msg = versionMismatchText(t('versionMismatchNotice'), clientTag, hostTag)
+          bus.setNotice(msg)
+          debugLog('version-mismatch', { client: clientTag, host: hostTag })
+          console.warn(`[dsh-voice-mode] ${msg}`)
+        }
+      } catch {
+        // 判定失败不影响启动
+      }
       const cur = bootNow()
       const next: VoiceBootConfig = {
         basePath: c.basePath ?? cur.basePath,
