@@ -2640,6 +2640,13 @@ async function listEdgeVoices(force = false) {
     }
   }
 }
+function ttsDebugEnabled() {
+  const v = process.env.DSHVM_TTS_DEBUG;
+  return v === "1" || v === "true";
+}
+function ttsDebug(line) {
+  if (ttsDebugEnabled()) console.error(`[dsh-voice-mode][tts-debug] ${Date.now()} ${line}`);
+}
 var TtsQueue = class {
   /**
    * 各会话队列：只在**有活**时存在（见 pump finally 的退休处置），不再随历史会话数增长。
@@ -2771,7 +2778,11 @@ var TtsQueue = class {
     if (this.closed) return;
     this.openTurns.delete(sessionId);
     if (this.isIdle(sessionId)) this.queues.delete(sessionId);
-    if (!this.awaitTurnEnd || !this.isIdle(sessionId)) return;
+    if (!this.awaitTurnEnd || !this.isIdle(sessionId)) {
+      ttsDebug(`noteTurnEnd sid=${sessionId} deferred (busy or pending)`);
+      return;
+    }
+    ttsDebug(`idle sid=${sessionId} from=noteTurnEnd`);
     try {
       this.onIdle?.(sessionId);
     } catch {
@@ -3003,6 +3014,7 @@ var TtsQueue = class {
           audio: buf.toString("base64"),
           mime
         };
+        ttsDebug(`frame sid=${sessionId} seq=${sentenceId} kind=data bytes=${buf.length} mime=${mime}`);
         for (const fn of this.listeners) {
           try {
             fn(dataFrame);
@@ -3018,6 +3030,7 @@ var TtsQueue = class {
           audio: "",
           mime
         };
+        ttsDebug(`frame sid=${sessionId} seq=${sentenceId} kind=final chars=${item.text.length}`);
         for (const fn of this.listeners) {
           try {
             fn(finalFrame);
@@ -3037,6 +3050,7 @@ var TtsQueue = class {
       if (this.closed) return;
       if (q.pending.length === 0) {
         if (!this.openTurns.has(sessionId)) {
+          ttsDebug(`idle sid=${sessionId} from=pump-drain`);
           try {
             this.onIdle?.(sessionId);
           } catch {
