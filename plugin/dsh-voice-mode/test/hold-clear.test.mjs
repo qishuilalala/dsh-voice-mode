@@ -1,289 +1,142 @@
 /**
- * M8 hold 期 ≥2 说话帧清 hold 补测（批 7O，backchannelYield 语义域优化延伸，I10 豁免域）。
- * 运行：node test/hold-clear.test.mjs（npm test 串联）
+ * backchannel 让位窗口（hold）的**不丢句**语义验收（Issue #78 根治后的行为锁）。
  *
- * 背景：backchannel 命中 → setBackchannelHold(now + yieldMs) → hold 期内 TTS 帧静默丢弃
- * （client.tsx audioListeners 帧回调入口）。问题：1.5s hold 会截掉 AI 的完整长句
- * （「AI 不让我说完」反体验）。审查裁定（评审 I1 方案 c）：保持现行为 + 诚实措辞——
- * hold 短路约一句时长（首句 data+final 两帧均被丢弃），达到 HOLD_CLEAR_FRAMES
- * （=1 个完整句的 2 帧）后清除 hold，第二句起恢复播放；缓冲重放登记为后续优化。
+ * 历史：批 7O M8 的旧行为是 hold 期直接丢帧（累计 2 帧清 hold），当时把「整句被吞」
+ * 作为让位代价、缓冲重放登记为后续优化（见 Issue #78：外放时 AI 自身声音被采到、
+ * 被判成用户附和 → hold 恰好覆盖「一轮最后一句话」→ 整句永远不播）。
+ * 现行为：hold 期只缓冲，到期补投；显式清 hold（打断/退出/让步传 0）丢弃缓冲，
+ * 确保「用户打断后不会再冒出一句旧话」。
  *
- * 实现策略：
- *  1) esbuild 真编译 src/client.tsx（react/asr/aec/resample/fixture-recorder/settings-form/
- *     strings stubbed + define 注入 BUILD_TAG/AudioWorklet），做产物字符串体检——
- *     确认 HOLD_CLEAR_FRAMES / holdSpeechFrames / 清 hold 逻辑真实存在于产物中，并
- *     钉死 HOLD_CLEAR_FRAMES = 2 阈值（源码改 2→3 测试即红）。
- *  2) 行为测试：镜像 client.tsx:977-1035 帧回调全路径（hold 判定 + :998 完整性守卫 +
- *     数据帧缓冲），驱动 mock 帧序列验证「首句 data+final 均被丢弃、第二句起恢复播放」。
- *
- * 不变量 I4 零触碰：本测试不修改 src/tts-queue.ts pump 与 TTS 帧协议。
+ * 本文件锁三件事：
+ *  ① 缓冲机制真实存在于客户端产物（缓冲字段 / 补投函数 / 显式清丢弃），防止被误删后失明；
+ *  ② 行为：hold 期到达的整句在窗口结束后补投并起播（与 hold-no-loss.test.mjs 互补，
+ *     那边锁用户可观察结果，这里锁实现存在性）；
+ *  ③ 行为：显式硬打断（setBackchannelHold(0) + skipAudio）后缓冲被丢弃，不补播旧句。
  */
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-const tmp = mkdtempSync(join(tmpdir(), 'dsh-vm-hold-'))
+const tmp = mkdtempSync(join(tmpdir(), 'dsh-vm-hold-clear-'))
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-let passed = 0
-const t = (name, fn) => {
-  fn()
-  passed++
-  console.log('  ✓ ' + name)
-}
-
-// --------------------------------------------------------------------------
-// Stub（同 yield-ms-wiring.test.mjs 手法）
-// --------------------------------------------------------------------------
-const reactStub = join(tmp, 'react-stub.mjs')
-writeFileSync(reactStub, `
-export const useEffect = () => {}
-export const useRef = () => ({ current: null })
-export const useState = () => [null, () => {}]
-export const createElement = (Comp, props) => ({ Comp, props })
-export const Fragment = 'fragment'
-export const createContext = () => ({ Provider: () => null, Consumer: () => null })
-export const memo = (x) => x
-export const forwardRef = (x) => x
-export default { useEffect, useRef, useState, createElement, Fragment, createContext, memo, forwardRef }
-`)
-const asrStub = join(tmp, 'asr-stub.mjs')
-writeFileSync(asrStub, `
-export function createAsrEngine(config, sessionId) {
-  globalThis.__capturedConfig = config
-  return {
-    state: 'idle', start: async () => {}, stop: async () => {},
-    forceSend: () => {}, beginHeld: () => {}, endHeld: () => {}, holding: false,
-    aboveEchoFloor: () => false, echoLevels: () => ({ floorRms: 0, residualRms: 0, peakRms: 0 }),
-    discardSegment: async () => {}, onSegment: () => () => {}, onPartial: () => () => {},
-    onState: () => () => {}, onError: () => () => {}, onLevel: () => () => {},
-    onTelemetry: () => () => {}, feed: async () => ({ text: '' }), unduck: () => {},
-    warm: () => {}, push: () => {}, onPush: () => () => {},
-  }
-}
-`)
-const aecStub = join(tmp, 'aec-stub.mjs')
-writeFileSync(aecStub, `
-export class NlmsAec { constructor() {} process(mic, ref) { return mic } windowAt(_t, n) { return new Float32Array(n) } setFrozen(_f) {} }
-export function estimateBulkDelay() { return 0 }
-`)
-const resampleStub = join(tmp, 'resample-stub.mjs')
-writeFileSync(resampleStub, `export function resampleLinear(s, _fr, _to) { return s }`)
-const fixtureStub = join(tmp, 'fixture-stub.mjs')
-writeFileSync(fixtureStub, `
-export const fixtureRecorder = { isActive: false, begin() {}, mark() {}, noteDetect() {} }
-`)
-const settingsFormStub = join(tmp, 'settings-form-stub.mjs')
-writeFileSync(settingsFormStub, `export const VoiceSettingsCard = () => null`)
-const stringsStub = join(tmp, 'strings-stub.mjs')
-writeFileSync(stringsStub, `
-export const t = (k) => k
-export const tr = (k) => k
-export const useT = () => ({ t: (k) => k, tr: (k) => k })
-export const locale = () => 'zh'
-export const setLocale = () => {}
-export const FIELD_LABELS = {}
-export const DESC_LABELS = {}
-export const STATE_LABELS = {}
-export const SECTION_LABELS = {}
-export const TKey = {}
-export const useLang = () => 'zh'
-export const bindLocale = () => () => {}
-export const activeLocale = () => 'zh'
-export const lang = () => 'zh'
-export const errorText = (_b, k) => k
-`)
-
-const clientBundle = join(tmp, 'client.bundle.mjs')
+// ---------------------------------------------------------------------------
+// ① 产物字符串体检：缓冲方案的关键实现必须在产物里
+// ---------------------------------------------------------------------------
+const bundle = join(tmp, 'client.bundle.mjs')
 await build({
   entryPoints: [join(here, '..', 'src', 'client.tsx')],
-  outfile: clientBundle,
+  outfile: bundle,
   bundle: true,
   format: 'esm',
   platform: 'neutral',
-  external: ['sherpa-onnx'],
   define: {
     __BUILD_TAG__: JSON.stringify('test-hold-clear'),
     __AUDIO_WORKLET__: JSON.stringify('// stub worklet source for test'),
   },
-  alias: { react: reactStub },
-  plugins: [
-    {
-      name: 'stub-client-deps',
-      setup(b) {
-        b.onResolve({ filter: /\.\.?\/(asr|aec|resample|fixture-recorder|strings|i18n|error-text)\.ts$/ }, (args) => {
-          const map = {
-            '\\./asr\\.ts$': asrStub,
-            '\\./aec\\.ts$': aecStub,
-            '\\./resample\\.ts$': resampleStub,
-            '\\./fixture-recorder\\.ts$': fixtureStub,
-            '\\./strings\\.ts$': stringsStub,
-            '\\./i18n\\.ts$': stringsStub,
-            '\\./error-text\\.ts$': stringsStub,
-          }
-          for (const [pat, target] of Object.entries(map)) {
-            if (new RegExp(pat).test(args.path)) return { path: target }
-          }
-        })
-        b.onResolve({ filter: /\.\.?\/(settings-form)\.tsx$/ }, () => ({ path: settingsFormStub }))
-      },
-    },
-  ],
   logLevel: 'silent',
 })
+const src = readFileSync(bundle, 'utf8').replace(/\s+/g, ' ')
 
-const clientSrc = readFileSync(clientBundle, 'utf8')
-
-// --------------------------------------------------------------------------
-// 1) bundle 字符串体检（防源码逻辑被误删/改名后测试失明）
-// --------------------------------------------------------------------------
-console.log('① bundle 字符串体检（清 hold 逻辑真实存在于产物）')
-
-t('bundle 含 HOLD_CLEAR_FRAMES 阈值常量', () => {
-  assert.ok(clientSrc.includes('HOLD_CLEAR_FRAMES'), 'bundle 缺 HOLD_CLEAR_FRAMES（阈值常量被删/改名）')
-})
-t('bundle 钉死 HOLD_CLEAR_FRAMES = 2（源码改阈值测试即红）', () => {
-  // esbuild 未压缩产物保留 `var HOLD_CLEAR_FRAMES = 2;`——钉死阈值，防止源码 2→3 后
-  // 本测试镜像（局部 const 2）仍绿而失明。
-  assert.ok(/HOLD_CLEAR_FRAMES\s*=\s*2\b/.test(clientSrc), 'bundle 缺 HOLD_CLEAR_FRAMES = 2（阈值被改，需同步测试镜像）')
-})
-t('bundle 含 holdSpeechFrames 计数变量', () => {
-  assert.ok(clientSrc.includes('holdSpeechFrames'), 'bundle 缺 holdSpeechFrames（计数变量被删/改名）')
-})
-t('bundle 仍含 hold 丢帧守卫 backchannelHoldUntil && Date.now() < backchannelHoldUntil（I4/I5 不破坏）', () => {
-  assert.ok(
-    clientSrc.includes('backchannelHoldUntil') && clientSrc.includes('holdSpeechFrames'),
-    'bundle 缺 backchannelHoldUntil hold 守卫——原让位链路被破坏',
-  )
-})
-t('bundle 含计数自增 + 清 hold 赋值（backchannelHoldUntil = 0）', () => {
-  // esbuild 编译后 `holdSpeechFrames += 1` 保持；`backchannelHoldUntil = 0` 清 hold 保持。
-  assert.ok(/holdSpeechFrames\s*\+=\s*1/.test(clientSrc), 'bundle 缺 holdSpeechFrames += 1 计数')
-  assert.ok(/backchannelHoldUntil\s*=\s*0/.test(clientSrc), 'bundle 缺 backchannelHoldUntil = 0 清 hold')
-})
-t('bundle 含 setBackchannelHold 重置 holdSpeechFrames = 0（每次设新窗口清零，防跨窗口残留）', () => {
-  // 真实 client.tsx setBackchannelHold(untilMs) { backchannelHoldUntil = untilMs; holdSpeechFrames = 0 }
-  // （批 7O M8）。下方镜像测试手工置零只是模拟——真重置由本 bundle 锁看守。
-  assert.ok(
-    /setBackchannelHold\(untilMs\)\s*\{[^}]*holdSpeechFrames\s*=\s*0/.test(clientSrc),
-    'bundle 缺 setBackchannelHold 内的 holdSpeechFrames = 0 重置——跨窗口计数残留会让新窗口少丢帧',
-  )
-})
-
-// --------------------------------------------------------------------------
-// 2) 行为测试：镜像帧回调全路径（hold 判定 + :998 完整性守卫 + 数据帧缓冲）
-//    verbatim 重建 client.tsx:977-1035；帧协议每句恒 2 帧（data chunkId=0 + final chunkId=1）。
-// --------------------------------------------------------------------------
-console.log('② 行为测试：首句 data+final 均被丢弃、第二句起恢复播放')
-
-const HOLD_CLEAR_FRAMES = 2
-
-/**
- * 镜像 client.tsx audioListeners 帧回调全路径（hold 判定 + 句边界 + :998 完整性守卫 + 数据缓冲）。
- * 帧协议：每句 2 帧——data 帧（final=false, chunkId=0）→ 缓冲 curChunkCount+1；
- *   final 帧（final=true, chunkId=1）→ chunkId 必须等于 curChunkCount 才组装播放，否则完整性丢弃。
- * 返回帧处置结果：'hold-drop' | 'integrity-drop' | 'buffer' | 'play'。
- */
-const processFrame = (state, frame, now) => {
-  // hold 判定（client.tsx:977-986）
-  if (state.backchannelHoldUntil && now < state.backchannelHoldUntil) {
-    state.holdSpeechFrames += 1
-    if (state.holdSpeechFrames >= HOLD_CLEAR_FRAMES) {
-      state.backchannelHoldUntil = 0
-      state.holdSpeechFrames = 0
-      // 本帧不再因 hold 丢弃，继续走拼帧/完整性校验
-    } else {
-      return 'hold-drop'
-    }
-  }
-  // 句边界重置（client.tsx:989-994）
-  if (frame.sentenceId !== state.curSentenceId) {
-    state.curSentenceId = frame.sentenceId
-    state.curChunkCount = 0
-  }
-  if (frame.final) {
-    // 完整性守卫（client.tsx:995-1004）：final 的 chunkId 必须等于已收 data 帧数
-    if (frame.chunkId !== state.curChunkCount) {
-      state.curSentenceId = null
-      state.curChunkCount = 0
-      return 'integrity-drop'
-    }
-    // 组装播放（client.tsx:1005-1028）
-    state.curSentenceId = null
-    state.curChunkCount = 0
-    state.played.push(frame.sentenceId)
-    return 'play'
-  }
-  // 数据帧缓冲（client.tsx:1030-1035）
-  state.curChunkCount += 1
-  return 'buffer'
+let passed = 0
+const t = (name) => {
+  passed++
+  console.log('  ✓ ' + name)
 }
 
-/** 新建一个 hold 激活 + 无残留句缓冲的初始状态。 */
-const newState = (now) => ({
-  backchannelHoldUntil: now + 1000,
-  holdSpeechFrames: 0,
-  curSentenceId: null,
-  curChunkCount: 0,
-  played: [],
-})
+console.log('① 产物体检：hold 缓冲 + 到期补投实现存在')
+assert.ok(src.includes('heldFrames'), 'bundle 缺 heldFrames（hold 缓冲被删/改名）')
+assert.ok(src.includes('flushHeldFrames'), 'bundle 缺 flushHeldFrames（补投函数被删/改名）')
+t('含 hold 缓冲与补投函数')
+assert.ok(
+  /backchannelHoldUntil && Date\.now\(\) < backchannelHoldUntil\) \{ heldFrames\.push/.test(src),
+  'hold 分支未把帧放入缓冲（可能回退成直接丢弃）',
+)
+t('hold 分支把帧放入缓冲而非丢弃')
+assert.ok(src.includes('flushHeldFrames(false)'), 'bundle 缺「显式清 hold 丢弃缓冲」调用')
+t('显式清 hold（传 0）会丢弃缓冲')
 
-t('hold 期首句 data 帧 → hold 丢弃（计数=1，句缓冲不建立）', () => {
-  const now = Date.now()
-  const s = newState(now)
-  const r = processFrame(s, { sentenceId: 1, chunkId: 0, final: false }, now)
-  assert.equal(r, 'hold-drop', '首句 data 帧应被 hold 丢弃')
-  assert.equal(s.holdSpeechFrames, 1)
-  assert.equal(s.curChunkCount, 0, 'data 帧被 hold 丢，curChunkCount 仍 0')
-})
+// ---------------------------------------------------------------------------
+// ②③ 行为测试：真实客户端 + 假 SSE + <audio> 降级路径（无 AudioContext 时天然走它）
+// ---------------------------------------------------------------------------
+const { voiceClient } = await import('./helpers/voice-client.mjs')
 
-t('hold 期首句 final 帧 → 清 hold 但撞 :998 完整性守卫被丢弃（首句必丢）', () => {
-  const now = Date.now()
-  const s = newState(now)
-  processFrame(s, { sentenceId: 1, chunkId: 0, final: false }, now) // data 帧被 hold 丢
-  const r = processFrame(s, { sentenceId: 1, chunkId: 1, final: true }, now) // final 帧清 hold 后撞守卫
-  assert.equal(r, 'integrity-drop', '首句 final 帧应撞完整性守卫被丢弃（data 已丢 → chunkId 1 !== curChunkCount 0）')
-  assert.equal(s.backchannelHoldUntil, 0, 'hold 应被清（阈值达到）')
-  assert.equal(s.holdSpeechFrames, 0, '计数应重置')
-  assert.equal(s.played.length, 0, '首句不得被播放')
-})
+async function newClient() {
+  globalThis.sessionStorage = { getItem: () => 'tab', setItem() {}, removeItem() {} }
+  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
+  globalThis.location = { origin: 'http://localhost' }
+  const c = await voiceClient()
+  c.bus.setUi({ boot: { ...c.bus.ui.boot, readAloud: 'always' } })
+  c.bus.setFocusedSession('A', 'tab')
+  c.emit('focus', { sessionId: 'A', tabId: 'tab' })
+  c.emit('turn', { sessionId: 'A', state: 'agent-speaking', turn: 1 })
+  return c
+}
 
-t('第二句 data+final → 缓冲后正常播放（第二句起恢复播放）', () => {
-  const now = Date.now()
-  const s = newState(now)
-  processFrame(s, { sentenceId: 1, chunkId: 0, final: false }, now)
-  processFrame(s, { sentenceId: 1, chunkId: 1, final: true }, now)
-  // hold 已清，第二句正常走完整路径
-  const r1 = processFrame(s, { sentenceId: 2, chunkId: 0, final: false }, now)
-  const r2 = processFrame(s, { sentenceId: 2, chunkId: 1, final: true }, now)
-  assert.equal(r1, 'buffer', '第二句 data 帧应正常缓冲')
-  assert.equal(r2, 'play', '第二句 final 帧应正常播放')
-  assert.deepEqual(s.played, [2], '第二句应被播放')
-})
+/** 合法最小 WAV（避免 B7 容器校验把测试帧当坏句丢弃）。 */
+const WAV = (() => {
+  const sr = 24000
+  const n = sr
+  const b = Buffer.alloc(44 + n * 2)
+  b.write('RIFF', 0)
+  b.writeUInt32LE(36 + n * 2, 4)
+  b.write('WAVE', 8)
+  b.write('fmt ', 12)
+  b.writeUInt32LE(16, 16)
+  b.writeUInt16LE(1, 20)
+  b.writeUInt16LE(1, 22)
+  b.writeUInt32LE(sr, 24)
+  b.writeUInt32LE(sr * 2, 28)
+  b.writeUInt16LE(2, 32)
+  b.writeUInt16LE(16, 34)
+  b.write('data', 36)
+  b.writeUInt32LE(n * 2, 40)
+  return b.toString('base64')
+})()
+const sentence = (c, seq) => {
+  c.emit('audio', { sessionId: 'A', sentenceId: seq, chunkId: 0, final: false, audio: WAV, mime: 'audio/wav' })
+  c.emit('audio', { sessionId: 'A', sentenceId: seq, chunkId: 1, final: true, audio: '', text: 'S' + seq, mime: 'audio/wav' })
+}
 
-t('非 hold 期（backchannelHoldUntil=0）→ 直接走完整路径，不计数', () => {
-  const now = Date.now()
-  const s = { backchannelHoldUntil: 0, holdSpeechFrames: 0, curSentenceId: null, curChunkCount: 0, played: [] }
-  const r = processFrame(s, { sentenceId: 1, chunkId: 0, final: false }, now)
-  assert.equal(r, 'buffer', '非 hold 期 data 帧应缓冲')
-  assert.equal(s.holdSpeechFrames, 0, '非 hold 期不应计数')
-})
+console.log('② 行为：hold 期整句缓冲，窗口结束补投起播')
+{
+  const c = await newClient()
+  try {
+    c.bus.setBackchannelHold(Date.now() + 120)
+    sentence(c, 0)
+    await sleep(60)
+    assert.equal(c.bus.ui.playing, false, 'hold 窗口内不应起播（让位语义保留）')
+    await sleep(240)
+    assert.ok(c.audios.some((a) => a.paused === false), 'hold 结束后必须补投并起播，不得整句丢失')
+    t('hold 期整句在窗口结束后补投起播')
+  } finally {
+    c.close()
+  }
+}
 
-t('新 hold 窗口重置计数（镜像模拟 setBackchannelHold 的 holdSpeechFrames=0 语义；真重置由上方 bundle 锁看守）', () => {
-  const now = Date.now()
-  const s = newState(now)
-  processFrame(s, { sentenceId: 1, chunkId: 0, final: false }, now) // 计数=1
-  // 新 hold 窗口（如 onBackchannel 再次触发）：真实路径由 setBackchannelHold 重置计数为 0，
-  // 镜像无该方法，手工置零模拟同一语义（bundle 锁①已钉死真实重置存在）。
-  s.holdSpeechFrames = 0
-  s.backchannelHoldUntil = now + 1000
-  const r = processFrame(s, { sentenceId: 1, chunkId: 0, final: false }, now)
-  assert.equal(r, 'hold-drop', '新窗口首句 data 帧应 hold 丢弃')
-  assert.equal(s.holdSpeechFrames, 1, '新窗口计数应从 0 重新累加')
-})
+console.log('③ 行为：显式硬打断后缓冲被丢弃（不补播旧句）')
+{
+  const c = await newClient()
+  try {
+    c.bus.setBackchannelHold(Date.now() + 5000)
+    sentence(c, 0)
+    await sleep(40)
+    // 硬打断：清 hold（0）+ 停播（MicButton hardBreak 的调用顺序）
+    c.bus.setBackchannelHold(0)
+    c.bus.skipAudio()
+    await sleep(200)
+    // audios 里恒有一个引擎预建的 <audio> 元素，不能按数量断言；按「是否有真实起播」断言。
+    assert.equal(c.audios.some((a) => a.paused === false), false, '打断后补投了旧句——缓冲未被丢弃')
+    assert.equal(c.bus.ui.playing, false, '打断后 UI 不应处于播放态')
+    t('显式清 hold 丢弃缓冲，打断后不冒旧句')
+  } finally {
+    c.close()
+  }
+}
 
 rmSync(tmp, { recursive: true, force: true })
-console.log('\nhold-clear（M8）：' + passed + ' 项通过')
+console.log(`\nhold-clear：${passed} 项断言通过`)

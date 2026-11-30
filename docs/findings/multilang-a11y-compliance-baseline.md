@@ -156,7 +156,7 @@
 **对位差距**：**功能缺失**。当前无任何同意 UI；`localStorage['dsh-voice-mode.record']`（`src/fixture-recorder.ts:9-11`）是开发用，不展示给用户。
 
 **最小落地步骤**：
-1. `src/client.tsx:1710` 实际是 autoResume 注释；enterMode 真源是 `src/client.tsx:1352`（consent 检查应放在那里），这条引用偏差 ~358 行，同意后写 localStorage + 继续
+1. `src/client.tsx:1710` 现为 audioListeners 帧处理段（Issue #78 修复后）；enterMode 真源现为 `src/client.tsx:3027` `const enterMode = async`（原快照 :1352 已漂移）（consent 检查应放在那里），这条引用偏差 ~358 行，同意后写 localStorage + 继续
 2. **新加 `<ConsentDialog>` 子组件**（暂未存在；旧写 L1-10 是文件头注释，不是子组件位置）：标题 + 详情 + 引擎数据流向标签 + 「同意 / 暂不同意」按钮（建议位置 `src/client.tsx` 合适空白区或独立子文件 `plugin/dsh-voice-mode/src/consent-dialog.tsx`）
 3. **数据流向标签**：从 `vset.ttsEngine` 读出，显示 "识别本地（zipformer2）/ 朗读 Edge 云端（微软）/ 朗读本地 VITS"
 4. `src/settings-form.tsx:54` 加"数据与隐私"折叠区 + 「撤销同意」按钮（清 localStorage）

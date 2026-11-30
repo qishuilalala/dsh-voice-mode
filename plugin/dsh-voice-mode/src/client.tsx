@@ -397,12 +397,10 @@ const ECHO_TAIL_MS = 400
 /** I-7：enter/exit/config 请求上限（宿主无响应时按钮不得永久 pending）。 */
 const TOGGLE_TIMEOUT_MS = 8000
 /** 批 7O M8：backchannel 让位窗口内累计说话帧数阈值——hold 期内 TTS 帧一律丢弃；
- *  累计达 2 帧（约一句：data+final）即清 hold，**第二句起**恢复播放。
- *  I4（Issue #15）：原注释「清 hold 让完整句播完」与实现相反——hold 期到达阈值前
- *  的帧（含首句 data+final）全部丢弃，首句整句不播；到达阈值只是让后续句恢复。
- *  即「让完整句播完」仅对第二句起成立，当前短应答句是让位的代价（产品取舍，
- *  PM 登记待用户确认，行为不改）。 */
-const HOLD_CLEAR_FRAMES = 2
+ *  Issue #78 起改为**缓冲 + 到期补投**：hold 期帧不再丢弃（旧实现按 2 帧阈值清 hold，
+ *  会把「一轮的最后一句话」整句吞掉，且后面没有帧能触发恢复）。让位语义保留为
+ *  「hold 窗口内不出声」，窗口结束立即补播，不损失内容；显式清 hold（打断/退出）
+ *  仍丢弃缓冲，避免打断后补播旧句。 */
 const WAVE_BARS = 14
 /** 插件 HTTP 命名空间（与 host 侧 BASE_PATH 常量一致，固定不可配置）。 */
 const BASE_PATH = '/voice-mode'
@@ -1081,12 +1079,9 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
   /** playing 从 true→false 的墙钟时刻（回声尾音宽限起点，见 ECHO_TAIL_MS）。 */
   let playingEndAt = 0
   /** 批 5 / ADR-0008 Phase 1：backchannel 让位窗口截止时间戳（ms）。
-   *  onBackchannel 触发时 setBackchannelHold(now + 1500)；hold 期间 TTS 帧在 audioListeners 回调内丢弃（字幕同帧丢）；
-   *  hardBreak 路径清 0（真打断优先）；hold 到期后正常播放恢复。 */
+   *  onBackchannel 触发时 setBackchannelHold(now + yieldMs)；窗口内 TTS 帧进入 hold 缓冲
+   *  （Issue #78：不再丢弃，到期补投）；hardBreak 路径清 0（真打断优先）并丢弃缓冲。 */
   let backchannelHoldUntil = 0
-  /** 批 7O M8：hold 窗口内累计收到的说话帧数（TTS 帧，audioListeners 回调内计数）；
-   *  达 HOLD_CLEAR_FRAMES 即清 hold（让完整句播完）+ 重置。 */
-  let holdSpeechFrames = 0
 
   // --- P1-5 延迟埋点链（开发模式）：一轮「说完→首音」的时间戳收拢。 ---
   const telemetryStages: Partial<Record<TelemetryStage, number>> = {}
@@ -1669,7 +1664,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
   let curBytes = 0
   /** 本句已收到的 chunk 数（final 时与帧头校验：SSE 断线丢帧则丢弃坏句）。 */
   let curChunkCount = 0
-  audioListeners.add((frame) => {
+  const processAudioFrame = (frame: TtsChunkFrame): void => {
     if (frame.sessionId === activeSessionId && ui.ttsDrained) {
       ui.ttsDrained = false
       notify()
@@ -1688,19 +1683,6 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     if (rejectLine !== undefined && frame.sentenceId <= rejectLine) return
     // 批 5 / ADR-0008 Phase 1：backchannel hold 窗口内 TTS 帧丢弃（字幕同帧丢弃，避免字幕堆积）。
     //   I4 帧协议零触碰：final 帧协议与现有 reject/重建逻辑完全保留；hold 解除后正常播放恢复。
-    // 批 7O M8：hold 短路约一句时长——每句恒 2 帧（data+final），达到 HOLD_CLEAR_FRAMES(=2)
-    //   前的帧（含首句 data+final；final 撞 :998 完整性守卫）仍被丢弃，达到阈值后清 hold，
-    //   第二句起恢复播放。让位只作用于明确短应答。
-    if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
-      holdSpeechFrames += 1
-      if (holdSpeechFrames >= HOLD_CLEAR_FRAMES) {
-        backchannelHoldUntil = 0
-        holdSpeechFrames = 0
-        // 本帧不再因 hold 丢弃，继续走拼帧/完整性校验（首句 final 帧会被 :998 守卫丢弃，第二句起正常播放）
-      } else {
-        return
-      }
-    }
     // P1-5：首 chunk 到达 = 首句合成产出（延迟埋点链里程碑）。
     stampTelemetry('first-tts-chunk')
     if (frame.sentenceId !== curSentenceId) {
@@ -1758,6 +1740,43 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     curChunks.push(bytes)
     curBytes += bytes.length
     curChunkCount += 1
+  }
+
+  /**
+   * backchannel 让位窗口的帧缓冲（Issue #78 根治）。
+   *
+   * 旧实现（批 7O M8）在 hold 期**直接丢帧**：每句恰 2 帧（data+final），若 hold 覆盖
+   * 「一轮的最后一句话」，该句被整句吞掉且后面没有任何帧能触发恢复——真机表现为
+   * 「每轮最后一个句子从不朗读」（外放时 AI 自身声音被采到、判成用户附和即触发）。
+   * 现实现：hold 期只**缓冲**，到期补投（让位语义保留：hold 窗口内不出声，但话不丢）；
+   * 显式清 hold（打断 hardBreak / 退出 / 让步）语义不变——**丢弃**缓冲，避免打断后
+   * 补播旧句。
+   */
+  let heldFrames: TtsChunkFrame[] = []
+  let holdFlushTimer: ReturnType<typeof setTimeout> | null = null
+  /** 上限：病理性积压保护（约 120 句）；超出丢最旧，与队列 overflow 口径一致。 */
+  const MAX_HELD_FRAMES = 240
+  const flushHeldFrames = (play: boolean): void => {
+    if (holdFlushTimer !== null) {
+      clearTimeout(holdFlushTimer)
+      holdFlushTimer = null
+    }
+    const frames = heldFrames
+    heldFrames = []
+    if (!play) return
+    for (const f of frames) processAudioFrame(f)
+  }
+  audioListeners.add((frame) => {
+    if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
+      heldFrames.push(frame)
+      if (heldFrames.length > MAX_HELD_FRAMES) heldFrames.shift()
+      if (holdFlushTimer === null) {
+        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10)
+        // 浏览器/Node 均不阻止事件循环；客户端没有 unref 语义，无需额外处理。
+      }
+      return
+    }
+    processAudioFrame(frame)
   })
 
   /** 双重奏根治：停播 + 记拒绝线（skip 时在途/已入队句的最大 sentenceId，其后 ≤ 线帧丢弃）。
@@ -1941,9 +1960,21 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       }
     },
     setBackchannelHold(untilMs) {
+      // Issue #78：hold 期帧改为缓冲。显式清（hardBreak/退出传 0）必须丢弃缓冲——
+      // 那是用户已打断的旧回合，补播会变成「打断后又冒出一句」。
+      if (!untilMs || untilMs <= Date.now()) {
+        backchannelHoldUntil = 0
+        flushHeldFrames(false)
+        return
+      }
       backchannelHoldUntil = untilMs
-      // 批 7O M8：每次设置新 hold 窗口（含 hardBreak 清 0）都重置说话帧计数，避免跨窗口残留。
-      holdSpeechFrames = 0
+      // 窗口被延长/重置时重新武装补投定时（旧的清掉，避免提前补投）。
+      if (holdFlushTimer !== null) {
+        clearTimeout(holdFlushTimer)
+        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10)
+      } else if (heldFrames.length > 0) {
+        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10)
+      }
     },
     skipAudio() {
       doSkipAudio()
