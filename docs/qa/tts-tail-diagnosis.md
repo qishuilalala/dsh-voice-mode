@@ -63,6 +63,20 @@
 
 结论：#4 / #8 / #9 是三处**会静默吃掉内容**的真实缺陷，已全部修复并有回归锁（`hold-no-loss`、`hold-clear`、`audio-context-resume`、`fallback-stall-guard`）。其余入口均为用户意图或「宁少不坏」的保守守卫，保留。
 
+## 真实链路 E2E 证据（2026-11-30，dsh 0.2.2-rc.5）
+
+用仓库既有隔离 E2E（`scripts/full-e2e.sh` + `smoke-voice-chain.mjs --loop`）在**真实宿主**上跑通
+「真语音 → 识别 → 自动发送 → 真 LLM（OpenRouter）→ 真 Edge TTS → 浏览器真实起播」：
+
+| 版本 | final 句帧 | 真实起播 | 结论 |
+|---|---:|---:|---|
+| **v0.7.47（含修复）** | 4 | **4** | 每句都起播，含最后一句 ✅ |
+| v0.7.46（修复前，同环境对照） | 2 | 2 | 该环境无回声/hold 触发，不暴露缺陷（说明缺陷依赖环境触发条件，与三机制结论一致） |
+
+`smoke-voice-chain.mjs --loop` 已新增**永久断言**：`final 句数 == 真实起播次数`（通过包装
+`AudioBufferSourceNode.start` 计数），覆盖「帧到齐但最后一句不播」这一整类回归；旧版只断言
+「收到音频帧且 tts-error=0」，对尾句丢失是盲的。
+
 ## 一键取证（下次复现时按此抓数据）
 
 1. **宿主侧**：以 `DSHVM_TTS_DEBUG=1` 重启 dsh（`systemctl restart dsh.service` 或对应 profile），复现一轮回复，抓服务日志：

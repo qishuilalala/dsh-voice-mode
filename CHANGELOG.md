@@ -5,6 +5,12 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 维护
+
+- 端到端冒烟新增**尾句起播断言**：`smoke-voice-chain.mjs --loop` 统计每句 final 帧与真实起播次数并要求相等（旧版只看「收到帧 + tts-error=0」，对尾句丢失是盲区）。真机链路实测（dsh 0.2.2-rc.5 + 真 LLM + 真 Edge TTS）：final 4 句 / 起播 4 次。
+
 ## [0.7.47] - 2026-11-30
 
 ### 修复

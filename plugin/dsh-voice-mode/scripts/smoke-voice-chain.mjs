@@ -76,12 +76,23 @@ if (process.env.DSHVM_ELECTRON) {
 }
 // 统计客户端自己的 SSE 流上收到的朗读音频帧与 tts-error（包装 EventSource；--loop 用）
 await page.addInitScript(() => {
-  window.__vc = { audio: 0, ttsError: 0, skip: 0, skipMax: 0 }
-  const ES = window.EventSource
+  window.__vc = { audio: 0, ttsError: 0, skip: 0, skipMax: 0, finals: 0, lastFinalId: -1, starts: 0 }
+  // Issue #78 回归口径：统计「每句的 final 帧」与「真实起播次数」——两者必须一致，
+  // 否则说明有句子收到了音频却没被播放（尾句静默/被 hold 吞掉/解码后未调度）。
+  const wrap = window.EventSource
   window.EventSource = function (u, o) {
-    const e = new ES(u, o)
+    const e = new wrap(u, o)
     if (String(u).includes('/voice-mode/stream')) {
-      e.addEventListener('audio', () => { window.__vc.audio++ })
+      e.addEventListener('audio', (ev) => {
+        window.__vc.audio++
+        try {
+          const f = JSON.parse(ev.data)
+          if (f && f.final) {
+            window.__vc.finals++
+            window.__vc.lastFinalId = Math.max(window.__vc.lastFinalId, Number(f.sentenceId) || 0)
+          }
+        } catch {}
+      })
       e.addEventListener('tts-error', () => { window.__vc.ttsError++ })
       e.addEventListener('focus', (ev) => { window.__vc.focus = ev.data })
       e.addEventListener('turn', (ev) => { window.__vc.turn = ev.data })
@@ -89,7 +100,26 @@ await page.addInitScript(() => {
     }
     return e
   }
-  window.EventSource.prototype = ES.prototype
+  window.EventSource.prototype = wrap.prototype
+  // 真实起播计数：Web Audio 主路径（每句一次 start）；降级 <audio> 也计入（语义都是「真的播了」）
+  try {
+    const proto = window.AudioBufferSourceNode && window.AudioBufferSourceNode.prototype
+    if (proto) {
+      const origStart = proto.start
+      proto.start = function (...args) {
+        try { window.__vc.starts++ } catch {}
+        return origStart.apply(this, args)
+      }
+    }
+    const mediaProto = window.HTMLMediaElement && window.HTMLMediaElement.prototype
+    if (mediaProto) {
+      const origPlay = mediaProto.play
+      mediaProto.play = function (...args) {
+        try { if (this.getAttribute && this.getAttribute('data-dshvm-tts')) window.__vc.starts++ } catch {}
+        return origPlay.apply(this, args)
+      }
+    }
+  } catch {}
 })
 const texts = []
 const asrStatus = []
@@ -241,6 +271,23 @@ if (ttsDown && heard) {
   for (let i = 0; i < 90 && vc.audio < 1; i++) { await page.waitForTimeout(1000); vc = await page.evaluate(() => window.__vc) }
   vc.audio >= 1 ? ok(`LLM 回复的朗读音频帧到达客户端（${vc.audio} 帧）——说话→识别→发送→回复→朗读 闭环成立`) : bad('90s 内客户端未收到朗读音频帧（自动发送/LLM/TTS 链路中断）')
   vc.ttsError === 0 ? ok('tts-error 0') : bad(`出现 tts-error ×${vc.ttsError}`)
+  // Issue #78：每句 final 帧必须对应一次真实起播；尾句也不例外（旧缺陷正是「帧到齐但最后一句不播」）
+  if (vc.audio >= 1) {
+    let prev = -1
+    let stable = 0
+    for (let i = 0; i < 30; i++) {
+      await page.waitForTimeout(500)
+      vc = await page.evaluate(() => window.__vc)
+      if (vc.audio === prev) stable++
+      else { stable = 0; prev = vc.audio }
+      if (stable >= 6) break // 3s 无新帧 → 本轮朗读已收尾
+    }
+    const { finals, starts, lastFinalId } = vc
+    const fmt = `final 句=${finals}（最后 id=${lastFinalId}）/ 真实起播=${starts}`
+    finals > 0 && starts >= finals
+      ? ok(`每句 final 帧都真实起播（${fmt}，含最后一句）`)
+      : bad(`有句子收到音频却未起播（${fmt}）——尾句静默缺陷回归`)
+  }
   if (once && vc.audio >= 1) {
     // once：回复读完（回合结束 + host tts-idle + 本地播完 + 1.2s 稳定窗）后自动退出，按钮回到未激活
     let exited = false
