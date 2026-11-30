@@ -188,6 +188,21 @@ if (always) {
   if (!reading) console.log('  诊断：最后 focus 事件', vc.focus, '最后 turn', vc.turn)
   reading ? ok(`always：未进语音模式也在本标签页朗读（${vc.audio} 帧，按钮进入朗读态）`) : bad(`always：90s 内没有开始朗读（音频帧 ${vc.audio}）`)
   if (reading) {
+    // Issue #78：always 路径同样要求「每句 final 帧 → 一次真实起播」，之后再做停止朗读验证。
+    let prevAudio = -1
+    let stableCount = 0
+    for (let i = 0; i < 30; i++) {
+      await page.waitForTimeout(500)
+      const cur = await page.evaluate(() => window.__vc)
+      if (cur.audio === prevAudio) stableCount++
+      else { stableCount = 0; prevAudio = cur.audio }
+      if (stableCount >= 6) break
+    }
+    const last = await page.evaluate(() => window.__vc)
+    const fmt = `final 句=${last.finals}（最后 id=${last.lastFinalId}）/ 真实起播=${last.starts}`
+    last.finals > 0 && last.starts >= last.finals
+      ? ok(`always：每句 final 帧都真实起播（${fmt}，含最后一句）`)
+      : bad(`always：有句子收到音频却未起播（${fmt}）——尾句静默缺陷回归`)
     await page.click('[data-dshvm="mic"]')
     let stopped = false
     for (let i = 0; i < 20 && !stopped; i++) {

@@ -244,6 +244,18 @@ RPC_TTS_ERR="${RPC_TTS_ERR:-0}"
   echo "   ----------------"
 } 2>/dev/null
 
+# --always 模式的前提是「没有活跃语音会话」（always-tap 只在 activeVoiceSession 为空时生效），
+# 而上面的 RPC 步骤 toggle 之后会残留 active。不关掉的话，打字消息的回复不会被 tap，
+# 表现为「90s 内没有开始朗读（音频帧 0）」——是编排缺陷，不是产品缺陷。
+if [ -n "${DSHVM_VC_ALWAYS:-}" ]; then
+  RPC_SID="$(grep -oE 'SID_FOR_CLEANUP=[^ ]+' "$RPC_OUT" 2>/dev/null | head -1 | cut -d= -f2)"
+  if [ -n "$RPC_SID" ]; then
+    curl -s -b "$COOKIE_FILE" -H "Origin:$BASE" -X POST -H 'content-type: application/json' \
+      -d "{\"sessionId\":\"$RPC_SID\",\"on\":false}" "$BASE/voice-mode/toggle" >/dev/null 2>&1 || true
+    echo "   (always 模式：已关闭 RPC 步骤残留的语音会话)"
+  fi
+fi
+
 # DSHVM_VOICE_LOOP=1：语音完整闭环（真实语音→识别→自动发送→真 LLM 回复→朗读帧到达客户端；需本机已缓存 VITS/zipformer 模型）
 if [ -n "${DSHVM_VOICE_LOOP:-}" ]; then
   echo "== 语音完整闭环（真 LLM）=="
