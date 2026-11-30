@@ -12,6 +12,7 @@
  *  ② 行为：hold 期到达的整句在窗口结束后补投并起播（与 hold-no-loss.test.mjs 互补，
  *     那边锁用户可观察结果，这里锁实现存在性）；
  *  ③ 行为：显式硬打断（setBackchannelHold(0) + skipAudio）后缓冲被丢弃，不补播旧句。
+ *  ④ 行为：skipAudio / dispose 也必须丢弃缓冲（Issue #78 修复自审发现的回归：定时器到期会补播旧句）。
  */
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
@@ -135,6 +136,36 @@ console.log('③ 行为：显式硬打断后缓冲被丢弃（不补播旧句）
     t('显式清 hold 丢弃缓冲，打断后不冒旧句')
   } finally {
     c.close()
+  }
+}
+
+console.log('④ 行为：打断（skipAudio）与卸载（dispose）都会丢弃缓冲，不补播旧句')
+{
+  const c = await newClient()
+  try {
+    c.bus.setBackchannelHold(Date.now() + 5000)
+    sentence(c, 0)
+    await sleep(40)
+    c.bus.skipAudio()
+    await sleep(250)
+    assert.equal(c.audios.some((a) => a.paused === false), false, 'skipAudio 后仍补播了 hold 缓冲——打断语义被破坏')
+    t('skipAudio 丢弃 hold 缓冲')
+  } finally {
+    c.close()
+  }
+}
+{
+  const c = await newClient()
+  try {
+    c.bus.setBackchannelHold(Date.now() + 5000)
+    sentence(c, 0)
+    await sleep(40)
+    c.bus.dispose()
+    await sleep(250)
+    assert.equal(c.audios.some((a) => a.paused === false), false, 'dispose 后仍补播了 hold 缓冲——卸载清理缺失')
+    t('dispose 丢弃 hold 缓冲（定时器不泄漏、卸载后不补播）')
+  } finally {
+    try { c.close() } catch {}
   }
 }
 

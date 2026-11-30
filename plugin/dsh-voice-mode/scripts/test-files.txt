@@ -113,3 +113,5 @@ test/e2e-client-ux.test.mjs
 test/check-release-sync.test.mjs
 test/l4-real-llm.mjs
 test/hold-no-loss.test.mjs
+test/audio-context-resume.test.mjs
+test/fallback-stall-guard.test.mjs

@@ -694,6 +694,8 @@ function createAudioEngine(
   level(): number
   /** I-4：复位 <audio> 降级粘滞（enter/exit/SSE open 调用）。 */
   resetFallback(): void
+  /** Issue #78：停掉 AudioContext 挂起兜底重试（skip/dispose 时调用）。 */
+  stopResumeWatchdog(): void
 } {
   // --- 待播放：串行解码，decode 完成即调度（句序天然保持）。 ---
   const pending: PlayFrame[] = []
@@ -752,6 +754,55 @@ function createAudioEngine(
     }
   }
 
+  /**
+   * AudioContext 挂起兜底（Issue #78「下一轮才念」的可解释机制之一）。
+   *
+   * 浏览器/系统（Windows 音频设备休眠、独占设备切换、标签页策略）会把上下文挂起。
+   * 正常路径由每次 `push()` 的 `warm()` 恢复；但**最后一句**后面不再有帧，
+   * 若挂起恰好发生在「已调度、尚未走动」的窗口，该句会静默停在原地，直到下一轮
+   * 第一个帧才被 resume 补响——真机表现为「最后一句不播，下一轮开头才响」。
+   * 这里在有声源在途且上下文非 running 时做有限次 resume 重试（≤5s），不改变正常路径。
+   */
+  let resumeWatchdog: ReturnType<typeof setInterval> | null = null
+  const armResumeWatchdog = (): void => {
+    if (!ctx || ctx.state === 'running' || resumeWatchdog !== null) return
+    const startedAt = Date.now()
+    resumeWatchdog = setInterval(() => {
+      if (!ctx || ctx.state === 'running' || Date.now() - startedAt > 5000) {
+        if (resumeWatchdog !== null) clearInterval(resumeWatchdog)
+        resumeWatchdog = null
+        return
+      }
+      void ctx.resume?.()
+    }, 200)
+  }
+
+  /** 降级播放卡死兜底：单句等待上限（有元数据取时长+宽限，否则用固定上限）。 */
+  let fallbackGuardTimer: ReturnType<typeof setTimeout> | null = null
+  const clearFallbackGuard = (): void => {
+    if (fallbackGuardTimer !== null) {
+      clearTimeout(fallbackGuardTimer)
+      fallbackGuardTimer = null
+    }
+  }
+  const armFallbackStallGuard = (myGen: number, advance: () => void): void => {
+    clearFallbackGuard()
+    const dur = Number.isFinite(fallbackAudio.duration) && fallbackAudio.duration > 0 ? fallbackAudio.duration : 0
+    const waitMs = Math.min(30000, Math.round((dur > 0 ? dur * 1000 : 8000) + 3000))
+    fallbackGuardTimer = setTimeout(() => {
+      fallbackGuardTimer = null
+      if (myGen !== fallbackGen || !fallbackBusy) return
+      // 只在仍停在同一句（未 ended/未 error）时推进；推进走与 onended 相同的 next() 语义。
+      try {
+        fallbackAudio.pause()
+      } catch {
+        // 忽略：暂停失败不影响推进
+      }
+      debugLog('tts-fallback-stall', { dur, waitMs })
+      advance()
+    }, waitMs)
+  }
+
   const playFallback = (): void => {
     const frame = pending.shift() ?? null
     if (!frame) {
@@ -775,6 +826,7 @@ function createAudioEngine(
     // I-4 + I16：非粘滞降级只负责这一句——播完释放 URL 并回调 onAllPlayed，有待播帧则回到 Web Audio 路径。
     const next = (): void => {
       if (myGen !== fallbackGen) return
+      clearFallbackGuard()
       revokeFallbackUrl()
       fallbackBusy = false
       if (!fallback && ctx) {
@@ -810,6 +862,10 @@ function createAudioEngine(
     }
     setUi({ playing: true, playingCaption: frame.text, ttsNotice: null })
     fixtureRecorder.mark('tts-sentence', frame.text)
+    // Issue #78 审计补强：<audio> 元素在某些环境（媒体解码器挂死、系统音频服务卡住）
+    // 既不派发 ended 也不派发 error —— fallbackBusy 永久为真，pending 从此不再推进，
+    // 真机表现为「某一轮之后朗读再也不响」。按元数据时长 + 宽限推进一次，避免永久卡死。
+    armFallbackStallGuard(myGen, next)
     void fallbackAudio.play().catch((err) => {
       // I16：skip() 触发的 AbortError 或过期代际不得重入 playFallback；真失败走 next() 释放 URL 再继续。
       if (myGen !== fallbackGen || (err as { name?: string })?.name === 'AbortError') return
@@ -851,6 +907,7 @@ function createAudioEngine(
           }
           src.start(at)
           nextEndAt = at + buf.duration
+          armResumeWatchdog()
           // P3-2：把播放 PCM（decodeAudioData 输出的 buffer 采样率）+ 调度墙钟
           // 回传给回声参考池（采集侧经 windowAt 对齐取参考，前导 ECHO_DELAY_MS）。
           try {
@@ -917,6 +974,7 @@ function createAudioEngine(
     skip() {
       pending.length = 0
       fallbackGen++
+      clearFallbackGuard()
       fallbackBusy = false
       revokeFallbackUrl()
       nextEndAt = 0 // P1-2/I1：打断后清调度基准，下句从 now 起播（防空窗）
@@ -937,6 +995,13 @@ function createAudioEngine(
       setUi({ playing: false, playingCaption: null })
     },
     warm,
+    /** Issue #78：停掉挂起兜底重试（skip/dispose 时调用，避免卸载后仍在 resume）。 */
+    stopResumeWatchdog() {
+      if (resumeWatchdog !== null) {
+        clearInterval(resumeWatchdog)
+        resumeWatchdog = null
+      }
+    },
     resetFallback() {
       fallback = false
       decodeFailStreak = 0
@@ -1723,7 +1788,11 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       const isOgg = buf.length >= 4 && buf[0] === 0x4f && buf[1] === 0x67 && buf[2] === 0x67 && buf[3] === 0x53
       const isFlac = buf.length >= 4 && buf[0] === 0x66 && buf[1] === 0x4c && buf[2] === 0x61 && buf[3] === 0x43
       const isAudioMime = typeof frame.mime === 'string' && frame.mime.toLowerCase().startsWith('audio/')
-      if (!isMp3 && !isWav && !isOgg && !isFlac && !isAudioMime) return
+      if (!isMp3 && !isWav && !isOgg && !isFlac && !isAudioMime) {
+        // 审计补强：原为静默 return——真机上「少读一句」时无法区分是丢帧还是容器不认。
+        debugLog('tts-drop-container', { bytes: buf.length, head: buf[0], mime: frame.mime ?? null, sentenceId: frame.sentenceId })
+        return
+      }
       engine.push({
         sessionId: frame.sessionId,
         seq: frame.sentenceId,
@@ -1799,6 +1868,10 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     clearCaptionLinger()
     captionPinned = false
     ui.captionLinger = false
+    // Issue #78 边界：hold 期缓冲的帧属于「即将朗读」的内容——skip 语义是硬停，
+    // 必须连缓冲一起丢弃并清定时器；否则打断/退出后到期仍会补播旧句（自审发现的回归）。
+    flushHeldFrames(false)
+    engine.stopResumeWatchdog()
     skippingAudio = true
     try {
       engine.skip()
@@ -2069,6 +2142,9 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       ui.captionLinger = false
       source?.close()
       source = null
+      // Issue #78 边界：卸载时把 hold 缓冲与定时器一并清掉（防卸载后补播/定时器泄漏）。
+      flushHeldFrames(false)
+      engine.stopResumeWatchdog()
       skippingAudio = true
       try {
         engine.skip()
