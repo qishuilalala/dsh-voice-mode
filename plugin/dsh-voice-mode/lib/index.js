@@ -2640,13 +2640,6 @@ async function listEdgeVoices(force = false) {
     }
   }
 }
-function ttsDebugEnabled() {
-  const v = process.env.DSHVM_TTS_DEBUG;
-  return v === "1" || v === "true";
-}
-function ttsDebug(line) {
-  if (ttsDebugEnabled()) console.error(`[dsh-voice-mode][tts-debug] ${Date.now()} ${line}`);
-}
 var TtsQueue = class {
   /**
    * 各会话队列：只在**有活**时存在（见 pump finally 的退休处置），不再随历史会话数增长。
@@ -2778,11 +2771,7 @@ var TtsQueue = class {
     if (this.closed) return;
     this.openTurns.delete(sessionId);
     if (this.isIdle(sessionId)) this.queues.delete(sessionId);
-    if (!this.awaitTurnEnd || !this.isIdle(sessionId)) {
-      ttsDebug(`noteTurnEnd sid=${sessionId} deferred (busy or pending)`);
-      return;
-    }
-    ttsDebug(`idle sid=${sessionId} from=noteTurnEnd`);
+    if (!this.awaitTurnEnd || !this.isIdle(sessionId)) return;
     try {
       this.onIdle?.(sessionId);
     } catch {
@@ -3014,7 +3003,6 @@ var TtsQueue = class {
           audio: buf.toString("base64"),
           mime
         };
-        ttsDebug(`frame sid=${sessionId} seq=${sentenceId} kind=data bytes=${buf.length} mime=${mime}`);
         for (const fn of this.listeners) {
           try {
             fn(dataFrame);
@@ -3030,7 +3018,6 @@ var TtsQueue = class {
           audio: "",
           mime
         };
-        ttsDebug(`frame sid=${sessionId} seq=${sentenceId} kind=final chars=${item.text.length}`);
         for (const fn of this.listeners) {
           try {
             fn(finalFrame);
@@ -3050,7 +3037,6 @@ var TtsQueue = class {
       if (this.closed) return;
       if (q.pending.length === 0) {
         if (!this.openTurns.has(sessionId)) {
-          ttsDebug(`idle sid=${sessionId} from=pump-drain`);
           try {
             this.onIdle?.(sessionId);
           } catch {
@@ -5616,7 +5602,10 @@ function apply(ctx, config) {
     // streak = 连续被跳过的句数：客户端据此区分偶发抖动与「云端整体不可用」（如服务端拒绝握手）。
     onSkip: (sessionId, text, streak) => broadcast("tts-skip", { sessionId, text: text.slice(0, 80), streak }),
     onRetry: (sessionId, attempt, maxAttempts) => broadcast("tts-retry", { sessionId, attempt, maxAttempts }),
-    onIdle: (sessionId) => broadcast("tts-idle", { sessionId, turn: turnOfSession.get(sessionId)?.turn }),
+    onIdle: (sessionId) => {
+      ttsDebug(`idle sid=${sessionId}`);
+      broadcast("tts-idle", { sessionId, turn: turnOfSession.get(sessionId)?.turn });
+    },
     // R15（Issue #15 Important-2 host 侧接线）：onIdle 降级为「候选空闲」——「队列排空」不等于
     // 「回合结束」。带工具调用的回合会在工具执行期间把队列排空一次，据此发 tts-idle 会让
     // mode:once 在空档里提前 exitMode（麦克风熄灭、后半段回复永不朗读）。置 true 后 tts-idle
@@ -5630,7 +5619,10 @@ function apply(ctx, config) {
     return { keyRequired: false, keyPresent: false };
   };
   queue.updateVoice(vset.voice, vset.rate);
-  const unsubscribe = queue.subscribe((frame) => broadcast("audio", frame));
+  const unsubscribe = queue.subscribe((frame) => {
+    ttsDebug(`frame sid=${frame.sessionId} seq=${frame.sentenceId} kind=${frame.final ? "final" : "data"}`);
+    broadcast("audio", frame);
+  });
   ctx.effect(() => unsubscribe);
   ctx.effect(() => () => void queue.close());
   const checkRemoteConfig = (kind) => {
@@ -6653,6 +6645,11 @@ async function* tapActiveStream(sessionId, inner, queue, broadcast, onTurn, spea
     if (!aborted) flushOnce();
     onTurn("listening");
   }
+}
+function ttsDebug(line) {
+  const on = process.env.DSHVM_TTS_DEBUG;
+  if (on !== "1" && on !== "true") return;
+  console.error(`[dsh-voice-mode][tts-debug] ${Date.now()} ${line}`);
 }
 export {
   Config,
