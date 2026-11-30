@@ -7285,7 +7285,7 @@ function telemetryDeltas(tel) {
   }
   return out;
 }
-var BUILD_TAG = "0822c27";
+var BUILD_TAG = "62fae9e";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = (() => {
   try {
@@ -7575,6 +7575,12 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
       } catch {
         analyser = null;
         duckGain.connect(ctx.destination);
+      }
+      try {
+        ctx.addEventListener?.("statechange", () => {
+          if (ctx && ctx.state !== "running" && (activeSrcs.size > 0 || pending.length > 0)) armResumeWatchdog();
+        });
+      } catch {
       }
       void ctx.resume?.();
     } catch {
