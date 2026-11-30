@@ -7285,7 +7285,7 @@ function telemetryDeltas(tel) {
   }
   return out;
 }
-var BUILD_TAG = "62fae9e";
+var BUILD_TAG = "ab28ae5";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = (() => {
   try {
@@ -7777,6 +7777,13 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
       if (resumeWatchdog !== null) {
         clearInterval(resumeWatchdog);
         resumeWatchdog = null;
+      }
+    },
+    /** Issue #78：上下文被挂起且有在途音频时主动恢复（可见性恢复等时机调用）。 */
+    recoverIfSuspended() {
+      if (ctx && ctx.state !== "running" && (activeSrcs.size > 0 || pending.length > 0)) {
+        void ctx.resume?.();
+        armResumeWatchdog();
       }
     },
     resetFallback() {
@@ -8414,6 +8421,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
     heldFrames = [];
     if (!play) return;
     const drainedBefore = ui.ttsDrained === true;
+    debugLog("backchannel-hold-flush", { frames: frames.length, play });
     for (const f of frames) processAudioFrame(f);
     if (drainedBefore && heldFrames.length === 0) {
       ui.ttsDrained = true;
@@ -8429,8 +8437,18 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
       }
       return;
     }
+    if (heldFrames.length > 0) flushHeldFrames(true);
     processAudioFrame(frame);
   });
+  const onVisibilityChange = () => {
+    if (typeof document.hidden === "boolean" && document.hidden) return;
+    if (heldFrames.length > 0 && (!backchannelHoldUntil || Date.now() >= backchannelHoldUntil)) flushHeldFrames(true);
+    engine.recoverIfSuspended();
+  };
+  try {
+    document.addEventListener?.("visibilitychange", onVisibilityChange);
+  } catch {
+  }
   const doSkipAudio = (sidArg) => {
     const sid = sidArg ?? activeSessionId ?? focusedSessionId;
     if (sid) {
@@ -8589,6 +8607,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
         return;
       }
       backchannelHoldUntil = untilMs;
+      debugLog("backchannel-hold", { untilMs, held: heldFrames.length });
       if (holdFlushTimer !== null) {
         clearTimeout(holdFlushTimer);
         holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10);
@@ -8682,6 +8701,10 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
       ui.captionLinger = false;
       source?.close();
       source = null;
+      try {
+        document.removeEventListener?.("visibilitychange", onVisibilityChange);
+      } catch {
+      }
       flushHeldFrames(false);
       engine.stopResumeWatchdog();
       skippingAudio = true;
