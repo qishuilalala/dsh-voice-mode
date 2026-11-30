@@ -7300,7 +7300,7 @@ function telemetryDeltas(tel) {
   }
   return out;
 }
-var BUILD_TAG = "4c994f7";
+var BUILD_TAG = "5897815";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = (() => {
   try {
@@ -9074,7 +9074,7 @@ function MicButton({
       if (!res.ok) return bootNow();
       const c = await res.json();
       try {
-        const clientTag = String("4c994f7");
+        const clientTag = String("5897815");
         const hostTag = typeof c.buildTag === "string" ? c.buildTag : "";
         if (!versionNoticeShown && isVersionMismatch(clientTag, hostTag)) {
           versionNoticeShown = true;
