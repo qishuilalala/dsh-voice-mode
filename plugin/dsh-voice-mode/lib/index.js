@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "97c8d37";
+globalThis.__DSHVM_BUILD_TAG__ = "59e98fa";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -3609,6 +3609,7 @@ var en = {
   ttsNoticeFail: "Read-aloud connection failed: retrying\u2026",
   ttsSkipNotice: "One sentence failed to read and was skipped (resend the message to retry)",
   ttsUnavailableNotice: "Read-aloud keeps failing: cloud TTS is unavailable. Try again later, or switch the read-aloud engine to local VITS / Kokoro in settings",
+  replayLastLabel: "Replay last sentence",
   versionMismatchNotice: "UI and host builds differ (UI {client} / host {host}): host-side fixes only apply after restarting dsh. Refresh the page first; if this persists, restart the host process",
   ttsProbeFail: "Read-aloud self-check failed: the cloud endpoint may have changed, or the network is down. Switch to local/another engine in settings, then run Self-test",
   enterFail: "Failed to enter voice mode",

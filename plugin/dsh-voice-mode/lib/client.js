@@ -2269,6 +2269,7 @@ var zh = {
   ttsNoticeFail: "\u6717\u8BFB\u8FDE\u63A5\u5931\u8D25\uFF1A\u6B63\u5728\u91CD\u8BD5\u2026",
   ttsSkipNotice: "\u6709\u4E00\u53E5\u6717\u8BFB\u5931\u8D25\uFF0C\u5DF2\u8DF3\u8FC7\uFF08\u53EF\u91CD\u53D1\u8FD9\u6761\u6D88\u606F\uFF09",
   ttsUnavailableNotice: "\u6717\u8BFB\u8FDE\u7EED\u5931\u8D25\uFF1A\u4E91\u7AEF\u6717\u8BFB\u6682\u4E0D\u53EF\u7528\u3002\u53EF\u7A0D\u540E\u518D\u8BD5\uFF0C\u6216\u5728\u8BBE\u7F6E\u91CC\u628A\u6717\u8BFB\u5F15\u64CE\u5207\u6362\u4E3A\u672C\u5730 VITS / Kokoro",
+  replayLastLabel: "\u91CD\u64AD\u4E0A\u4E00\u53E5",
   versionMismatchNotice: "\u754C\u9762\u4E0E\u5BBF\u4E3B\u7248\u672C\u4E0D\u4E00\u81F4\uFF08\u754C\u9762 {client} / \u5BBF\u4E3B {host}\uFF09\uFF1A\u5BBF\u4E3B\u4FA7\u4FEE\u590D\u8981\u91CD\u542F dsh \u624D\u751F\u6548\uFF0C\u8BF7\u5148\u5237\u65B0\u9875\u9762\uFF0C\u4ECD\u63D0\u793A\u5219\u91CD\u542F\u5BBF\u4E3B\u8FDB\u7A0B",
   ttsProbeFail: "\u6717\u8BFB\u5F15\u64CE\u81EA\u68C0\u672A\u901A\u8FC7\uFF1A\u53EF\u80FD\u662F\u4E91\u7AEF\u63A5\u53E3\u53D8\u5316\u6216\u7F51\u7EDC\u95EE\u9898\u3002\u53EF\u5728\u8BBE\u7F6E\u91CC\u5207\u6362\u672C\u5730/\u5176\u5B83\u5F15\u64CE\uFF0C\u518D\u70B9\u300C\u81EA\u6D4B\u300D\u786E\u8BA4",
   enterFail: "\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u5931\u8D25",
@@ -2707,6 +2708,7 @@ var en = {
   ttsNoticeFail: "Read-aloud connection failed: retrying\u2026",
   ttsSkipNotice: "One sentence failed to read and was skipped (resend the message to retry)",
   ttsUnavailableNotice: "Read-aloud keeps failing: cloud TTS is unavailable. Try again later, or switch the read-aloud engine to local VITS / Kokoro in settings",
+  replayLastLabel: "Replay last sentence",
   versionMismatchNotice: "UI and host builds differ (UI {client} / host {host}): host-side fixes only apply after restarting dsh. Refresh the page first; if this persists, restart the host process",
   ttsProbeFail: "Read-aloud self-check failed: the cloud endpoint may have changed, or the network is down. Switch to local/another engine in settings, then run Self-test",
   enterFail: "Failed to enter voice mode",
@@ -7300,7 +7302,7 @@ function telemetryDeltas(tel) {
   }
   return out;
 }
-var BUILD_TAG = "97c8d37";
+var BUILD_TAG = "59e98fa";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = (() => {
   try {
@@ -7352,6 +7354,8 @@ function displaySettings(c) {
   };
 }
 var STOP_READING_LINE = Number.MAX_SAFE_INTEGER;
+var REPLAY_HISTORY_MAX = 12;
+var REPLAY_HISTORY_BYTES_MAX = 4 * 1024 * 1024;
 function getTabId(fresh = false) {
   const KEY = "dshvm-tabId";
   const make = () => typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -8360,17 +8364,45 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
   let curChunks = [];
   let curBytes = 0;
   let curChunkCount = 0;
+  const replayHistory = /* @__PURE__ */ new Map();
+  let replayBytes = 0;
+  let replaySeq = 0;
+  let replayBypass = 0;
+  const rememberSpokenLine = (sessionId, entry) => {
+    const list = replayHistory.get(sessionId) ?? [];
+    list.push(entry);
+    replayBytes += entry.bytes.length;
+    while (list.length > REPLAY_HISTORY_MAX || replayBytes > REPLAY_HISTORY_BYTES_MAX) {
+      const dropped = list.shift();
+      if (!dropped) break;
+      replayBytes -= dropped.bytes.length;
+    }
+    replayHistory.set(sessionId, list);
+  };
+  const replaySession = () => {
+    if (activeSessionId) return activeSessionId;
+    if ((ui.boot.readAloud ?? "voice") === "always" && focusOwnerTab === TAB_ID) return focusedSessionId;
+    return null;
+  };
+  const bytesToBase64 = (bytes) => {
+    let bin = "";
+    const CHUNK = 32768;
+    for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+    return btoa(bin);
+  };
   const processAudioFrame = (frame) => {
     if (frame.sessionId === activeSessionId && ui.ttsDrained) {
       ui.ttsDrained = false;
       notify();
     }
     const readAloud = ui.boot.readAloud ?? "voice";
-    if (readAloud === "off") return;
+    if (readAloud === "off" && replayBypass === 0) return;
     const alwaysHere = readAloud === "always" && frame.sessionId === focusedSessionId && focusOwnerTab === TAB_ID && !(voiceActive === frame.sessionId && voiceOwnerTab !== null && voiceOwnerTab !== TAB_ID);
     if (frame.sessionId !== activeSessionId && !alwaysHere) return;
-    const rejectLine = rejectSeqUpTo.get(frame.sessionId);
-    if (rejectLine !== void 0 && frame.sentenceId <= rejectLine) return;
+    if (replayBypass === 0) {
+      const rejectLine = rejectSeqUpTo.get(frame.sessionId);
+      if (rejectLine !== void 0 && frame.sentenceId <= rejectLine) return;
+    }
     stampTelemetry("first-tts-chunk");
     if (frame.sentenceId !== curSentenceId) {
       curSentenceId = frame.sentenceId;
@@ -8415,6 +8447,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
         mime: frame.mime
       });
       lastFinalSeq.set(frame.sessionId, frame.sentenceId);
+      rememberSpokenLine(frame.sessionId, { bytes: buf, mime: frame.mime, text: frame.text ?? "" });
       return;
     }
     const bin = atob(frame.audio);
@@ -8633,6 +8666,37 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
     skipAudio() {
       doSkipAudio();
     },
+    canReplay() {
+      const sid = replaySession();
+      if (sid === null) return false;
+      if ((ui.boot.readAloud ?? "voice") === "off") return false;
+      return (replayHistory.get(sid)?.length ?? 0) > 0;
+    },
+    replayLast() {
+      const sid = replaySession();
+      if (sid === null) return false;
+      if ((ui.boot.readAloud ?? "voice") === "off") return false;
+      const list = replayHistory.get(sid);
+      const item = list && list.length ? list[list.length - 1] : null;
+      if (!item) return false;
+      engine.skip();
+      const seq = ++replaySeq;
+      replayBypass++;
+      try {
+        const dataFrame = { sessionId: sid, sentenceId: seq, chunkId: 0, final: false, audio: bytesToBase64(item.bytes) };
+        const endFrame = { sessionId: sid, sentenceId: seq, chunkId: 1, final: true, audio: "", text: item.text };
+        if (item.mime) {
+          dataFrame.mime = item.mime;
+          endFrame.mime = item.mime;
+        }
+        processAudioFrame(dataFrame);
+        processAudioFrame(endFrame);
+      } finally {
+        replayBypass--;
+      }
+      debugLog("tts-replay", { bytes: item.bytes.length, textLen: item.text.length });
+      return true;
+    },
     echoForAsr() {
       return echoSource;
     },
@@ -8832,6 +8896,8 @@ html.dshvm-holding, html.dshvm-holding * {
   border: none; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 12px; text-align: left; }
 .dshvm-menu-item:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(139,148,158,.14)); }
 .dshvm-menu-item:focus-visible { background: var(--dsw-alias-interactive-bg-hover, rgba(139,148,158,.14)); outline: 1.5px solid var(--dsw-alias-state-business-primary, #58a6ff); outline-offset: -1.5px; }
+.dshvm-menu-item:disabled { opacity: .45; cursor: default; }
+.dshvm-menu-item:disabled:hover { background: transparent; }
 @media (pointer: coarse) { .dshvm-menu-item { padding: 9px 10px; font-size: 13px; } }
 .dshvm-menu-check { color: var(--dsw-alias-state-business-primary, #58a6ff); font-size: 11px; }
 .dshvm-menu-sep { height: 1px; margin: 4px 2px; background: var(--dsw-alias-border-l1, rgba(139,148,158,.25)); }
@@ -8862,7 +8928,9 @@ function MicMenu({
   scope,
   anchor,
   ignoreTarget,
-  onClose
+  onClose,
+  onReplayLast,
+  canReplay
 }) {
   const modeGroupId = React2.useId();
   const readGroupId = React2.useId();
@@ -8980,7 +9048,23 @@ function MicMenu({
     /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "dshvm-menu-sep", role: "separator" }),
     item("menuitemcheckbox", v.showCaptions !== false, t("showCaptionsLabel"), () => set2("showCaptions", v.showCaptions === false)),
     item("menuitemcheckbox", v.showStatusBar !== false, t("showStatusBarLabel"), () => set2("showStatusBar", v.showStatusBar === false)),
-    item("menuitemcheckbox", v.autoSend !== false, t("autoSendLabel"), () => set2("autoSend", v.autoSend === false))
+    item("menuitemcheckbox", v.autoSend !== false, t("autoSendLabel"), () => set2("autoSend", v.autoSend === false)),
+    onReplayLast && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "dshvm-menu-sep", role: "separator" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        "button",
+        {
+          type: "button",
+          role: "menuitem",
+          className: "dshvm-menu-item",
+          disabled: !canReplay,
+          onClick: () => {
+            onReplayLast();
+          },
+          children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: t("replayLastLabel") })
+        }
+      )
+    ] })
   ] });
 }
 function MicButton({
@@ -10734,7 +10818,12 @@ function MicButton({
         scope,
         anchor: menuTriggerRef.current ?? btnRef.current,
         ignoreTarget: moreBtnRef.current,
-        onClose: closeMenu
+        onClose: closeMenu,
+        onReplayLast: () => {
+          closeMenu(false);
+          bus.replayLast();
+        },
+        canReplay: bus.canReplay()
       }
     ),
     micHint && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
