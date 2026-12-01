@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * 发布门（E-1 / OQ3）：入库的 lib/client.js 里的 BUILD_TAG 必须是 HEAD 的祖先（或自身），
+ * 发布门（E-1 / OQ3）：入库产物里的构建标签（0.7.51 起为 banner 注入的 globalThis 行，
+ * 旧产物为 `var BUILD_TAG = "…"`）必须是 HEAD 的祖先（或自身），
  * 且 BUILD_TAG..HEAD 之间 src/ 与 build.mjs 没有变化——即「入库产物 = 当前源码的构建物」。
  * 为什么不要求 BUILD_TAG == HEAD：lib 自己的提交必然晚于它所嵌入的哈希（自指），
  * 正典流程 = 提交源码 → build（BUILD_TAG=该提交）→ 提交 lib → 在 lib 提交打 tag；
@@ -16,7 +17,11 @@ const ref = process.argv[2] || 'HEAD'
 const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const fail = (m) => { console.error('✗ check-build-tag: ' + m); process.exit(1) }
 
-const m = readFileSync(join(root, 'lib/client.js'), 'utf8').match(/BUILD_TAG\s*=\s*"([0-9a-f]{7,40}|unknown)"/)
+const clientSrc = readFileSync(join(root, 'lib/client.js'), 'utf8')
+// 新形态：build.mjs 以 banner 写入 globalThis（宿主/客户端同一机制）；旧产物兼容 var BUILD_TAG。
+const m =
+  clientSrc.match(/globalThis\.__DSHVM_BUILD_TAG__\s*=\s*"([0-9a-f]{7,40}|unknown)"/) ||
+  clientSrc.match(/BUILD_TAG\s*=\s*"([0-9a-f]{7,40}|unknown)"/)
 if (!m) fail('lib/client.js 里找不到 BUILD_TAG')
 const tag = m[1]
 if (tag === 'unknown') fail('BUILD_TAG=unknown（在非 git 环境构建）')

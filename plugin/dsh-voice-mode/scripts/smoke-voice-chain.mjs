@@ -121,6 +121,36 @@ await page.addInitScript(() => {
     }
   } catch {}
 })
+/** 读快捷菜单全部项（label/disabled）；菜单未开 → open=false。 */
+const readMenuItems = (page) =>
+  page.evaluate(() => {
+    const menu = document.querySelector('[role="menu"]')
+    if (!menu) return { open: false, items: [] }
+    return { open: true, items: Array.from(menu.querySelectorAll('button')).map((b) => ({ label: (b.textContent || '').trim(), disabled: !!b.disabled })) }
+  })
+
+/** 右键打开语音快捷菜单并读取菜单项。 */
+const openMenu = async (page) => {
+  await page.click('[data-dshvm="mic"]', { button: 'right' }).catch(() => {})
+  await page.waitForTimeout(600)
+  return readMenuItems(page)
+}
+
+const REPLAY_LAST = /重播上一句|Replay last sentence/
+const REPLAY_TURN = /重播上一轮|Replay last reply/
+/** 在菜单项里按文案正则找目标项。 */
+const findMenuItem = (menu, re) => menu.items.find((it) => re.test(it.label)) || null
+/** 点击菜单里匹配文案的项；返回是否点到（点击走 DOM click，不依赖 Playwright 可点性）。 */
+const clickMenuItem = async (page, re) =>
+  page.evaluate((pattern) => {
+    const rx = new RegExp(pattern)
+    const menu = document.querySelector('[role="menu"]')
+    const b = menu && Array.from(menu.querySelectorAll('button')).find((x) => rx.test(x.textContent || ''))
+    if (!b) return false
+    b.click()
+    return true
+  }, re.source)
+
 const texts = []
 const asrStatus = []
 page.on('response', async (r) => {
@@ -164,20 +194,15 @@ const mic = await page.waitForSelector('[data-dshvm="mic"]', { timeout: 30000 })
 if (!mic) { bad('mic 按钮未渲染'); await closer(); process.exit(1) }
 ok('mic 按钮渲染（当前会话已选中）')
 
-// Issue #48：快捷菜单必须出现「重播上一句」；首次进入无历史时应为禁用态。
-// 真实宿主+真实浏览器验证（node 单测只覆盖总线行为，这里补入口与禁用态）。
+// Issue #48：快捷菜单必须出现「重播上一句 / 重播上一轮」；首次进入无历史时都应为**禁用**态
+// （「出现」与「禁用」都要断言，否则禁用逻辑坏了也全绿）。
 {
-  await page.click('[data-dshvm="mic"]', { button: 'right' }).catch(() => {})
-  await page.waitForTimeout(600)
-  const menuInfo = await page.evaluate(() => {
-    const menu = document.querySelector('[role="menu"]')
-    if (!menu) return { open: false }
-    const items = Array.from(menu.querySelectorAll('button')).map((b) => ({ text: (b.textContent || '').trim(), disabled: !!b.disabled }))
-    return { open: true, replay: items.find((b) => /重播上一句|Replay last sentence/.test(b.text)) || null }
-  })
-  menuInfo.open && menuInfo.replay
-    ? ok(`快捷菜单含「重播上一句」（无历史时${menuInfo.replay.disabled ? '禁用' : '可用'}）`)
-    : bad(`快捷菜单缺少「重播上一句」（menuOpen=${menuInfo.open}）`)
+  const menu = await openMenu(page)
+  const last = findMenuItem(menu, REPLAY_LAST)
+  const turn = findMenuItem(menu, REPLAY_TURN)
+  menu.open && last && last.disabled && turn && turn.disabled
+    ? ok('快捷菜单含「重播上一句 / 重播上一轮」（无历史时禁用）')
+    : bad(`快捷菜单重播项异常（open=${menu.open} last=${JSON.stringify(last)} turn=${JSON.stringify(turn)}）`)
   await page.keyboard.press('Escape').catch(() => {})
   await page.waitForTimeout(300)
 }
@@ -355,19 +380,10 @@ if (ttsDown && heard) {
   //（重播走本地缓存字节，不再请求 TTS；starts 必须 +1 才算真的播出来）。
   if (!once && !always && vc.finals > 0) {
     const before = await page.evaluate(() => window.__vc.starts)
-    await page.click('[data-dshvm="mic"]', { button: 'right' }).catch(() => {})
-    await page.waitForTimeout(600)
-    const itemState = await page.evaluate(() => {
-      const menu = document.querySelector('[role="menu"]')
-      const b = menu && Array.from(menu.querySelectorAll('button')).find((x) => /重播上一句|Replay last sentence/.test(x.textContent || ''))
-      return b ? { found: true, disabled: !!b.disabled } : { found: false, disabled: true }
-    })
-    if (itemState.found && !itemState.disabled) {
-      await page.evaluate(() => {
-        const menu = document.querySelector('[role="menu"]')
-        const b = menu && Array.from(menu.querySelectorAll('button')).find((x) => /重播上一句|Replay last sentence/.test(x.textContent || ''))
-        b?.click()
-      })
+    const menuState = await openMenu(page)
+    const lastItem = findMenuItem(menuState, REPLAY_LAST)
+    if (lastItem && !lastItem.disabled) {
+      await clickMenuItem(page, REPLAY_LAST)
       let after = before
       for (let i = 0; i < 30; i++) {
         await page.waitForTimeout(300)
@@ -378,7 +394,33 @@ if (ttsDown && heard) {
         ? ok(`重播上一句：点击后真实起播（starts ${before} → ${after}）`)
         : bad(`重播上一句：点击后未起播（starts ${before} → ${after}）`)
     } else {
-      bad(`重播上一句：有历史时菜单项仍不可用（found=${itemState.found} disabled=${itemState.disabled}）`)
+      bad(`重播上一句：有历史时菜单项仍不可用（item=${JSON.stringify(lastItem)}）`)
+    }
+    await page.keyboard.press('Escape').catch(() => {})
+    await page.waitForTimeout(300)
+  }
+  // Issue #48：真实点一次「重播上一轮」，starts 增量应等于最近一轮的 final 句数
+  //（单回合场景可精确断言；多轮 E2E 下各轮 counters 已重置，只断言「有起播」）。
+  if (!once && !always && vc.finals > 0) {
+    const beforeTurn = await page.evaluate(() => window.__vc.starts)
+    const menuTurnState = await openMenu(page)
+    const turnItem = findMenuItem(menuTurnState, REPLAY_TURN)
+    if (turnItem && !turnItem.disabled) {
+      await clickMenuItem(page, REPLAY_TURN)
+      let afterTurn = beforeTurn
+      for (let i = 0; i < 40; i++) {
+        await page.waitForTimeout(300)
+        afterTurn = await page.evaluate(() => window.__vc.starts)
+        if (afterTurn > beforeTurn) break
+      }
+      const delta = afterTurn - beforeTurn
+      const multiTurns = Number(process.env.DSHVM_VC_MULTI) || 1
+      const exact = multiTurns === 1 ? vc.finals : null
+      delta >= 1 && (exact === null || delta === exact)
+        ? ok(`重播上一轮：点击后真实起播（starts ${beforeTurn} → ${afterTurn}，+${delta}${exact === null ? '' : `，等于该轮 ${exact} 句`}）`)
+        : bad(`重播上一轮：起播数异常（+${delta}，期望${exact === null ? '≥1' : exact}）`)
+    } else {
+      bad(`重播上一轮：有历史时菜单项仍不可用（item=${JSON.stringify(turnItem)}）`)
     }
     await page.keyboard.press('Escape').catch(() => {})
     await page.waitForTimeout(300)

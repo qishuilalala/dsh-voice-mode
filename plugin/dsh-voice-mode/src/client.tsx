@@ -188,6 +188,16 @@ interface TtsChunkFrame {
   mime?: string
 }
 
+/** Issue #48：已朗读句缓存条目（重播缓存用；字节即解码前原始音频）。 */
+interface SpokenLine {
+  sessionId: string
+  /** host 回合号（'turn' 事件携带；老宿主缺失时为 undefined）。 */
+  turn?: number
+  bytes: Uint8Array<ArrayBuffer>
+  mime?: string
+  text: string
+}
+
 /** 播放引擎的整句帧（客户端按句拼帧后的产物；P1-2 Web Audio 队列的输入）。 */
 interface PlayFrame {
   sessionId: string
@@ -253,11 +263,14 @@ function telemetryDeltas(tel: Partial<Record<TelemetryStage, number>>): string[]
  * 「说完→首音」链路各段耗时（P1-5 延迟验收的测量面）。关闭时零采集零展示
  * （host 'latency' 事件照常下行，客户端不理会）。
  */
-/** 构建版本号（build.mjs 用 esbuild define 注入 git 短哈希）。 */
-declare const __BUILD_TAG__: string
-
-// 进入语音模式相关的调试信息统一带版本号，便于确认运行的是哪一版（构建时注入 git 哈希）。
-const BUILD_TAG = __BUILD_TAG__
+/**
+ * 构建版本号：build.mjs 以 **banner** 写入 `globalThis.__DSHVM_BUILD_TAG__`（与宿主同一机制）。
+ * 源码直接 import / 测试构建无 banner 时回退 `unknown`，不抛错。
+ */
+const BUILD_TAG: string = (() => {
+  const v = (globalThis as { __DSHVM_BUILD_TAG__?: unknown }).__DSHVM_BUILD_TAG__
+  return typeof v === 'string' && v ? v : 'unknown'
+})()
 
 const TELEMETRY_FLAG = 'dsh-voice-mode.telemetry'
 const telemetryEnabled = (() => {
@@ -326,9 +339,13 @@ interface VoiceBus {
   /** 清播放队列 + 停当前句（本地 skip，打断第一层）。 */
   skipAudio(): void
   /** Issue #48：是否有可重播的句子（最近已朗读句缓存非空、朗读未关闭且有归属会话）。 */
-  canReplay(): boolean
+  canReplay(readAloudHint?: VoiceBootConfig['readAloud']): boolean
   /** Issue #48：重播最近一句（重新走本地播放管线；返回是否触发）。 */
-  replayLast(): boolean
+  replayLast(readAloudHint?: VoiceBootConfig['readAloud']): boolean
+  /** Issue #48：是否有可重播的「上一轮」（按 host 回合号分组，老宿主退回全会话缓存）。 */
+  canReplayTurn(readAloudHint?: VoiceBootConfig['readAloud']): boolean
+  /** Issue #48：重播上一轮（按缓存顺序把该回合全部句子直插播放引擎）。 */
+  replayLastTurn(readAloudHint?: VoiceBootConfig['readAloud']): boolean
   /** 收起播后驻留字幕（或钉住回看抽屉期间暂停自动消隐）。 */
   dismissCaption(): void
   holdCaptionLinger(pinned: boolean): void
@@ -432,6 +449,8 @@ const STOP_READING_LINE = Number.MAX_SAFE_INTEGER
  *  句数与总字节双上限，避免长会话内存无界增长；淘汰最旧句。 */
 const REPLAY_HISTORY_MAX = 12
 const REPLAY_HISTORY_BYTES_MAX = 4 * 1024 * 1024
+/** 重播帧的 seq 命名空间：与宿主 sentenceId（小整数）隔离，避免污染拼帧状态与拒绝线判断。 */
+const REPLAY_SEQ_BASE = 1_000_000_000
 
 /** B2：每 tab 稳定唯一 ID（sessionStorage 跨刷新保持、关 tab 清除；host 据此探活 owner）。
  *  fresh=true：强制换新（「复制标签页」会连 sessionStorage 一起复制，两个标签页撞同一 id）。 */
@@ -1759,22 +1778,25 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
   let curBytes = 0
   /** 本句已收到的 chunk 数（final 时与帧头校验：SSE 断线丢帧则丢弃坏句）。 */
   let curChunkCount = 0
-  /** Issue #48：最近已朗读句子的原始字节（按会话隔离，双上限淘汰）。 */
-  const replayHistory = new Map<string, { bytes: Uint8Array; mime?: string; text: string }[]>()
+  /**
+   * Issue #48「重播上一句」的最近已朗读句缓存。
+   *
+   * 设计取舍（第一性原理）：不复用宿主合成（省一次网络/费用，本地引擎也零等待），也不落盘
+   * （隐私与容量风险）。**全局 FIFO** 而非按会话 Map：句数/字节双上限才能真的封顶——按会话
+   * 分开计时会出现「每个会话各留 12 句」的隐性无界增长。条目自带 sessionId，重播时只取
+   * 当前归属会话的最近一条（会话隔离由读取侧保证）。
+   */
+  const replayHistory: SpokenLine[] = []
   let replayBytes = 0
   let replaySeq = 0
-  /** 重播注入帧的临时旁路：重播是显式用户动作，不受「停止朗读拒绝线 / 朗读关闭」拦截。 */
-  let replayBypass = 0
-  const rememberSpokenLine = (sessionId: string, entry: { bytes: Uint8Array; mime?: string; text: string }): void => {
-    const list = replayHistory.get(sessionId) ?? []
-    list.push(entry)
+  const rememberSpokenLine = (sessionId: string, entry: Omit<SpokenLine, 'sessionId'>): void => {
+    replayHistory.push({ sessionId, ...entry })
     replayBytes += entry.bytes.length
-    while (list.length > REPLAY_HISTORY_MAX || replayBytes > REPLAY_HISTORY_BYTES_MAX) {
-      const dropped = list.shift()
+    while (replayHistory.length > REPLAY_HISTORY_MAX || replayBytes > REPLAY_HISTORY_BYTES_MAX) {
+      const dropped = replayHistory.shift()
       if (!dropped) break
       replayBytes -= dropped.bytes.length
     }
-    replayHistory.set(sessionId, list)
   }
   /** 可重播归属会话：语音模式取活跃会话；「总是朗读」取本页聚焦会话（与帧门控同口径）。 */
   const replaySession = (): string | null => {
@@ -1782,11 +1804,36 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     if ((ui.boot.readAloud ?? 'voice') === 'always' && focusOwnerTab === TAB_ID) return focusedSessionId
     return null
   }
-  const bytesToBase64 = (bytes: Uint8Array): string => {
-    let bin = ''
-    const CHUNK = 0x8000
-    for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
-    return btoa(bin)
+  /** 取某会话最近一条已朗读句（FIFO 中从后往前找）。 */
+  const lastSpokenFor = (sessionId: string): SpokenLine | null => {
+    for (let i = replayHistory.length - 1; i >= 0; i--) {
+      const item = replayHistory[i]
+      if (item && item.sessionId === sessionId) return item
+    }
+    return null
+  }
+  /** 重播目标：会话可判定 + 朗读未关闭 + 有该会话历史；否则 null（canReplay/replayLast 共用）。 */
+  const replayTarget = (readAloudHint?: VoiceBootConfig['readAloud']): SpokenLine | null => {
+    const sid = replaySession()
+    if (sid === null) return null
+    if ((readAloudHint ?? ui.boot.readAloud ?? 'voice') === 'off') return null
+    return lastSpokenFor(sid)
+  }
+  /**
+   * 取「上一轮」的全部已朗读句（按缓存顺序）。回合号取最近一条的 turn；老宿主无回合号时
+   * 退回该会话全部缓存（尽力而为，文档已注明）。
+   */
+  const lastTurnLines = (readAloudHint?: VoiceBootConfig['readAloud']): SpokenLine[] => {
+    const latest = replayTarget(readAloudHint)
+    if (!latest) return []
+    if (latest.turn === undefined) return replayHistory.filter((l) => l.sessionId === latest.sessionId)
+    return replayHistory.filter((l) => l.sessionId === latest.sessionId && l.turn === latest.turn)
+  }
+  /** 把缓存句直插播放引擎（重播唯一出口；seq 用独立命名空间）。 */
+  const replayLineIntoEngine = (item: SpokenLine): void => {
+    const frame: PlayFrame = { sessionId: item.sessionId, seq: REPLAY_SEQ_BASE + ++replaySeq, text: item.text, audio: item.bytes }
+    if (item.mime) frame.mime = item.mime
+    engine.push(frame)
   }
 
   const processAudioFrame = (frame: TtsChunkFrame): void => {
@@ -1795,7 +1842,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       notify()
     }
     const readAloud = ui.boot.readAloud ?? 'voice'
-    if (readAloud === 'off' && replayBypass === 0) return
+    if (readAloud === 'off') return
     const alwaysHere =
       readAloud === 'always' &&
       frame.sessionId === focusedSessionId &&
@@ -1804,10 +1851,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     if (frame.sessionId !== activeSessionId && !alwaysHere) return
     // 双重奏根治：拒绝线内的旧句帧（skip 时已开始传输、SSE 在途）→ 丢弃，
     // 防「残余 chunk 重建整句 → 重新入队播放」与新一轮回复叠加。
-    if (replayBypass === 0) {
-      const rejectLine = rejectSeqUpTo.get(frame.sessionId)
-      if (rejectLine !== undefined && frame.sentenceId <= rejectLine) return
-    }
+    const rejectLine = rejectSeqUpTo.get(frame.sessionId)
+    if (rejectLine !== undefined && frame.sentenceId <= rejectLine) return
     // 批 5 / ADR-0008 Phase 1：backchannel hold 窗口内 TTS 帧丢弃（字幕同帧丢弃，避免字幕堆积）。
     //   I4 帧协议零触碰：final 帧协议与现有 reject/重建逻辑完全保留；hold 解除后正常播放恢复。
     // P1-5：首 chunk 到达 = 首句合成产出（延迟埋点链里程碑）。
@@ -1864,7 +1909,12 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       })
       lastFinalSeq.set(frame.sessionId, frame.sentenceId)
       // Issue #48：记住最近已朗读句（重播时无需再请求宿主合成，零额外网络/费用）。
-      rememberSpokenLine(frame.sessionId, { bytes: buf, mime: frame.mime, text: frame.text ?? '' })
+      rememberSpokenLine(frame.sessionId, {
+        turn: currentTurn.get(frame.sessionId),
+        bytes: buf,
+        mime: frame.mime,
+        text: frame.text ?? '',
+      })
       return
     }
     const bin = atob(frame.audio)
@@ -2146,36 +2196,32 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     skipAudio() {
       doSkipAudio()
     },
-    canReplay() {
-      const sid = replaySession()
-      if (sid === null) return false
-      if ((ui.boot.readAloud ?? 'voice') === 'off') return false
-      return (replayHistory.get(sid)?.length ?? 0) > 0
+    canReplay(readAloudHint?: VoiceBootConfig['readAloud']) {
+      return replayTarget(readAloudHint) !== null
     },
-    replayLast() {
-      const sid = replaySession()
-      if (sid === null) return false
-      if ((ui.boot.readAloud ?? 'voice') === 'off') return false
-      const list = replayHistory.get(sid)
-      const item = list && list.length ? list[list.length - 1] : null
+    replayLast(readAloudHint?: VoiceBootConfig['readAloud']) {
+      const item = replayTarget(readAloudHint)
       if (!item) return false
-      // 先停当前播放，避免与重播叠音；注入帧会把字幕与播放状态重建。
+      // 先停当前播放（含 pending 队列，engine.skip 内部清空），避免与重播叠音。
       engine.skip()
-      const seq = ++replaySeq
-      replayBypass++
-      try {
-        const dataFrame: TtsChunkFrame = { sessionId: sid, sentenceId: seq, chunkId: 0, final: false, audio: bytesToBase64(item.bytes) }
-        const endFrame: TtsChunkFrame = { sessionId: sid, sentenceId: seq, chunkId: 1, final: true, audio: '', text: item.text }
-        if (item.mime) {
-          dataFrame.mime = item.mime
-          endFrame.mime = item.mime
-        }
-        processAudioFrame(dataFrame)
-        processAudioFrame(endFrame)
-      } finally {
-        replayBypass--
-      }
-      debugLog('tts-replay', { bytes: item.bytes.length, textLen: item.text.length })
+      // hold 期缓冲的 host 句先补投（保内容不丢，排在重播之前）；再放重播句。
+      if (heldFrames.length > 0) flushHeldFrames(true)
+      // 直插播放引擎：不伪造 SSE 帧、不经过拼帧/拒绝线/历史记录逻辑——重播是显式本地回放，
+      // 与宿主流是两条独立管线（宿主 sentenceId 与重播 seq 用不同命名空间，互不污染）。
+      replayLineIntoEngine(item)
+      debugLog('tts-replay', { scope: 'sentence', bytes: item.bytes.length, textLen: item.text.length })
+      return true
+    },
+    canReplayTurn(readAloudHint?: VoiceBootConfig['readAloud']) {
+      return lastTurnLines(readAloudHint).length > 0
+    },
+    replayLastTurn(readAloudHint?: VoiceBootConfig['readAloud']) {
+      const lines = lastTurnLines(readAloudHint)
+      if (lines.length === 0) return false
+      engine.skip()
+      if (heldFrames.length > 0) flushHeldFrames(true)
+      for (const line of lines) replayLineIntoEngine(line)
+      debugLog('tts-replay', { scope: 'turn', lines: lines.length })
       return true
     },
     echoForAsr() {
@@ -2498,15 +2544,19 @@ function MicMenu({
   ignoreTarget,
   onClose,
   onReplayLast,
+  onReplayTurn,
   canReplay,
+  canReplayTurn,
 }: {
   scope: MenuScope
   anchor: HTMLElement | null
   ignoreTarget?: HTMLElement | null
   onClose: (refocus: boolean) => void
   /** Issue #48：重播最近一句（由 MicButton 注入，菜单只负责展示与触发）。 */
-  onReplayLast?: () => void
-  canReplay?: boolean
+  onReplayLast: () => void
+  onReplayTurn: () => void
+  canReplay: boolean
+  canReplayTurn: boolean
 }): React.ReactElement {
   const modeGroupId = React.useId()
   const readGroupId = React.useId()
@@ -2598,6 +2648,12 @@ function MicMenu({
       <span className="dshvm-menu-check" aria-hidden="true">{checked ? '✓' : ''}</span>
     </button>
   )
+  /** 纯动作项（无勾选态）：与 item 同款样式，语义为 menuitem。 */
+  const action = (key: string, label: string, onPick: () => void, disabled = false): React.ReactElement => (
+    <button key={key} type="button" role="menuitem" className="dshvm-menu-item" disabled={disabled} onClick={onPick}>
+      <span>{label}</span>
+    </button>
+  )
   const set = (field: string, value: unknown): void => {
     void Promise.resolve(scope.set(field, value)).finally(() => {
       if (field === 'mode') {
@@ -2626,22 +2682,9 @@ function MicMenu({
       {item('menuitemcheckbox', v.showCaptions !== false, t('showCaptionsLabel'), () => set('showCaptions', v.showCaptions === false))}
       {item('menuitemcheckbox', v.showStatusBar !== false, t('showStatusBarLabel'), () => set('showStatusBar', v.showStatusBar === false))}
       {item('menuitemcheckbox', v.autoSend !== false, t('autoSendLabel'), () => set('autoSend', v.autoSend === false))}
-      {onReplayLast && (
-        <>
-          <div className="dshvm-menu-sep" role="separator" />
-          <button
-            type="button"
-            role="menuitem"
-            className="dshvm-menu-item"
-            disabled={!canReplay}
-            onClick={() => {
-              onReplayLast()
-            }}
-          >
-            <span>{t('replayLastLabel')}</span>
-          </button>
-        </>
-      )}
+      <div className="dshvm-menu-sep" role="separator" />
+      {action('replay-last', t('replayLastLabel'), onReplayLast, !canReplay || read === 'off')}
+      {action('replay-turn', t('replayTurnLabel'), onReplayTurn, !canReplayTurn || read === 'off')}
     </div>
   )
 }
@@ -4995,7 +5038,12 @@ export function MicButton({
             closeMenu(false)
             bus.replayLast()
           }}
+          onReplayTurn={() => {
+            closeMenu(false)
+            bus.replayLastTurn()
+          }}
           canReplay={bus.canReplay()}
+          canReplayTurn={bus.canReplayTurn()}
         />
       )}
       {micHint && (

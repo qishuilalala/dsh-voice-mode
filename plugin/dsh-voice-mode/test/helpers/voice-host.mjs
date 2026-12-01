@@ -24,8 +24,7 @@ export async function voiceHost() {
   }
   const outfile = join(tmp, 'host.mjs')
   await build({ stdin: { contents: "export { apply } from './index.ts'; export { TtsQueue } from './tts-queue.ts'", resolveDir: fileURLToPath(new URL('../../src/', import.meta.url)), loader: 'ts' }, outfile,
-    bundle: true, platform: 'node', format: 'esm', logLevel: 'silent',
-    plugins: [{name:'boundaries',setup(b){
+    bundle: true, platform: 'node', format: 'esm', logLevel: 'silent', plugins: [{name:'boundaries',setup(b){
       b.onResolve({filter:/.*/}, args => {const name=args.path.split('/').pop(); if(stubs[name]) return {path:name,namespace:'stub'}})
       b.onLoad({filter:/.*/,namespace:'stub'}, args=>({contents:stubs[args.path],loader:'js'}))
     }}] })

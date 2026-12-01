@@ -138,10 +138,10 @@ await buildAtomically({
   bundle: true,
   format: 'esm',
   platform: 'node',
-  // Issue #78：宿主 /config 需要暴露自身构建标签（供界面检测「宿主/界面混合版本」）。
-  // 用 banner 写 globalThis，而不是 esbuild define：define 会把标识符内联成字面量，
-  // check-lib-drift 的行级归一化只认 `var BUILD_TAG = "…"` 这一行，内联字面量会造成
-  // 每次提交都被判「产物漂移」。banner 文本不参与打包分析，便于归一化忽略。
+  // Issue #78：构建标签（git 短哈希）统一经 banner 写入 globalThis，宿主与客户端同一机制：
+  // 不用 esbuild define——define 会把标识符内联成字面量，check-lib-drift 的行级归一化只认
+  // `globalThis.__DSHVM_BUILD_TAG__ = "…"` 这类固定形态，内联字面量会导致每次提交都被判
+  // 「产物漂移」。banner 文本不参与打包分析，归一化按整行忽略即可。
   banner: { js: `globalThis.__DSHVM_BUILD_TAG__ = ${JSON.stringify(BUILD_TAG)};` },
   plugins: [
     {
@@ -215,12 +215,10 @@ await buildAtomically({
   // Keep native dynamic import() as-is (do not bundle). The client loads no code from a CDN at runtime.
   supported: { 'dynamic-import': true },
   external: PLATFORM_EXTERNALS,
-  define: {
-    __BUILD_TAG__: JSON.stringify(BUILD_TAG),
-    __AUDIO_WORKLET__: JSON.stringify(AUDIO_WORKLET_SOURCE),
-  },
+  define: { __AUDIO_WORKLET__: JSON.stringify(AUDIO_WORKLET_SOURCE) },
   banner: {
     js:
+      `globalThis.__DSHVM_BUILD_TAG__ = ${JSON.stringify(BUILD_TAG)};\n` +
       `window.__ModuleLoader__.load({ id: ${JSON.stringify(PKG_ID)}, factory: (require) => {\n` +
       'var module = { exports: {} }; var exports = module.exports;',
   },

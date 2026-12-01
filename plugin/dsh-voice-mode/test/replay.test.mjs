@@ -120,6 +120,102 @@ test('⑥ 接线体检：菜单项与总线调用确实接上（产物级，防�
   assert.match(src, /onReplayLast/, 'MicMenu 缺少重播入口 prop')
   assert.match(src, /bus\.replayLast\(\)/, '菜单未调用总线重播')
   assert.match(src, /t\('replayLastLabel'\)/, '菜单缺少 i18n 文案')
+  assert.match(src, /t\('replayTurnLabel'\)/, '菜单缺少「重播上一轮」文案')
+  assert.match(src, /bus\.replayLastTurn\(\)/, '菜单未调用回合重播')
   const strings = readFileSync(new URL('../src/strings.ts', import.meta.url), 'utf8')
   assert.equal((strings.match(/replayLastLabel:/g) || []).length, 2, '中英文案必须成对')
+  assert.equal((strings.match(/replayTurnLabel:/g) || []).length, 2, '中英文案必须成对')
+})
+
+
+test('⑦ 重播不污染在途拼帧：句内已收 1 个 data 帧时重播，原句 final 仍能正常播放', async () => {
+  const { c, srcs } = await setup()
+  try {
+    await speak(c, 's1', 1, '先前的句子。') // 先有一句历史可重播
+    // 宿主正在传第 5 句：data 帧已到，final 未到。
+    c.emit('audio', { sessionId: 's1', sentenceId: 5, chunkId: 0, final: false, audio: WAV, mime: 'audio/wav' })
+    const before = srcs.length
+    assert.equal(c.bus.replayLast(), true)
+    await tick()
+    assert.equal(srcs.length, before + 1, '重播应真实起播')
+    // 第 5 句的 final 到达：拼帧计数未被重播破坏 → 应正常起播。
+    c.emit('audio', { sessionId: 's1', sentenceId: 5, chunkId: 1, final: true, audio: '', text: '在途句。', mime: 'audio/wav' })
+    await tick()
+    assert.equal(srcs.length, before + 2, '在途句 final 不得因重播被丢弃')
+  } finally { c.close() }
+})
+
+test('⑧ 缓存是全局 FIFO：另一会话朗读 12 句后，旧会话的历史被淘汰（不按会话各留一份）', async () => {
+  const { c } = await setup()
+  try {
+    for (let i = 1; i <= 12; i++) await speak(c, 's1', i, `旧会话第${i}句。`, WAV2)
+    assert.equal(c.bus.canReplay(), true)
+    await c.bus.enter('s2')
+    await tick()
+    for (let i = 1; i <= 12; i++) await speak(c, 's2', i, `新会话第${i}句。`, WAV2)
+    assert.equal(c.bus.canReplay(), true)
+    await c.bus.enter('s1')
+    await tick()
+    assert.equal(c.bus.canReplay(), false, '全局 FIFO 上限应淘汰旧会话历史，而不是每会话各留 12 句')
+  } finally { c.close() }
+})
+
+
+test('⑨ 重播上一轮：按 host 回合号分组，只重播最近一轮的句子', async () => {
+  const { c, srcs } = await setup()
+  try {
+    // 回合 1：两句
+    c.emit('turn', { sessionId: 's1', state: 'agent-speaking', turn: 1 })
+    await speak(c, 's1', 1, '第一轮甲。')
+    await speak(c, 's1', 2, '第一轮乙。')
+    // 回合 2：一句
+    c.emit('turn', { sessionId: 's1', state: 'agent-speaking', turn: 2 })
+    await speak(c, 's1', 3, '第二轮丙。')
+    assert.equal(c.bus.canReplayTurn(), true)
+    const before = srcs.length
+    assert.equal(c.bus.replayLastTurn(), true)
+    await tick()
+    assert.equal(srcs.length, before + 1, '只应重播最近一轮的 1 句，不夹带上一轮')
+  } finally { c.close() }
+})
+
+test('⑩ 朗读开关关闭后不可重播（display 广播即时生效），切回后恢复', async () => {
+  const { c } = await setup()
+  try {
+    await speak(c, 's1', 1, '一句。')
+    assert.equal(c.bus.canReplay(), true)
+    c.emit('display', { readAloud: 'off' })
+    await tick()
+    assert.equal(c.bus.canReplay(), false, '朗读关闭后菜单应禁用')
+    assert.equal(c.bus.replayLast(), false, '朗读关闭后不得重播')
+    c.emit('display', { readAloud: 'voice' })
+    await tick()
+    assert.equal(c.bus.canReplay(), true, '重新开启朗读后应恢复可重播')
+  } finally { c.close() }
+})
+
+test('⑪ 无历史时回合重播同样不可用（不误报）', async () => {
+  const { c } = await setup()
+  try {
+    assert.equal(c.bus.canReplayTurn(), false)
+    assert.equal(c.bus.replayLastTurn(), false)
+  } finally { c.close() }
+})
+
+
+test('⑫ hold 缓冲不丢：hold 期到达的 host 句与重播句都要播（先补投缓冲再重播）', async () => {
+  const { c, srcs } = await setup()
+  try {
+    await speak(c, 's1', 1, '先前的句子。')
+    const before = srcs.length
+    // 进入 hold 窗口：host 新句进入缓冲，不立即播放。
+    c.bus.setBackchannelHold(Date.now() + 1500)
+    c.emit('audio', { sessionId: 's1', sentenceId: 2, chunkId: 0, final: false, audio: WAV, mime: 'audio/wav' })
+    c.emit('audio', { sessionId: 's1', sentenceId: 2, chunkId: 1, final: true, audio: '', text: '缓冲句。', mime: 'audio/wav' })
+    await tick()
+    assert.equal(srcs.length, before, 'hold 期不得立即播放')
+    assert.equal(c.bus.replayLast(), true)
+    await tick()
+    assert.equal(srcs.length, before + 2, '缓冲句与重播句都必须起播（内容不丢）')
+  } finally { c.bus.setBackchannelHold(0); c.close() }
 })

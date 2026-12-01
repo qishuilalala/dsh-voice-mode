@@ -20,7 +20,7 @@ pnpm install --frozen-lockfile
 pnpm run check:lib-drift
 ```
 
-`check:lib-drift` 将临时构建和入库的 `lib/` 对比，只忽略客户端构建哈希。在执行会覆盖 `lib/` 的构建前运行，才能发现已提交的产物漂移。修改源码、`build.mjs` 或内联依赖后，先提交这些构建输入，再运行以下命令并提交生成的 `lib/` 差异。客户端的 `BUILD_TAG` 会记录构建时的提交。
+`check:lib-drift` 将临时构建和入库的 `lib/` 对比，只忽略产物开头的**构建标签**行（构建脚本以 banner 注入的 git 短哈希；归一化逻辑在 check-lib-drift 脚本内）。在执行会覆盖 `lib/` 的构建前运行，才能发现已提交的产物漂移。修改源码、`build.mjs` 或内联依赖后，先提交这些构建输入，再运行以下命令并提交生成的 `lib/` 差异。宿主与客户端产物都会记录构建时的提交。
 
 ```bash
 pnpm run build
