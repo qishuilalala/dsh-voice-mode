@@ -164,6 +164,24 @@ const mic = await page.waitForSelector('[data-dshvm="mic"]', { timeout: 30000 })
 if (!mic) { bad('mic 按钮未渲染'); await closer(); process.exit(1) }
 ok('mic 按钮渲染（当前会话已选中）')
 
+// Issue #48：快捷菜单必须出现「重播上一句」；首次进入无历史时应为禁用态。
+// 真实宿主+真实浏览器验证（node 单测只覆盖总线行为，这里补入口与禁用态）。
+{
+  await page.click('[data-dshvm="mic"]', { button: 'right' }).catch(() => {})
+  await page.waitForTimeout(600)
+  const menuInfo = await page.evaluate(() => {
+    const menu = document.querySelector('[role="menu"]')
+    if (!menu) return { open: false }
+    const items = Array.from(menu.querySelectorAll('button')).map((b) => ({ text: (b.textContent || '').trim(), disabled: !!b.disabled }))
+    return { open: true, replay: items.find((b) => /重播上一句|Replay last sentence/.test(b.text)) || null }
+  })
+  menuInfo.open && menuInfo.replay
+    ? ok(`快捷菜单含「重播上一句」（无历史时${menuInfo.replay.disabled ? '禁用' : '可用'}）`)
+    : bad(`快捷菜单缺少「重播上一句」（menuOpen=${menuInfo.open}）`)
+  await page.keyboard.press('Escape').catch(() => {})
+  await page.waitForTimeout(300)
+}
+
 if (always) {
   const st = await page.evaluate(async () => (await fetch('/voice-mode/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ readAloud: 'always' }) })).status)
   st === 200 ? ok('朗读范围已设为 always') : bad(`设置 always 失败（HTTP ${st}）`)
@@ -332,6 +350,38 @@ if (ttsDown && heard) {
         ? ok(`多轮第 ${turn} 轮：每句 final 帧都真实起播（${mfmt}）`)
         : bad(`多轮第 ${turn} 轮：有句子收到音频却未起播（${mfmt}）`)
     }
+  }
+  // Issue #48：真实点一次「重播上一句」——菜单项应可用，点击后新增一次真实起播
+  //（重播走本地缓存字节，不再请求 TTS；starts 必须 +1 才算真的播出来）。
+  if (!once && !always && vc.finals > 0) {
+    const before = await page.evaluate(() => window.__vc.starts)
+    await page.click('[data-dshvm="mic"]', { button: 'right' }).catch(() => {})
+    await page.waitForTimeout(600)
+    const itemState = await page.evaluate(() => {
+      const menu = document.querySelector('[role="menu"]')
+      const b = menu && Array.from(menu.querySelectorAll('button')).find((x) => /重播上一句|Replay last sentence/.test(x.textContent || ''))
+      return b ? { found: true, disabled: !!b.disabled } : { found: false, disabled: true }
+    })
+    if (itemState.found && !itemState.disabled) {
+      await page.evaluate(() => {
+        const menu = document.querySelector('[role="menu"]')
+        const b = menu && Array.from(menu.querySelectorAll('button')).find((x) => /重播上一句|Replay last sentence/.test(x.textContent || ''))
+        b?.click()
+      })
+      let after = before
+      for (let i = 0; i < 30; i++) {
+        await page.waitForTimeout(300)
+        after = await page.evaluate(() => window.__vc.starts)
+        if (after > before) break
+      }
+      after > before
+        ? ok(`重播上一句：点击后真实起播（starts ${before} → ${after}）`)
+        : bad(`重播上一句：点击后未起播（starts ${before} → ${after}）`)
+    } else {
+      bad(`重播上一句：有历史时菜单项仍不可用（found=${itemState.found} disabled=${itemState.disabled}）`)
+    }
+    await page.keyboard.press('Escape').catch(() => {})
+    await page.waitForTimeout(300)
   }
   if (once && vc.audio >= 1) {
     // once：回复读完（回合结束 + host tts-idle + 本地播完 + 1.2s 稳定窗）后自动退出，按钮回到未激活
