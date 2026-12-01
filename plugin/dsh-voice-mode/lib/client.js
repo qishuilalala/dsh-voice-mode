@@ -7300,7 +7300,7 @@ function telemetryDeltas(tel) {
   }
   return out;
 }
-var BUILD_TAG = "2b540c4";
+var BUILD_TAG = "97c8d37";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = (() => {
   try {
