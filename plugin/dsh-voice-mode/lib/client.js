@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "462cee4";
+globalThis.__DSHVM_BUILD_TAG__ = "420c5ee";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -7832,7 +7832,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
     }
   };
 }
-function createVoiceBus(basePath = BASE_PATH2, ctx) {
+function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
   let activeSessionId = null;
   let focusedSessionId = null;
   const focusOwners = /* @__PURE__ */ new Map();
@@ -8374,15 +8374,23 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
   const replayHistory = [];
   let replayBytes = 0;
   let replaySeq = 0;
+  const replayMaxCount = replayLimits?.replayMax ?? REPLAY_HISTORY_MAX;
+  const replayMaxBytes = replayLimits?.replayBytesMax ?? REPLAY_HISTORY_BYTES_MAX;
   const rememberSpokenLine = (sessionId, entry) => {
     replayHistory.push({ sessionId, ...entry });
     replayBytes += entry.bytes.length;
-    while (replayHistory.length > REPLAY_HISTORY_MAX || replayBytes > REPLAY_HISTORY_BYTES_MAX) {
+    while (replayHistory.length > replayMaxCount || replayBytes > replayMaxBytes) {
       const dropped = replayHistory.shift();
       if (!dropped) break;
       replayBytes -= dropped.bytes.length;
     }
   };
+  const replayStats = () => ({
+    count: replayHistory.length,
+    bytes: replayBytes,
+    maxCount: replayMaxCount,
+    maxBytes: replayMaxBytes
+  });
   const replaySession = () => {
     if (activeSessionId) return activeSessionId;
     if ((ui.boot.readAloud ?? "voice") === "always" && focusOwnerTab === TAB_ID) return focusedSessionId;
@@ -8714,6 +8722,9 @@ function createVoiceBus(basePath = BASE_PATH2, ctx) {
       for (const line of lines) replayLineIntoEngine(line);
       debugLog("tts-replay", { scope: "turn", lines: lines.length });
       return true;
+    },
+    replayStats() {
+      return replayStats();
     },
     echoForAsr() {
       return echoSource;
