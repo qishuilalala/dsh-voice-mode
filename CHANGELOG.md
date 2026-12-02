@@ -5,6 +5,16 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.7.52] - 2026-12-02
+
+### 修复
+
+- **Edge TTS 内联依赖 `ws` 安全升级**（GHSA-37g9-w4hg-h9qr，high）：经 `msedge-tts` 引入并内联进发布产物的 `ws@8.21.3` 命中「无界自动 pong 回复可耗尽内存」。按既有 overrides 先例在 `pnpm-workspace.yaml` 强制 `ws >= 8.23.0`（实装 8.23.1），重建内联产物（`lib/msedge-tts.cjs`），随包许可证声明同步更新；本地 `pnpm audit --audit-level high` 0 漏洞，真机 E2E（Edge 实时合成）复验通过。**0.7.51 及更早的 npm 包仍内联旧 `ws`**，从本版起发布产物才携带修复。
+
+### 维护
+
+- **重播缓存补测与多轮接线修复**：`createVoiceBus` 增加测试专用上限注入与只读 `replayStats()`（用户面恒为 12 句 / 4MB，不经设置暴露）；`test/replay.test.mjs` 12→15 项（⑬ 字节上限淘汰、⑭ 重播不重复入史、⑮ 老宿主无 `turn` 号退回全会话缓存）。修复 `smoke-voice-chain.mjs` / `full-e2e.sh` 的 `--multi N` 只读环境变量、导致 wrapper 传参时多轮断言**静默跳过**的接线缺陷（统一为 argv/env 三处兼容）；ADR-0016 证据与项数同步。
+
 ## [0.7.51] - 2026-12-01
 
 ### 新增
