@@ -346,6 +346,8 @@ interface VoiceBus {
   canReplayTurn(readAloudHint?: VoiceBootConfig['readAloud']): boolean
   /** Issue #48：重播上一轮（按缓存顺序把该回合全部句子直插播放引擎）。 */
   replayLastTurn(readAloudHint?: VoiceBootConfig['readAloud']): boolean
+  /** Issue #48：重播缓存只读统计（测试/诊断用；用户面无此入口）。 */
+  replayStats(): { count: number; bytes: number; maxCount: number; maxBytes: number }
   /** 收起播后驻留字幕（或钉住回看抽屉期间暂停自动消隐）。 */
   dismissCaption(): void
   holdCaptionLinger(pinned: boolean): void
@@ -1072,7 +1074,13 @@ function createAudioEngine(
   }
 }
 
-function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
+/** Issue #48 重播缓存的可注入上限（仅测试用；用户面恒为默认值，不经设置暴露）。 */
+export interface ReplayCacheLimits {
+  replayMax?: number
+  replayBytesMax?: number
+}
+
+function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: ReplayCacheLimits): VoiceBus {
   let activeSessionId: string | null = null
   /** 本标签页正在看的会话（MicButton 上报）。 */
   let focusedSessionId: string | null = null
@@ -1789,15 +1797,25 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
   const replayHistory: SpokenLine[] = []
   let replayBytes = 0
   let replaySeq = 0
+  // 测试可注入上限：用户面恒为 REPLAY_HISTORY_MAX / REPLAY_HISTORY_BYTES_MAX。
+  const replayMaxCount = replayLimits?.replayMax ?? REPLAY_HISTORY_MAX
+  const replayMaxBytes = replayLimits?.replayBytesMax ?? REPLAY_HISTORY_BYTES_MAX
   const rememberSpokenLine = (sessionId: string, entry: Omit<SpokenLine, 'sessionId'>): void => {
     replayHistory.push({ sessionId, ...entry })
     replayBytes += entry.bytes.length
-    while (replayHistory.length > REPLAY_HISTORY_MAX || replayBytes > REPLAY_HISTORY_BYTES_MAX) {
+    while (replayHistory.length > replayMaxCount || replayBytes > replayMaxBytes) {
       const dropped = replayHistory.shift()
       if (!dropped) break
       replayBytes -= dropped.bytes.length
     }
   }
+  /** 只读统计（测试/诊断用；不改用户面）：当前缓存句数、字节数与生效上限。 */
+  const replayStats = (): { count: number; bytes: number; maxCount: number; maxBytes: number } => ({
+    count: replayHistory.length,
+    bytes: replayBytes,
+    maxCount: replayMaxCount,
+    maxBytes: replayMaxBytes,
+  })
   /** 可重播归属会话：语音模式取活跃会话；「总是朗读」取本页聚焦会话（与帧门控同口径）。 */
   const replaySession = (): string | null => {
     if (activeSessionId) return activeSessionId
@@ -2223,6 +2241,9 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       for (const line of lines) replayLineIntoEngine(line)
       debugLog('tts-replay', { scope: 'turn', lines: lines.length })
       return true
+    },
+    replayStats() {
+      return replayStats()
     },
     echoForAsr() {
       return echoSource

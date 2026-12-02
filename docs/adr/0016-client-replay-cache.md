@@ -37,6 +37,7 @@
 ## 依据
 
 - Issue #48（功能建议与场景）。
-- `plugin/dsh-voice-mode/test/replay.test.mjs`（12 项）：可用性、真实起播、停止朗读后仍可重播、会话隔离、全局 FIFO 上限、在途句不被污染、按回合分组、朗读开关即时禁用、hold 缓冲补投、接线体检。
+- `plugin/dsh-voice-mode/test/replay.test.mjs`（15 项）：可用性、真实起播、停止朗读后仍可重播、会话隔离、全局 FIFO 上限、在途句不被污染、按回合分组、朗读开关即时禁用、hold 缓冲补投、接线体检；⑬ 字节上限淘汰（可注入上限，不改用户面）、⑭ 重播不重复入史、⑮ 老宿主无 turn 号退回全会话缓存（0.7.46 宿主兼容，不崩不串会话）。
+- 多轮 E2E（`smoke-voice-chain.mjs --loop` + `DSHVM_VC_MULTI=3`，2026-12-02）：同一语音会话连续 3 轮逐轮 `final==起播`（4/4、2/2、2/2），重播上一句 +1、重播上一轮 +2；`--multi` 曾只读 env 导致 wrapper 传参静默跳过多轮断言，已统一为 argv/env 三处兼容（见脚本注释）。
 - `scripts/smoke-voice-chain.mjs` 真机断言：无历史时菜单禁用；读完后菜单可用；点击后真实起播（`starts` +1）。
 - 实现锚点：`client.tsx` 的 `replayHistory` / `rememberSpokenLine` / `replaySession` / `lastSpokenFor` / `replayLast` / `MicMenu` 重播项。

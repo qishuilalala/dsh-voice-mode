@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-export async function voiceClient(stubs = {}) {
+export async function voiceClient(stubs = {}, busOpts = {}) {
   const tmp=mkdtempSync(join(tmpdir(),'voice-client-')), requests=[], audios=[], sources=[]
   globalThis.sessionStorage={getItem:()=> 'tab',setItem(){}}
   globalThis.localStorage={getItem:()=>null,setItem(){},removeItem(){}}
@@ -28,7 +28,7 @@ export async function voiceClient(stubs = {}) {
       b.onLoad({filter:/.*/,namespace:'stub'},a=>({contents:stubs[a.path],loader:'js'}))
       b.onLoad({filter:/\/client\.tsx$/},a=>({contents:readFileSync(a.path,'utf8')+'\nexport { createVoiceBus };',loader:'tsx'}))}}]})
   const {createVoiceBus,MicButton}=await import(pathToFileURL(outfile))
-  const bus=createVoiceBus()
+  const bus=createVoiceBus(undefined, undefined, busOpts)
   // bus.enter 创建 SSE；focus-only 场景不需要激活语音会话，订阅会建立连接。
   bus.subscribe(()=>{})
   return {bus,MicButton,requests,audios,sources,

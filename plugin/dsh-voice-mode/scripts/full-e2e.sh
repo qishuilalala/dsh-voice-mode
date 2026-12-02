@@ -257,9 +257,11 @@ if [ -n "${DSHVM_VC_ALWAYS:-}" ]; then
 fi
 
 # DSHVM_VOICE_LOOP=1：语音完整闭环（真实语音→识别→自动发送→真 LLM 回复→朗读帧到达客户端；需本机已缓存 VITS/zipformer 模型）
+# --multi N / DSHVM_VC_MULTI=N / DSHVM_MULTI=N：同一语音会话连续 N 轮（smoke-voice-chain 侧三处统一，argv 优先）。
 if [ -n "${DSHVM_VOICE_LOOP:-}" ]; then
   echo "== 语音完整闭环（真 LLM）=="
-  node "$(dirname "$0")/smoke-voice-chain.mjs" "$URL" --loop ${DSHVM_TTS_DOWN:+--tts-down} ${DSHVM_VC_ONCE:+--once} ${DSHVM_VC_ALWAYS:+--always} || fail=1
+  if [ -n "${DSHVM_MULTI:-}" ] && [ -z "${DSHVM_VC_MULTI:-}" ]; then export DSHVM_VC_MULTI="$DSHVM_MULTI"; fi
+  node "$(dirname "$0")/smoke-voice-chain.mjs" "$URL" --loop ${DSHVM_TTS_DOWN:+--tts-down} ${DSHVM_VC_ONCE:+--once} ${DSHVM_VC_ALWAYS:+--always} ${DSHVM_VC_MULTI:+--multi "$DSHVM_VC_MULTI"} || fail=1
 fi
 
 if [ -n "${DSHVM_TTS_DOWN:-}" ]; then

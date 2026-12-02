@@ -25,6 +25,12 @@ const ttsDown = process.argv.includes('--tts-down')
 const once = process.argv.includes('--once')
 // --always：不进语音模式，readAloud=always 下经 RPC 发一条打字消息 → 回复应在当前标签页朗读；再点按钮应停止朗读
 const always = process.argv.includes('--always')
+// --multi N：同一语音会话连续 N 轮（兼容 DSHVM_MULTI / DSHVM_VC_MULTI；argv 优先）。
+// 历史包袱：隔离 wrapper 曾用 `--multi N` 传参而本脚本只读 env，导致多轮断言静默跳过；现三处统一。
+const multiArgIdx = process.argv.indexOf('--multi')
+const multiArgVal = multiArgIdx >= 0 ? Number(process.argv[multiArgIdx + 1]) : NaN
+const multiTurns = Number.isInteger(multiArgVal) && multiArgVal > 0 ? multiArgVal
+  : (Number(process.env.DSHVM_VC_MULTI) || Number(process.env.DSHVM_MULTI) || 1)
 if (!url) { console.error('用法: node scripts/smoke-voice-chain.mjs <宿主启动 URL>'); process.exit(2) }
 const here = dirname(fileURLToPath(import.meta.url))
 const cache = process.env.DSHVM_MODEL_CACHE || join(homedir(), '.cache', 'dsh-voice-mode', 'models')
@@ -346,9 +352,8 @@ if (ttsDown && heard) {
       ? ok(`每句 final 帧都真实起播（${fmt}，含最后一句）`)
       : bad(`有句子收到音频却未起播（${fmt}）——尾句静默缺陷回归`)
   }
-  // DSHVM_VC_MULTI=N：同一语音会话连续 N 轮，逐轮断言「每句 final 帧 → 真实起播」。
+  // --multi N / DSHVM_VC_MULTI=N / DSHVM_MULTI=N：同一语音会话连续 N 轮，逐轮断言「每句 final 帧 → 真实起播」。
   // 单轮通过不代表多轮通过——跨回合状态（seq/拒绝线/队列回收/焦点）只在第 2 轮起出现。
-  const multiTurns = Number(process.env.DSHVM_VC_MULTI) || 1
   if (multiTurns > 1) {
     const activeSid = await page.evaluate(async () => (await (await fetch('/voice-mode')).json()).active)
     for (let turn = 2; turn <= multiTurns; turn++) {
@@ -414,7 +419,6 @@ if (ttsDown && heard) {
         if (afterTurn > beforeTurn) break
       }
       const delta = afterTurn - beforeTurn
-      const multiTurns = Number(process.env.DSHVM_VC_MULTI) || 1
       const exact = multiTurns === 1 ? vc.finals : null
       delta >= 1 && (exact === null || delta === exact)
         ? ok(`重播上一轮：点击后真实起播（starts ${beforeTurn} → ${afterTurn}，+${delta}${exact === null ? '' : `，等于该轮 ${exact} 句`}）`)

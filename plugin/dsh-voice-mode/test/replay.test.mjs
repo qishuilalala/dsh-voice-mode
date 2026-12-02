@@ -3,6 +3,7 @@
  * 覆盖：① 无历史时不误报；② 正常句可重播且走到真实起播；③ 「停止朗读」拒绝线
  * 之后重播仍然有效（显式动作不受本回合静音线拦截）；④ 历史按会话隔离、双上限淘汰。
  * 运行：node --test test/replay.test.mjs
+ * （15 项：①-⑫ 见 v0.7.51；⑬ 字节上限淘汰；⑭ 重播不重复入史；⑮ 老宿主无 turn 号退回全会话缓存）
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -218,4 +219,85 @@ test('⑫ hold 缓冲不丢：hold 期到达的 host 句与重播句都要播（
     await tick()
     assert.equal(srcs.length, before + 2, '缓冲句与重播句都必须起播（内容不丢）')
   } finally { c.bus.setBackchannelHold(0); c.close() }
+})
+
+/** 构造指定字节数的合法 WAV（仅验 RIFF 魔数，后面补零即可撑大字节记账）。 */
+const wavOf = (bytes) => {
+  const buf = Buffer.alloc(bytes)
+  buf.write('RIFF', 0, 'latin1')
+  return buf.toString('base64')
+}
+
+test('⑬ 字节上限淘汰最旧句（可注入上限，不改用户面默认值）', async () => {
+  const { c } = await setup()
+  // 默认上限必须保持用户面口径（12 句 / 4MB），注入只作用于本实例。
+  assert.deepEqual(
+    [c.bus.replayStats().maxCount, c.bus.replayStats().maxBytes],
+    [12, 4 * 1024 * 1024],
+  )
+  c.close()
+  // 注入小字节上限：每句 1000B，连说 3 句（3000B）→ 最旧一句被淘汰，只剩后 2 句。
+  const small = await voiceClient({ 'asr.ts': asrStub }, { replayBytesMax: 2000 })
+  try {
+    globalThis.window.AudioContext = makeFakeAudioContext().FakeAudioContext
+    await small.bus.enter('s1')
+    await tick()
+    for (let i = 1; i <= 3; i++) {
+      small.emit('audio', { sessionId: 's1', sentenceId: i, chunkId: 0, final: false, audio: wavOf(1000), mime: 'audio/wav' })
+      small.emit('audio', { sessionId: 's1', sentenceId: i, chunkId: 1, final: true, audio: '', text: `第${i}句。`, mime: 'audio/wav' })
+      await tick()
+    }
+    const st = small.bus.replayStats()
+    assert.equal(st.maxBytes, 2000, '注入上限应生效')
+    assert.equal(st.count, 2, '超过字节上限应淘汰最旧句')
+    assert.ok(st.bytes <= 2000, `字节记账不得超上限（实际 ${st.bytes}）`)
+    assert.equal(small.bus.replayLast(), true)
+    await tick()
+    assert.equal(small.bus.ui.playingCaption, '第3句。', '淘汰后重播应命中最新一句')
+  } finally { small.close() }
+})
+
+test('⑭ 重播不重复入史（显式回放不得污染历史记账）', async () => {
+  const { c, srcs } = await setup()
+  try {
+    await speak(c, 's1', 1, '第一句。')
+    const before = c.bus.replayStats()
+    assert.equal(before.count, 1)
+    assert.equal(c.bus.replayLast(), true)
+    await tick()
+    const after = c.bus.replayStats()
+    assert.equal(srcs.length, 2, '重播必须真实起播')
+    assert.deepEqual(
+      [after.count, after.bytes],
+      [before.count, before.bytes],
+      '重播不得把回放句再次记入历史',
+    )
+    // 回合重播同样不得入史。
+    c.emit('turn', { sessionId: 's1', state: 'agent-speaking', turn: 7 })
+    await speak(c, 's1', 2, '第二句。')
+    const mid = c.bus.replayStats()
+    assert.equal(c.bus.replayLastTurn(), true)
+    await tick()
+    const end = c.bus.replayStats()
+    assert.deepEqual([end.count, end.bytes], [mid.count, mid.bytes], '回合重播同样不得入史')
+  } finally { c.close() }
+})
+
+test('⑮ 老宿主无 turn 号时退回该会话全部缓存（不崩、不串会话）', async () => {
+  const { c, srcs } = await setup()
+  try {
+    // 全程不发 turn 事件（模拟 0.7.46 宿主）：两句都在同一会话。
+    await speak(c, 's1', 1, '甲。')
+    await speak(c, 's1', 2, '乙。')
+    assert.equal(c.bus.canReplayTurn(), true, '无 turn 号时仍应可用（退回全会话缓存）')
+    const before = srcs.length
+    assert.equal(c.bus.replayLastTurn(), true)
+    await tick()
+    assert.equal(srcs.length, before + 2, '退回语义应按序重播该会话全部 2 句')
+    // 不串会话：切到无历史会话后回合重播不可用。
+    await c.bus.enter('s9')
+    await tick()
+    assert.equal(c.bus.canReplayTurn(), false)
+    assert.equal(c.bus.replayLastTurn(), false)
+  } finally { c.close() }
 })
