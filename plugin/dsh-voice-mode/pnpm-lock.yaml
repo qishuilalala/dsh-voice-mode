@@ -44,10 +44,10 @@ importers:
         version: 0.1.5-rc.3(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-invariants@0.1.5-rc.3(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.1.5-rc.3(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-scope@0.1.5-rc.3(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-invariants@0.1.5-rc.3(@deepseek-ai/cordis@4.1.0)))
       '@types/node':
         specifier: ^26.6.5
-        version: 26.6.6
+        version: 26.6.11
       '@types/react':
         specifier: ^19.3.0
-        version: 19.3.0
+        version: 19.3.3
       '@voice-mode/core':
         specifier: file:./vendor/voice-mode-core-0.1.0.tgz
         version: file:vendor/voice-mode-core-0.1.0.tgz
@@ -323,11 +323,11 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@types/node@26.6.6':
-    resolution: {integrity: sha512-MzQj+8Kx3XI40OmUAE6Qoh58ZMNstNNMwn2nfd3qWsfe7nDNSqJNzes4njhz6AHwrSHOffSLwXU6yb474Q4aog==}
+  '@types/node@26.6.11':
+    resolution: {integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==}
 
-  '@types/react@19.3.0':
-    resolution: {integrity: sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==}
+  '@types/react@19.3.3':
+    resolution: {integrity: sha512-K8uWpJc4teiuOPdiP1umjeA9rGMgVPiXuoL66fcS1QlwBT1WMqY8PORmub9FadopIs+RCW6siYEs7Lpq+vDlog==}
 
   '@voice-mode/core@file:vendor/voice-mode-core-0.1.0.tgz':
     resolution: {integrity: sha512-/nI1MWeUvOvDxUpqfecRYc39UatLaqIxaO2HCVTc69yO0Xmr4oNA3djIGSbIFTyOpH3oNdkfQKq3DpxQXcgBiQ==, tarball: file:vendor/voice-mode-core-0.1.0.tgz}
@@ -799,11 +799,11 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@types/node@26.6.6':
+  '@types/node@26.6.11':
     dependencies:
       undici-types: 8.9.0
 
-  '@types/react@19.3.0':
+  '@types/react@19.3.3':
     dependencies:
       csstype: 3.2.3
 
