@@ -5,6 +5,13 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 维护
+
+- **兼容集覆盖 dsh `0.2.3-alpha.4`**（2026-12-05 发布）：cordis peer 由 `~4.2.0-alpha.2` 上调至 `~4.2.0-alpha.3` → 类型映射新增 `0.2.3-alpha.4 → 4.2.0-alpha.3`（保留旧映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟全绿。现行集保持 10 版（alpha.3 → alpha.4 轮换）、历史全集 29→30 版、核心冒烟 26→27。实证见 `docs/compat-contract.md` §35。本轮无产品代码变更，不发版。
+- **修正 runtime 冒烟菜单项数期望 9→11**：v0.7.51 新增「重播上一句/上一轮」后，冒烟脚本仍断言 9 项，导致本次兼容复验假失败；已同步为 11 项并在脚本内注明维护约定。
+
 ## [0.7.52] - 2026-12-02
 
 ### 修复

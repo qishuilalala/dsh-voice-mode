@@ -155,8 +155,10 @@ try {
     // 宿主的预览公告遮罩（role=presentation）可能盖住输入区——直接向按钮派发 contextmenu（等同鼠标右键）
     await page.$eval('[data-dshvm="mic"]', (el) => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
     const menuItems = await page.waitForSelector('.dshvm-menu', { timeout: 3000 }).then(() => page.$$eval('.dshvm-menu [role^="menuitem"]', (els) => els.length)).catch(() => 0)
-    if (menuItems === 9) console.log('  ✓ 右键快捷设置菜单（9 项）')
-    else { console.error(`  ✗ 右键菜单未出现或项数不对（${menuItems}）`); failed = true }
+    // 11 项 = 3 模式 + 3 朗读范围 + 3 开关 + 2 重播（Issue #48 的「重播上一句/上一轮」）。
+    // 期望值需与 src/client.tsx 的 MicMenu 同步：新增菜单项时同步改这里，避免 runtime 冒烟把新功能误报成回归。
+    if (menuItems === 11) console.log('  ✓ 右键快捷设置菜单（11 项）')
+    else { console.error(`  ✗ 右键菜单未出现或项数不对（${menuItems}，期望 11）`); failed = true }
     if (process.env.DSHVM_SHOT) {
       await page.screenshot({ path: join(process.env.DSHVM_SHOT, `mic-menu-${browserLocale}.png`) })
     }
