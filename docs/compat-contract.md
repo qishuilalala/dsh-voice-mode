@@ -1,18 +1,18 @@
 # dsh-voice-mode 宿主与平台兼容性契约
 
-> 使用口径：本文按日期和版本记录真实回归结果，不代表未测宿主或硬件自动通过。当前包声明 `>=0.1.1-rc.2 <0.3.0-0`；现行发布状态见[首页](../README.md)。历史小节中的类型、端点和行号按其记录时点解读。
+> 使用口径：本文按日期和版本记录真实回归结果，不代表未测宿主或硬件自动通过。当前包声明 `>=0.1.1-rc.2 <0.4.0-0`；现行发布状态见[首页](../README.md)。历史小节中的类型、端点和行号按其记录时点解读。
 
 ## 现行验证集与跨平台矩阵（2026-12-06）
 
-默认验证集取 **engines.dsh 下界 + 当前已验证上界 + 每条小版本线最新已验证版本 + 上游当前 latest/next** 去重。当前下界为 `0.1.1-rc.2`、已验证上界为 `0.2.3-alpha.4`（registry 当前 `latest=0.2.2-rc.5`、`next=0.2.2-rc.5`、`alpha=0.2.3-alpha.4`）。
+默认验证集取 **engines.dsh 下界 + 当前已验证上界 + 每条小版本线最新已验证版本 + 上游当前 latest/next** 去重。当前下界为 `0.1.1-rc.2`、已验证上界为 `0.3.0-alpha.1`（registry 当前 `latest=0.2.2-rc.5`、`next=0.2.2-rc.5`、`alpha=0.3.0-alpha.1`）。
 
-默认 10 版：`0.1.1-rc.2`、`0.1.2-rc.1`、`0.1.5-rc.3`、`0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.5`、`0.2.3-alpha.4`（以 `scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS` 为单一真源，`scripts/check-anchors.mjs` 默认目标与 `.github/workflows/ci.yml` 类型矩阵同步对齐）。每版检查 9 个 `dsh.client.inject` 锚点和 host/client 双端类型；其中 9 个核心做隔离 runtime 冒烟（`0.1.2-rc.1` 历史未入核心冒烟，如实保留边界）。历史全集共 **30 版**锚点/双端类型 + **27 个核心**隔离冒烟；每日上游版本巡检由 `.github/workflows/dsh-version-check.yml` 自动比对。
+默认 11 版：`0.1.1-rc.2`、`0.1.2-rc.1`、`0.1.5-rc.3`、`0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.5`、`0.2.3-alpha.4`、`0.3.0-alpha.1`（以 `scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS` 为单一真源，`scripts/check-anchors.mjs` 默认目标与 `.github/workflows/ci.yml` 类型矩阵同步对齐）。每版检查 9 个 `dsh.client.inject` 锚点和 host/client 双端类型；其中 10 个核心做隔离 runtime 冒烟（`0.1.2-rc.1` 历史未入核心冒烟，如实保留边界；`0.3.0-alpha.1` 需 Node 24 运行宿主）。历史全集共 **31 版**锚点/双端类型 + **28 个核心**隔离冒烟；每日上游版本巡检由 `.github/workflows/dsh-version-check.yml` 自动比对。
 
 ### 运行时、架构与客户端兼容边界
 
 | 维度 | 支持范围与机制 | 降级与已知边界 |
 | --- | --- | --- |
-| **dsh 宿主版本** | `>=0.1.1-rc.2 <0.3.0-0`（现行 10 版 CI 类型矩阵与锚点守卫，历史 30 版归档） | `≤0.1.6` 走 `ctx.settings.register`；`≥0.1.7` 走 `$DSH_HOME/voice-mode.settings.json` 覆盖层与 `/voice-mode/settings`，热切换行为一致；`<0.3.0-0` 防止未验证大版本预发布被自动放行 |
+| **dsh 宿主版本** | `>=0.1.1-rc.2 <0.4.0-0`（现行 11 版 CI 类型矩阵与锚点守卫，历史 31 版归档） | `≤0.1.6` 走 `ctx.settings.register`；`≥0.1.7` 走 `$DSH_HOME/voice-mode.settings.json` 覆盖层与 `/voice-mode/settings`，热切换行为一致；`<0.4.0-0` 防止未验证 0.4 线预发布被自动放行（0.3.x 宿主自身要求 Node 24+） |
 | **Node.js 运行时** | `>=18.0.0`（CI 实测 Node 18 / 22 安装与导入，发布环境 Node 24；仓库单测直引 `.ts` 需 Node ≥22.18） | 官方 Electron 桌面端内运行本地 `kokoro` 时自动探测系统 `PATH` 或 `DSHVM_NODE` 上的独立 Node ≥18 子进程；未安装独立 Node 时返回 `kokoro_needs_node` 可操作提示 |
 | **操作系统与 CPU 架构** | WASM 识别（zipformer2 + Silero VAD + SenseVoice）与纯 WASM 本地 `vits` 跨平台通用；原生 `kokoro`（`sherpa-onnx-node`）预编译覆盖 macOS `arm64/x64`、Linux `x64/arm64`（glibc）、Windows `x64/ia32` | `sherpa-onnx-node` 仅在选择 `kokoro` 时按需动态加载：Windows `arm64` 或 Linux `musl` 等无预编译原生插件的平台不会拖崩 `vits` 或在线引擎 |
 | **桌面端与浏览器** | DSH 官方桌面端（Electron）、Chrome / Edge 103+、Firefox 100+、Safari 16+（要求安全上下文 `localhost` / `HTTPS` / `dsh-app://`） | 采集优先 `AudioWorklet`、自动回退 `ScriptProcessor` 并按实际采样率重采样；Safari/耳机无原生 `echoCancellation` 时自动启用 `NlmsAec` 并在 `detect` 档回落朗读期手动打断；macOS 兼容 `ctrl+click` 右键防误触；触屏粗指针自动展示旁侧 `⋯` 快捷菜单 |
@@ -21,10 +21,10 @@
 
 ```bash
 bash scripts/verify-dual.sh --list          # 当前默认 9 版集合
-bash scripts/verify-dual.sh --list --full   # 27 版历史全集
+bash scripts/verify-dual.sh --list --full   # 31 版历史全集
 bash scripts/ensure-core.sh 0.2.2-rc.5      # 准备指定版本隔离核心
 bash scripts/verify-dual.sh 0.2.2-rc.5      # 复验指定版本（锚点 + 双端类型 + 隔离冒烟）
-bash scripts/verify-dual.sh --full          # 27 版锚点/双端类型 + 24 核心冒烟
+bash scripts/verify-dual.sh --full          # 31 版锚点/双端类型 + 28 核心冒烟
 bash scripts/typecheck-dual.sh 0.2.2-rc.5   # 仅复验该版 host/client 类型
 ```
 
@@ -973,3 +973,20 @@ class AgentDefaultModelConfig extends Service {
 - **矩阵**：现行集保持 10 版（`0.2.3-alpha.3` → `0.2.3-alpha.4` 轮换，符合「每条线最新已验证版」）；历史全集 29 → **30 版**、核心冒烟 26 → **27**。CI typecheck 矩阵与 `check-anchors` 默认集同步。
 - **顺带修复**：本次 L3 暴露出 `smoke-client.mjs` 的右键菜单项数期望仍停在 9，而 v0.7.51 已新增「重播上一句/上一轮」两项（实际 11 项）——属测试期望滞后，不是 alpha.4 回归；已同步为 11 项并在脚本内注明与 `MicMenu` 同步的维护约定。
 - **兼容声明**：`engines.dsh` 不变；对外「已验证至」更新为 **0.2.3-alpha.4**。本轮无产品代码变更，**不发版**。
+
+## 36. 0.3.0-alpha.1 复核（2026-12-12，0.3 线首版 + engines 上界放宽）
+
+- **发现途径**：每日上游巡检发现 `alpha` 由 `0.2.3-alpha.4` 前进到 **`0.3.0-alpha.1`**（2026-12-11 14:07 UTC 发布；`latest`/`next` 仍为 `0.2.2-rc.5`）。这是 0.3 线首版，超出原 `engines.dsh = ">=0.1.1-rc.2 <0.3.0-0"`；首次 L3 冒烟时插件被宿主以「incompatible」跳过（`boot.log` 明确给出 engines 不满足）——不是插件回归，而是声明上界按设计拦截。
+- **宿主新要求**：0.3.0-alpha.1 的 `engines.node = "^24.22.3 || >=26.13.1"`，cordis peer 为 `~4.2.0-alpha.4`；本机生产仍为 Node 22（dsh 0.2.x），故本轮用隔离的 **Node 24.22.3** 运行隔离核心完成 L3，不改生产宿主。
+- **四层结果**：
+
+| 层 | 0.3.0-alpha.1 |
+|---|---|
+| L1 锚点 | ✅ 8 项存在 + 1 项已登记例外（`dsh-client-ui-settings-plugins` 该线仍停发；settings 卡槽位改由 `dsh-client-ui-plugin-manager` 声明） |
+| L2 双 typecheck（host + client，cordis 4.2.0-alpha.4） | ✅ 全绿（新增映射 `0.3.0-alpha.1 → 4.2.0-alpha.4`） |
+| L3 runtime 冒烟（隔离核心 `/tmp/dshcore/dsh-0-3-0-alpha-1`，Node 24.22.3，端口 3179） | ✅ 全绿（mic 中英、右键菜单 11 项、设置卡/迁移/热切换/400/403、console 0 error） |
+| L4 真 LLM 闭环 | ⏸ 未在本版本单独跑（`npm run verify:l4` 走引擎直连，与宿主版本无关） |
+
+- **兼容声明变更**：`engines.dsh` 上界由 `<0.3.0-0` 放宽到 **`<0.4.0-0`**（0.3 线准入承诺；上界语义仍是「不越过已验证最新小版本线的下一条线」）。矩阵：现行集 10 → **11 版**、历史全集 30 → **31 版**、核心冒烟 27 → **28**；CI typecheck 矩阵与 `check-anchors` 默认集同步。对外「已验证至」更新为 **0.3.0-alpha.1**。
+- **发版**：engines 声明是用户可见的准入承诺，必须发布新版本才生效 → **v0.7.53**（无产品代码变更）。
+- **边界**：0.3.x 宿主自身要求 Node 24+，生产宿主升级到 0.3 线属于独立运维决策（本机仍 Node 22 / dsh 0.2.x），不在本轮声明范围内。

@@ -44,6 +44,7 @@ cordis_ver_for() {
     0.2.3-alpha.2) echo 4.2.0-alpha.1 ;;   # peer ~4.2.0-alpha.1（npm view 实证，2026-11-23）
     0.2.3-alpha.3) echo 4.2.0-alpha.2 ;;   # peer ~4.2.0-alpha.2（npm view 实证，2026-11-28；cordis 小版本上调，保留旧映射）
     0.2.3-alpha.4) echo 4.2.0-alpha.3 ;;   # peer ~4.2.0-alpha.3（npm view 实证，2026-12-05；cordis 小版本上调，保留旧映射）
+    0.3.0-alpha.1) echo 4.2.0-alpha.4 ;;   # peer ~4.2.0-alpha.4（npm view 实证，2026-12-11；0.3 线首版，需 Node ^24.22.3）
     *)
       echo "✗ cordis_ver_for: 未列出 dsh 版本线 '$1' 的 cordis 映射" >&2
       echo "  请核对 \`npm view @deepseek-ai/dsh-host-webserver@$1 peerDependencies\` 并在 cordis_ver_for() 里补表。" >&2
