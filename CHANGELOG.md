@@ -9,6 +9,8 @@
 
 ### 维护
 
+- **发布流程加固（0.7.54 事故复盘）**：`check-lib-drift` 在 Build 前新增「入库 `lib/index.js` 与 `lib/client.js` 的 BUILD_TAG 必须一致」门禁。事故经过：0.7.54 的 TAG 提交只回填 `lib/client.js`，checkout 出的 tag 里宿主产物标签落后一版（本次因 `release.yml` 在 publish 前重建两份产物，npm 包本身一致、未受影响）；流程已修正为 TAG 提交同次回填两份产物。同时本机 `release.sh` 增加 tag→`release.yml`（GitHub OIDC Trusted Publisher）发布路径说明，并保留本机 npm token 路径。
+
 - **兼容集覆盖 dsh `0.3.0-rc.1`**（2026-12-12 上游 next 通道）：0.3 线 rc 版，Node 要求不变（`^24.22.3 || >=26.13.1`），cordis peer 由 `~4.2.0-alpha.4` 转为 **`~4.2.0`** → 类型映射新增 `0.3.0-rc.1 → 4.2.0`（保留 alpha.1 映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟（Node 24.22.3）全绿。现行集保持 11 版（0.3 线 alpha.1 → rc.1 轮换）、历史全集 31→**32 版**、核心冒烟 28→**29**。实证见 `docs/compat-contract.md` §37。本轮无产品代码变更，不发版。
 
 - **兼容集覆盖 dsh `0.2.3-alpha.4`**（2026-12-05 发布）：cordis peer 由 `~4.2.0-alpha.2` 上调至 `~4.2.0-alpha.3` → 类型映射新增 `0.2.3-alpha.4 → 4.2.0-alpha.3`（保留旧映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟全绿。现行集保持 10 版（alpha.3 → alpha.4 轮换）、历史全集 29→30 版、核心冒烟 26→27。实证见 `docs/compat-contract.md` §35。本轮无产品代码变更，不发版。

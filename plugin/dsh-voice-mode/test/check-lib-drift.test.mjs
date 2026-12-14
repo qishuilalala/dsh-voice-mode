@@ -69,6 +69,13 @@ for (const [file, text] of Object.entries(JSON.parse(readFileSync('outputs.json'
   rmSync(join(fixture, 'lib/nested/worker.cjs'))
   check(1, /lib\/nested\/worker\.cjs：工作区缺少入库产物/)
   writeFileSync(join(fixture, 'lib/nested/worker.cjs'), outputs['nested/worker.cjs'])
+  // 构建标签成对一致门禁（0.7.54 发布流程事故）：TAG 提交只回填 client、宿主产物落后一版时
+  // 必须在 Build 前直接红——否则本地发布路径会发出「界面与宿主版本不一致」误报的包。
+  writeFileSync(join(fixture, 'lib/index.js'), hostOriginal.replace('abcdef0', '1111111'))
+  git('add', 'lib/index.js')
+  check(1, /构建标签不一致/)
+  writeFileSync(join(fixture, 'lib/index.js'), hostOriginal)
+  git('add', 'lib/index.js')
   // 构建写出部分文件后失败，也必须回收临时目录。
   writeFileSync(join(fixture, 'build.mjs'), readFileSync(join(fixture, 'build.mjs'), 'utf8') + '\nprocess.exit(2)\n')
   check(1, /check-lib-drift：Command failed/)

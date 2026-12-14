@@ -43,6 +43,33 @@ function firstDifference(a, b) {
     `    入库：${excerpt(a)}\n    重建：${excerpt(b)}`
 }
 
+/**
+ * 入库产物的构建标签必须成对一致（0.7.54 发布流程事故防复发）。
+ * 事故：TAG 提交只回填 `lib/client.js`，checkout 出来的 tag 里 `lib/index.js` 落后一版；
+ * 本次因 release.yml 在 publish 前重建两份产物而未污染 npm 包，但提交树自相矛盾，
+ * 且同类问题若发生在本地发布路径会直接发布「界面与宿主版本不一致」误报的包。
+ * 该检查在 Build 前运行（CI 同位置），只看入库文件，不依赖构建产物。
+ */
+function committedBuildTag(rel) {
+  const text = readFileSync(join(root, rel), 'utf8')
+  const m = text.match(/globalThis\.__DSHVM_BUILD_TAG__ = "([0-9a-f]{7,40}|unknown)"/) ||
+    text.match(/^(?:var|const|let) BUILD_TAG = "([0-9a-f]{7,40}|unknown)";$/m)
+  if (!m) throw new Error(`${rel} 里找不到构建标签（BUILD_TAG / __DSHVM_BUILD_TAG__）`)
+  return m[1]
+}
+try {
+  const hostTag = committedBuildTag('lib/index.js')
+  const clientTag = committedBuildTag('lib/client.js')
+  if (hostTag !== clientTag) {
+    console.error(`✗ 构建标签不一致：lib/index.js=${hostTag} vs lib/client.js=${clientTag}`)
+    console.error('  发布后会出现「界面与宿主版本不一致」误报；应同次 node build.mjs 重建两份产物并一起提交（TAG 提交必须回填双方）。')
+    process.exit(1)
+  }
+} catch (error) {
+  console.error(`✗ check-lib-drift：${error.message}`)
+  process.exit(1)
+}
+
 let temp
 try {
   const tracked = execFileSync('git', ['ls-files', '-z', '--', 'lib'], { cwd: root, encoding: 'utf8' })
