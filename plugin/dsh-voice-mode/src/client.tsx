@@ -89,6 +89,7 @@ const INT_CONFIRM_FRAMES: Record<0 | 1 | 2, number> = { 0: 3, 1: 2, 2: 1 }
 import { VoiceSettingsCard } from './settings-form.tsx'
 import { createHttpScope } from './settings-http-scope.ts'
 import { takeOnceHint } from './once-hint.ts'
+import { redactSecrets } from './redact.ts'
 
 /** /presets 缓存（模块级，一次拉取；失败返回 null 且不缓存，下次重试）。 */
 let presetVoiceCache: Record<string, string> | null = null
@@ -553,12 +554,40 @@ export function apply(ctx: any): void {
     }, 'dsh-voice-mode: audio gesture resume')
   }
 
+  // Issue #83（dsh 0.3.0-rc.1 桌面版）：内置实验性语音输入会以 priority 0 占用 single 槽
+  // conversation.input.activity；同优先级注册会**同步抛错**，而异常沿 apply 冒泡会让后面的
+  // right/dock/overlay/设置槽全部不再注册——真机表现是「麦克风一个都不出现 + 顶部同步失败红条」。
+  // 三道防线：
+  //  ① 每个槽位独立走 `injectSlot()`：inject 或回调抛错只影响该槽位，其余槽位照常注册；
+  //  ② activity 用显式更低 priority 遮蔽内置控件（single 槽「数值越小越先渲染」，且不同
+  //     priority 不冲突）——麦克风留在宿主设计位，同时内置语音输入插件自身也不会注册失败；
+  //  ③ right 槽（list）继续兜底：activity 被第三方以更低 priority 抢走或注册失败时，
+  //     1.5s 后由 right 顶上，麦克风与快捷键不会一起消失。
+  const SLOT_ACTIVITY_PRIORITY = -10
+  const injectSlot = (key: string, setup: () => void | (() => void)): void => {
+    const slots = (ctx as { slots?: { inject?: (k: string, fn: () => void | (() => void)) => void } }).slots
+    // 宿主没有 slots 服务（极旧组合/测试桩）时静默跳过，不能因缺失服务让整个插件加载失败。
+    if (!slots?.inject) return
+    try {
+      slots.inject(key, () => {
+        try {
+          return setup()
+        } catch (error) {
+          // 日志英文 + 脱敏（strings-coverage / redact 守卫）：只在开发者控制台可见，不进用户 UI。
+          console.warn(`[dsh-voice-mode] slot ${key} registration failed (isolated; other slots unaffected)`, redactSecrets(String(error)))
+          return undefined
+        }
+      })
+    } catch (error) {
+      console.warn(`[dsh-voice-mode] slot ${key} inject failed (isolated; other slots unaffected)`, redactSecrets(String(error)))
+    }
+  }
+
   // 麦克风按钮：dsh ≥0.1.7 挂 conversation.input.activity（模型选择器之后、发送键之前，与发送键同排）；
-  // 更早的版本没有该槽位，退回 conversation.input.right。activity 是 single 槽位（dsh 自带的实验性
-  // 语音输入 bundle 也用它，二者同开时后注册者遮住前者）。两处都注册，但 right 里的只在 activity
+  // 更早的版本没有该槽位，退回 conversation.input.right。两处都注册，但 right 里的只在 activity
   // 没真正挂上时才渲染——同一页面只出现一个麦克风（各持一套录音引擎与快捷键监听，不能并存）。
-  // 「挂上」以组件实际挂载为准：activity 是 single 槽位，被别的注册者（如 dsh 实验性语音输入）遮住时
-  // 我们的按钮根本不渲染，right 里的兜底必须顶上，否则麦克风和快捷键一起消失。
+  // 「挂上」以组件实际挂载为准：activity 是 single 槽位，被别的注册者遮住时我们的按钮根本不渲染，
+  // right 里的兜底必须顶上，否则麦克风和快捷键一起消失。
   const activity = { declared: false, mounted: 0, listeners: new Set<() => void>() }
   const activityChanged = (): void => activity.listeners.forEach((fn) => fn())
   const ActivityMic = (props: MicProps): React.ReactElement => {
@@ -593,24 +622,33 @@ export function apply(ctx: any): void {
     }, [])
     return show ? React.createElement(MicButton, props) : null
   }
-  ctx.slots.inject('conversation.input.activity', () => {
+  injectSlot('conversation.input.activity', () => {
+    let dispose: (() => void) | undefined
+    try {
+      dispose = ctx.slots.register(
+        {
+          name: 'conversation.input.activity',
+          id: 'voice-mode',
+          priority: SLOT_ACTIVITY_PRIORITY,
+          inject: (): VoiceSlotActions => ({ bus, scope }),
+        },
+        ActivityMic,
+      )
+    } catch (error) {
+      // 注册失败：保持 declared=false，让 right 兜底立即顶上（不能留下「已声明」的假象）。
+      activity.declared = false
+      activityChanged()
+      throw error
+    }
     activity.declared = true
     activityChanged()
-    const dispose = ctx.slots.register(
-      {
-        name: 'conversation.input.activity',
-        id: 'voice-mode',
-        inject: (): VoiceSlotActions => ({ bus, scope }),
-      },
-      ActivityMic,
-    )
     return () => {
       activity.declared = false
       activityChanged()
       dispose?.()
     }
   })
-  ctx.slots.inject('conversation.input.right', () =>
+  injectSlot('conversation.input.right', () =>
     ctx.slots.register(
       {
         name: 'conversation.input.right',
@@ -622,7 +660,7 @@ export function apply(ctx: any): void {
     ),
   )
 
-  ctx.slots.inject('conversation.input.dock', () =>
+  injectSlot('conversation.input.dock', () =>
     ctx.slots.register(
       {
         name: 'conversation.input.dock',
@@ -634,7 +672,7 @@ export function apply(ctx: any): void {
     ),
   )
 
-  ctx.slots.inject('shell.overlay', () =>
+  injectSlot('shell.overlay', () =>
     ctx.slots.register(
       {
         name: 'shell.overlay',
@@ -671,7 +709,7 @@ export function apply(ctx: any): void {
     // ctx.effect 的返回值即清理函数，宿主在卸载/热重载时调用。
     registerScopeDispose(ctx, raw)
   }
-  ctx.slots.inject('settings.plugin.item', () =>
+  injectSlot('settings.plugin.item', () =>
     ctx.slots.register(
       {
         name: 'settings.plugin.item',
@@ -687,13 +725,13 @@ export function apply(ctx: any): void {
   )
   // Settings 弹窗里的专属设置页（settings.section 在 0.1.1 → 0.2.0 所有版本都存在）：
   // 让设置在每个 dsh 版本上都有同一个好找的入口（Settings → 语音模式），不依赖各版本不同的插件页入口。
-  ctx.slots.inject('settings.section', () =>
+  injectSlot('settings.section', () =>
     ctx.slots.register(
       { name: 'settings.section', id: 'voice-mode', order: 100, label: () => t('stateVoiceMode') },
       () => React.createElement(VoiceSettingsCard, { scope, defaultOpen: true }),
     ),
   )
-  ctx.slots.inject('plugins.bundle.config', () =>
+  injectSlot('plugins.bundle.config', () =>
     ctx.slots.register(
       { name: 'plugins.bundle.config', key: 'dsh-voice-mode' },
       (props: { view?: 'summary' | 'page' }) =>

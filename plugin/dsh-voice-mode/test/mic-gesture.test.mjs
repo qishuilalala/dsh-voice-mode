@@ -518,7 +518,7 @@ await ta('scope 的自建资源挂到宿主 effect 生命周期：cleanup 摘除
 })
 
 t('接线：client.tsx 的 createHttpScope 分支把 scope 挂到 ctx.effect（卸载/热重载时 dispose）', () => {
-  const body = srcBetween('const raw = createHttpScope()', 'ctx.slots.inject(')
+  const body = srcBetween('const raw = createHttpScope()', 'injectSlot(')
   assert.ok(
     body.includes('registerScopeDispose(ctx, raw)'),
     '底层 scope 的自建资源未挂到宿主 effect 生命周期 → 每次热重载泄漏一个常驻 window focus 监听器',

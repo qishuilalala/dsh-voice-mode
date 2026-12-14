@@ -117,3 +117,4 @@ test/audio-context-resume.test.mjs
 test/fallback-stall-guard.test.mjs
 test/version-guard.test.mjs
 test/replay.test.mjs
+test/slot-resilience.test.mjs

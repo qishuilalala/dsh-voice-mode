@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "04dd0ad";
+globalThis.__DSHVM_BUILD_TAG__ = "e07f8fd";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -7434,6 +7434,23 @@ function apply(ctx) {
       };
     }, "dsh-voice-mode: audio gesture resume");
   }
+  const SLOT_ACTIVITY_PRIORITY = -10;
+  const injectSlot = (key, setup) => {
+    const slots = ctx.slots;
+    if (!slots?.inject) return;
+    try {
+      slots.inject(key, () => {
+        try {
+          return setup();
+        } catch (error) {
+          console.warn(`[dsh-voice-mode] slot ${key} registration failed (isolated; other slots unaffected)`, redactSecrets(String(error)));
+          return void 0;
+        }
+      });
+    } catch (error) {
+      console.warn(`[dsh-voice-mode] slot ${key} inject failed (isolated; other slots unaffected)`, redactSecrets(String(error)));
+    }
+  };
   const activity = { declared: false, mounted: 0, listeners: /* @__PURE__ */ new Set() };
   const activityChanged = () => activity.listeners.forEach((fn) => fn());
   const ActivityMic = (props) => {
@@ -7466,24 +7483,32 @@ function apply(ctx) {
     }, []);
     return show ? React2.createElement(MicButton, props) : null;
   };
-  ctx.slots.inject("conversation.input.activity", () => {
+  injectSlot("conversation.input.activity", () => {
+    let dispose;
+    try {
+      dispose = ctx.slots.register(
+        {
+          name: "conversation.input.activity",
+          id: "voice-mode",
+          priority: SLOT_ACTIVITY_PRIORITY,
+          inject: () => ({ bus, scope })
+        },
+        ActivityMic
+      );
+    } catch (error) {
+      activity.declared = false;
+      activityChanged();
+      throw error;
+    }
     activity.declared = true;
     activityChanged();
-    const dispose = ctx.slots.register(
-      {
-        name: "conversation.input.activity",
-        id: "voice-mode",
-        inject: () => ({ bus, scope })
-      },
-      ActivityMic
-    );
     return () => {
       activity.declared = false;
       activityChanged();
       dispose?.();
     };
   });
-  ctx.slots.inject(
+  injectSlot(
     "conversation.input.right",
     () => ctx.slots.register(
       {
@@ -7495,7 +7520,7 @@ function apply(ctx) {
       RightMic
     )
   );
-  ctx.slots.inject(
+  injectSlot(
     "conversation.input.dock",
     () => ctx.slots.register(
       {
@@ -7507,7 +7532,7 @@ function apply(ctx) {
       VoiceStatusBar
     )
   );
-  ctx.slots.inject(
+  injectSlot(
     "shell.overlay",
     () => ctx.slots.register(
       {
@@ -7531,7 +7556,7 @@ function apply(ctx) {
     settingsScopeInvalidate = bridge.invalidate;
     registerScopeDispose(ctx, raw);
   }
-  ctx.slots.inject(
+  injectSlot(
     "settings.plugin.item",
     () => ctx.slots.register(
       {
@@ -7546,14 +7571,14 @@ function apply(ctx) {
       () => React2.createElement(VoiceSettingsCard, { scope })
     )
   );
-  ctx.slots.inject(
+  injectSlot(
     "settings.section",
     () => ctx.slots.register(
       { name: "settings.section", id: "voice-mode", order: 100, label: () => t("stateVoiceMode") },
       () => React2.createElement(VoiceSettingsCard, { scope, defaultOpen: true })
     )
   );
-  ctx.slots.inject(
+  injectSlot(
     "plugins.bundle.config",
     () => ctx.slots.register(
       { name: "plugins.bundle.config", key: "dsh-voice-mode" },
