@@ -1007,3 +1007,34 @@ class AgentDefaultModelConfig extends Service {
 - **矩阵**：现行集保持 11 版（0.3 线 `alpha.1` → `rc.1` 轮换，符合「每条线最新已验证版」）；历史全集 31 → **32 版**、核心冒烟 28 → **29**。CI typecheck 矩阵与 `check-anchors` 默认集同步。对外「已验证至」更新为 **0.3.0-rc.1**。
 - **兼容声明**：`engines.dsh` 不变（`<0.4.0-0` 已覆盖 rc 版）；本轮无产品代码变更，**不发版**（最新正式版仍为 v0.7.53）。
 - **边界**：0.3.x 宿主自身仍要求 Node 24+，本机生产为 Node 22 / dsh 0.2.x，未升级生产宿主。
+
+## 38. 0.3.0-rc.2 复核 + Issue #83 桌面槽冲突修复（2026-12-14，v0.7.54）
+
+- **发现途径**：每日上游巡检发现 `next` 由 `0.3.0-rc.1` 前进到 **`0.3.0-rc.2`**（2026-12-14 08:54 UTC 发布；`latest` 仍为 `0.3.0-rc.1`、`alpha` 仍为 `0.3.0-alpha.1`）。
+- **依赖面**：Node 要求不变（`^24.22.3 || >=26.13.1`）；`dsh-host-webserver@0.3.0-rc.2` 的 cordis peer 仍为 **`~4.2.0`** → `typecheck-dual.sh` 新增 `0.3.0-rc.2 → 4.2.0` 映射（与 rc.1 同档，保留历史映射）。
+- **四层结果**：
+
+| 层 | 0.3.0-rc.2 |
+|---|---|
+| L1 锚点 | ✅ 8 项存在 + 1 项已登记例外（`dsh-client-ui-settings-plugins` 该线仍停发） |
+| L2 双 typecheck（host + client，cordis 4.2.0） | ✅ 全绿 |
+| L3 runtime 冒烟（隔离核心 `/tmp/dshcore/dsh-0-3-0-rc-2`，Node 24.24.0，端口 3182） | ✅ 全绿（mic 中英、右键菜单 11 项、设置卡/迁移/热切换/400/403、console 0 error） |
+| L4 真 LLM 闭环 | ⏸ 未在本版本单独跑（`npm run verify:l4` 走引擎直连，与宿主版本无关） |
+
+- **矩阵**：现行集保持 11 版（0.3 线 `rc.1` → `rc.2` 轮换，符合「每条线最新已验证版」）；历史全集 32 → **33 版**、核心冒烟 29 → **30**。CI typecheck 矩阵与 `check-anchors` 默认集同步。对外「已验证至」更新为 **0.3.0-rc.2**。
+- **兼容声明**：`engines.dsh` 不变（`<0.4.0-0` 已覆盖 rc 版）；本轮**含产品修复**，发布 **v0.7.54**。
+
+### 38.1 Issue #83：0.3.0 线桌面 profile 的 activity 单槽冲突（修复实证）
+
+- **缺陷**：0.3.0 线桌面 profile 默认加载 `@deepseek-ai/dsh-experimental-voice-input-bundle`；其客户端以 `ctx.slots.register({ name: 'conversation.input.activity' })`（无 `priority`，即 0）占用 single 槽。本插件此前同样以默认 0 注册 → 宿主 `SlotCore` 同步抛 `single slot "conversation.input.activity" already has a registration at priority 0 (registered by registerUi)`；在同步抛错的激活路径下异常沿 apply 冒泡，后续 `right`/`dock`/`overlay`/设置槽全部不注册，真机表现「麦克风一个都不出现 + 插件同步失败红条」。
+- **宿主语义（源码实证）**：single 槽仅**同 priority** 视为冲突；entries 按 priority 升序，渲染取 `entriesOfSlot()[0]`（最低者渲染）。故「不同 priority」既消除冲突又能确定性遮蔽。跨版本抽查 `dsh-client-ui-slots` 0.1.1-rc.2 / 0.2.1-rc.5 / 0.3.0-rc.2 三份产物，均为 `options.priority ?? 0` + 同优先级冲突 + 最低者渲染，语义在 `engines.dsh` 全区间一致（`priority: -10` 无版本风险）。
+- **修复**：① 7 个槽位全部改经 `injectSlot()`，`inject()` 与回调两处抛错各自 try/catch 隔离（单槽失败不影响其余槽位，日志脱敏）；② activity 显式 `priority: -10`，确定性遮蔽内置 0 的注册且不让对方插件注册失败；③ `right` 槽保留 1.5s 兜底（activity 被更低 priority 抢走或注册失败时麦克风仍出现）；④ 宿主无 slots 服务时静默跳过，不拖垮插件加载。
+- **实证**（隔离核心 rc.2 + 自定义 profile：`dsh-base / dsh-web-app / dsh-experimental-voice-input-bundle / dsh-voice-mode`，Node 24.24.0，端口 3184/3185）：
+
+| 产物 | 结果 |
+|---|---|
+| 旧产物（v0.7.53 源码重建） | ✗ 浏览器 pageerror：`single slot "conversation.input.activity" already has a registration at priority 0 (registered by registerUi) — register at a different priority to shadow it (lowest renders)`（两语言界面各 1 条，冒烟失败） |
+| 新产物（v0.7.54） | ✅ console/pageerror 0 条、恰好一个 mic 按钮、右键菜单 11 项、设置卡/i18n/迁移/热切换/400/403 全绿 |
+
+- **回归锁**：`test/slot-resilience.test.mjs`（5 项：内置占用时以更低 priority 胜出；中间槽位冲突被隔离后设置面仍注册；无占用时正常注册；无 slots 服务不崩；源码锁禁止裸 `ctx.slots.inject(` 且 7 槽全部走 `injectSlot`）。对照验证：把 `src/client.tsx` 退回 HEAD（0.7.53）后该测试立即红，报错文案与真机一致。
+- **产品取舍**：插件启用时**有意替换**桌面端内置实验性语音输入控件（single 槽语义即「复用已有 cell 表示有意替换其展示」；`-10` 同时保证对方注册不报错）。若用户同时启用官方语音输入插件，本插件位于其前；停用本插件后内置控件自动恢复。

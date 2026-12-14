@@ -14,6 +14,17 @@
 - **兼容集覆盖 dsh `0.2.3-alpha.4`**（2026-12-05 发布）：cordis peer 由 `~4.2.0-alpha.2` 上调至 `~4.2.0-alpha.3` → 类型映射新增 `0.2.3-alpha.4 → 4.2.0-alpha.3`（保留旧映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟全绿。现行集保持 10 版（alpha.3 → alpha.4 轮换）、历史全集 29→30 版、核心冒烟 26→27。实证见 `docs/compat-contract.md` §35。本轮无产品代码变更，不发版。
 - **修正 runtime 冒烟菜单项数期望 9→11**：v0.7.51 新增「重播上一句/上一轮」后，冒烟脚本仍断言 9 项，导致本次兼容复验假失败；已同步为 11 项并在脚本内注明维护约定。
 
+## [0.7.54] - 2026-12-14
+
+### 修复
+
+- **Issue #83：dsh 0.3.0 线桌面版槽位冲突导致麦克风整组消失**。0.3.0 线桌面 profile 默认加载内置实验性语音输入，它以 `priority 0` 占用 single 槽 `conversation.input.activity`；本插件此前同样以默认 0 注册，宿主 `SlotCore` 因此同步抛 `single slot "conversation.input.activity" already has a registration at priority 0 (registered by registerUi)`，异常沿 apply 冒泡后 `right`/`dock`/`overlay`/设置各槽全部不再注册，真机表现「麦克风一个都不出现 + 插件同步失败红条」。现：① 7 个槽位全部经 `injectSlot()` 双 try/catch 隔离（inject 与回调两处抛错都只影响该槽位，日志英文+脱敏）；② activity 显式 `priority: -10`——single 槽「数值越小越先渲染」且不同 priority 不冲突，既确定性遮蔽内置控件、也不让内置插件自身注册失败；③ `right` 槽保留 1.5s 兜底（activity 被更低 priority 抢走或注册失败时麦克风仍出现）；④ 宿主无 slots 服务时静默跳过，不拖垮插件加载。回归锁 `test/slot-resilience.test.mjs`（5 项，含「旧源码退回后立即红」对照）；隔离核心 rc.2 + 内置 voice-input bundle 实测：旧产物两端各 1 条 pageerror → 新产物 0 条、恰好一个 mic、console 0 error。产品取舍：插件启用时**有意替换**桌面内置实验性语音输入控件（停用本插件后内置控件自动恢复）。
+
+### 兼容
+
+- **覆盖 dsh `0.3.0-rc.2`**（2026-12-14 上游 next 通道）：Node 要求不变（`^24.22.3 || >=26.13.1`），cordis peer 仍为 **`~4.2.0`** → 类型映射新增 `0.3.0-rc.2 → 4.2.0`；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟（Node 24.24.0）全绿。现行集保持 11 版（0.3 线 `rc.1` → `rc.2` 轮换）、历史全集 32→**33 版**、核心冒烟 29→**30**；CI typecheck 矩阵与 `check-anchors` 默认集同步。实证见 `docs/compat-contract.md` §38。
+- **同时把 §37 的 `0.3.0-rc.1` 复核纳入发布面**（该轮只落矩阵未发版，最新正式版此前为 v0.7.53）。
+
 ## [0.7.53] - 2026-12-12
 
 ### 兼容
