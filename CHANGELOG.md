@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.7.55] - 2026-12-15
+
 ### 修复
 
 - **设置生效时机与界面提示对齐**：交互模式、自动发送改为保存后即时生效（设置卡片与右键/触屏快捷菜单统一重拉 `/config`；此前 README 写「即时生效」而设置面板实际要下次进入才生效）；快捷键保存后也不再误报「待下次进入」（此前持久化成功但待生效条沿用旧运行态值，切一次分段才消失）。待生效镜像改为订阅式（`runtime-boot` 新增 `subscribeRuntimeBoot`），`fetchConfig` 刷新后卡片立即重算；清单移除已即时生效的 `mode` / `autoSend` / `shortcut` / `composerShortcut`，同步更新设置卡说明与中英文 README。
@@ -19,10 +21,6 @@
 - **发布流程加固（0.7.54 事故复盘）**：`check-lib-drift` 在 Build 前新增「入库 `lib/index.js` 与 `lib/client.js` 的 BUILD_TAG 必须一致」门禁。事故经过：0.7.54 的 TAG 提交只回填 `lib/client.js`，checkout 出的 tag 里宿主产物标签落后一版（本次因 `release.yml` 在 publish 前重建两份产物，npm 包本身一致、未受影响）；流程已修正为 TAG 提交同次回填两份产物。同时本机 `release.sh` 增加 tag→`release.yml`（GitHub OIDC Trusted Publisher）发布路径说明，并保留本机 npm token 路径。
 - **发布门补到正典发布路径**：`check-build-tag` 同时校验 `lib/index.js` 与 `lib/client.js` 的构建标签一致（0.7.54 事故形态在标签发布前直接红，并继续校验两标签对应源码未再变化）；`release.yml` 在 Build 前增加 `check:lib-drift`；新增 `test/check-build-tag.test.mjs` 黑盒回归（3 项）。
 - **文档同步**：兼容契约顶部矩阵更新为 `0.3.0-rc.2` / 现行 11 / 历史 33 / 核心 30；根 README 兼容上界同步拆到 `0.3.0-rc.2`；`check-dsh-version.sh` 删除失效的 awk 回退与过期的「9 版/24 版」口径。
-- **兼容集覆盖 dsh `0.2.3-alpha.4`**（2026-12-05 发布）：cordis peer 由 `~4.2.0-alpha.2` 上调至 `~4.2.0-alpha.3` → 类型映射新增 `0.2.3-alpha.4 → 4.2.0-alpha.3`（保留旧映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟全绿。现行集保持 10 版（alpha.3 → alpha.4 轮换）、历史全集 29→30 版、核心冒烟 26→27。实证见 `docs/compat-contract.md` §35。本轮无产品代码变更，不发版。
-
-- **兼容集覆盖 dsh `0.2.3-alpha.4`**（2026-12-05 发布）：cordis peer 由 `~4.2.0-alpha.2` 上调至 `~4.2.0-alpha.3` → 类型映射新增 `0.2.3-alpha.4 → 4.2.0-alpha.3`（保留旧映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟全绿。现行集保持 10 版（alpha.3 → alpha.4 轮换）、历史全集 29→30 版、核心冒烟 26→27。实证见 `docs/compat-contract.md` §35。本轮无产品代码变更，不发版。
-- **修正 runtime 冒烟菜单项数期望 9→11**：v0.7.51 新增「重播上一句/上一轮」后，冒烟脚本仍断言 9 项，导致本次兼容复验假失败；已同步为 11 项并在脚本内注明维护约定。
 
 ## [0.7.54] - 2026-12-14
 
@@ -40,6 +38,7 @@
 ### 兼容
 
 - **覆盖 dsh `0.3.0-alpha.1`（0.3 线首版）**：该版要求 Node `^24.22.3 || >=26.13.1`、cordis peer `~4.2.0-alpha.4`；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟（Node 24.22.3）全绿。`engines.dsh` 上界由 `<0.3.0-0` 放宽到 **`<0.4.0-0`**（0.3 线准入承诺），现行集 10→**11 版**、历史全集 30→**31 版**、核心冒烟 27→**28**；CI typecheck 矩阵与 `check-anchors` 默认集同步。实证见 `docs/compat-contract.md` §36。
+- **前置矩阵扩展**：2026-12-05 已覆盖 `0.2.3-alpha.4`（cordis peer `~4.2.0-alpha.3`；历史全集 29→30、核心 26→27，§35）；本轮 0.3.0-alpha.1 在其上继续扩至 11/31/28。
 - **边界**：0.3.x 宿主自身要求 Node 24+，本机生产仍为 Node 22 / dsh 0.2.x；本轮只做隔离验证与声明放宽，不升级生产宿主。无产品代码变更。
 
 ## [0.7.52] - 2026-12-02
@@ -51,6 +50,7 @@
 ### 维护
 
 - **重播缓存补测与多轮接线修复**：`createVoiceBus` 增加测试专用上限注入与只读 `replayStats()`（用户面恒为 12 句 / 4MB，不经设置暴露）；`test/replay.test.mjs` 12→15 项（⑬ 字节上限淘汰、⑭ 重播不重复入史、⑮ 老宿主无 `turn` 号退回全会话缓存）。修复 `smoke-voice-chain.mjs` / `full-e2e.sh` 的 `--multi N` 只读环境变量、导致 wrapper 传参时多轮断言**静默跳过**的接线缺陷（统一为 argv/env 三处兼容）；ADR-0016 证据与项数同步。
+- **runtime 冒烟菜单项数期望修正**：v0.7.51 新增「重播上一句/上一轮」后冒烟脚本仍断言 9 项，导致兼容复验假失败；已同步为 11 项并在脚本内注明维护约定。
 
 ## [0.7.51] - 2026-12-01
 
