@@ -121,9 +121,11 @@ test('I15/Minor: writeOverrides rename 失败自动清 .tmp；applyClearSecrets 
 
   assert.throws(() => applyClearSecrets({}, 'openaiApiKey'), /array/)
   assert.throws(() => applyClearSecrets({}, true), /array/)
-  assert.ok(NEXT_ENTRY_FIELD_SPECS.some((f) => f.key === 'composerShortcut' && f.label === 'composerShortcutLabel'))
-  const pending = computePendingFields({ composerShortcut: 'Alt+V' }, { composerShortcut: 'Ctrl+M' }, true)
-  assert.deepEqual(pending.map((f) => f.key), ['composerShortcut'])
+  // 快捷键保存后 client 会重拉 /config → 即时生效；不再是「下次进入」待生效项。
+  assert.ok(!NEXT_ENTRY_FIELD_SPECS.some((f) => f.key === 'composerShortcut'))
+  assert.ok(NEXT_ENTRY_FIELD_SPECS.some((f) => f.key === 'autoResume' && f.label === 'autoResumeLabel'))
+  const pending = computePendingFields({ autoResume: true }, { autoResume: false }, true)
+  assert.deepEqual(pending.map((f) => f.key), ['autoResume'])
 })
 
 test('I14: 宿主路由行为验证（/toggle 预热竞态与超长 sid、/asr vadOnly 不覆写 turn、/mode+/models/*+/voices+/stream 边界与心跳清理、/settings 密钥零泄露）', async () => {

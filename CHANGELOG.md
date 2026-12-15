@@ -7,11 +7,19 @@
 
 ## [Unreleased]
 
+### 修复
+
+- **设置生效时机与界面提示对齐**：交互模式、自动发送改为保存后即时生效（设置卡片与右键/触屏快捷菜单统一重拉 `/config`；此前 README 写「即时生效」而设置面板实际要下次进入才生效）；快捷键保存后也不再误报「待下次进入」（此前持久化成功但待生效条沿用旧运行态值，切一次分段才消失）。待生效镜像改为订阅式（`runtime-boot` 新增 `subscribeRuntimeBoot`），`fetchConfig` 刷新后卡片立即重算；清单移除已即时生效的 `mode` / `autoSend` / `shortcut` / `composerShortcut`，同步更新设置卡说明与中英文 README。
+- **在线朗读缺 Key 提示生命周期**：退出语音模式或关闭朗读后清除常驻提示，不再遗留在麦克风旁/持续遮蔽状态条；提示文案不再把 Edge 云端引擎称为「本地引擎」。
+- **设置面板密钥来源诚实化**：仅配置文件配置了 key 时显示「已配（配置文件）」，不再误显示「已保存 / 已配（面板）」并给出无效的「清除」按钮；密钥输入框与行内说明按钮的无障碍名称补上所属字段。
+- **测试耗时**：`host-fixes` 的两条 sweep 行为用例把 30s 间隔在测试侧缩为 100ms（仅拦截 30000ms interval，生产代码与其它定时器不变），该文件耗时 66.6s → 3.7s，21 项断言全部保留；`slot-resilience` 按真实宿主槽位 kind 修正（`shell.overlay` 为 `list`），补延迟声明与更低优先级抢占行为用例。
+
 ### 维护
 
 - **发布流程加固（0.7.54 事故复盘）**：`check-lib-drift` 在 Build 前新增「入库 `lib/index.js` 与 `lib/client.js` 的 BUILD_TAG 必须一致」门禁。事故经过：0.7.54 的 TAG 提交只回填 `lib/client.js`，checkout 出的 tag 里宿主产物标签落后一版（本次因 `release.yml` 在 publish 前重建两份产物，npm 包本身一致、未受影响）；流程已修正为 TAG 提交同次回填两份产物。同时本机 `release.sh` 增加 tag→`release.yml`（GitHub OIDC Trusted Publisher）发布路径说明，并保留本机 npm token 路径。
-
-- **兼容集覆盖 dsh `0.3.0-rc.1`**（2026-12-12 上游 next 通道）：0.3 线 rc 版，Node 要求不变（`^24.22.3 || >=26.13.1`），cordis peer 由 `~4.2.0-alpha.4` 转为 **`~4.2.0`** → 类型映射新增 `0.3.0-rc.1 → 4.2.0`（保留 alpha.1 映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟（Node 24.22.3）全绿。现行集保持 11 版（0.3 线 alpha.1 → rc.1 轮换）、历史全集 31→**32 版**、核心冒烟 28→**29**。实证见 `docs/compat-contract.md` §37。该轮矩阵已随 **v0.7.54** 发布面落地（同版修复 Issue #83）。
+- **发布门补到正典发布路径**：`check-build-tag` 同时校验 `lib/index.js` 与 `lib/client.js` 的构建标签一致（0.7.54 事故形态在标签发布前直接红，并继续校验两标签对应源码未再变化）；`release.yml` 在 Build 前增加 `check:lib-drift`；新增 `test/check-build-tag.test.mjs` 黑盒回归（3 项）。
+- **文档同步**：兼容契约顶部矩阵更新为 `0.3.0-rc.2` / 现行 11 / 历史 33 / 核心 30；根 README 兼容上界同步拆到 `0.3.0-rc.2`；`check-dsh-version.sh` 删除失效的 awk 回退与过期的「9 版/24 版」口径。
+- **兼容集覆盖 dsh `0.2.3-alpha.4`**（2026-12-05 发布）：cordis peer 由 `~4.2.0-alpha.2` 上调至 `~4.2.0-alpha.3` → 类型映射新增 `0.2.3-alpha.4 → 4.2.0-alpha.3`（保留旧映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟全绿。现行集保持 10 版（alpha.3 → alpha.4 轮换）、历史全集 29→30 版、核心冒烟 26→27。实证见 `docs/compat-contract.md` §35。本轮无产品代码变更，不发版。
 
 - **兼容集覆盖 dsh `0.2.3-alpha.4`**（2026-12-05 发布）：cordis peer 由 `~4.2.0-alpha.2` 上调至 `~4.2.0-alpha.3` → 类型映射新增 `0.2.3-alpha.4 → 4.2.0-alpha.3`（保留旧映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟全绿。现行集保持 10 版（alpha.3 → alpha.4 轮换）、历史全集 29→30 版、核心冒烟 26→27。实证见 `docs/compat-contract.md` §35。本轮无产品代码变更，不发版。
 - **修正 runtime 冒烟菜单项数期望 9→11**：v0.7.51 新增「重播上一句/上一轮」后，冒烟脚本仍断言 9 项，导致本次兼容复验假失败；已同步为 11 项并在脚本内注明维护约定。

@@ -51,6 +51,10 @@ jobs:
         run: node scripts/check-notices-versions.mjs
 
       - run: pnpm install --frozen-lockfile
+      # 0.7.54 复盘：tag 树里的 lib 必须能由源码干净重建（含双产物标签一致）。
+      # check-build-tag 已阻塞「单侧回填」；本步再阻塞「内容与重建不一致」。
+      - name: Check committed lib artifacts match a clean rebuild
+        run: pnpm run check:lib-drift
       - run: pnpm run build
       - run: pnpm test
       - run: pnpm run check:anchors

@@ -20,9 +20,7 @@ export const NEXT_ENTRY_FIELD_SPECS: readonly PendingField[] = [
   { key: 'interruptLevel', label: 'interruptLevelLabel' },
   { key: 'bargeInMode', label: 'bargeInModeLabel' },
   { key: 'echoGateDb', label: 'echoGateDbLabel' },
-  { key: 'autoSend', label: 'autoSendLabel' },
   { key: 'autoResume', label: 'autoResumeLabel' },
-  { key: 'mode', label: 'modeLabel' },
   { key: 'wakeWord', label: 'wakeWordLabel' },
   { key: 'toolBeep', label: 'toolBeepLabel' },
   { key: 'captionFontSize', label: 'captionFontSizeLabel' },
@@ -32,8 +30,6 @@ export const NEXT_ENTRY_FIELD_SPECS: readonly PendingField[] = [
   { key: 'bargeInSalvage', label: 'bargeInSalvageLabel' },
   { key: 'llmCorrect', label: 'llmCorrectLabel' },
   { key: 'idleTimeoutMinutes', label: 'idleTimeoutMinutesLabel' },
-  { key: 'shortcut', label: 'shortcutLabel' },
-  { key: 'composerShortcut', label: 'composerShortcutLabel' },
 ]
 
 /**

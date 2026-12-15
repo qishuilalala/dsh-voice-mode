@@ -31,22 +31,22 @@ t('完全一致 → 空', () => {
 
 
 t('有差异 → 精确列出该字段（且保持清单顺序）', () => {
-  const eff = { mode: 'toggle', yieldMs: 1500, autoSend: true, echoGateDb: 6, interruptLevel: 0 }
-  const val = { mode: 'hold', yieldMs: 2000, autoSend: true, echoGateDb: 6, interruptLevel: 0 }
+  const eff = { bargeInMode: 'detect', yieldMs: 1500, autoResume: false, echoGateDb: 6, interruptLevel: 0 }
+  const val = { bargeInMode: 'auto', yieldMs: 2000, autoResume: false, echoGateDb: 6, interruptLevel: 0 }
   const got = computePendingFields(eff, val, true).map((f) => f.key)
   assert.equal(got.length, 2)
-  // 顺序按清单（interruptLevel → mode → yieldMs），不按对象键顺序
-  assert.deepEqual(got, ['mode', 'yieldMs'])
+  // 顺序按清单（interruptLevel → bargeInMode → echoGateDb → autoResume → … → yieldMs），不按对象键顺序
+  assert.deepEqual(got, ['bargeInMode', 'yieldMs'])
 })
 
 t('运行态缺该键（undefined）→ 不报（镜像可能来自旧版本，缺键 ≠ 待生效）', () => {
-  // 运行态只认识 mode；保存侧多出的 yieldMs 不应被当成"未生效"
-  assert.deepEqual(computePendingFields({ mode: 'toggle' }, { mode: 'toggle', yieldMs: 1 }, true), [])
+  // 运行态只认识 bargeInMode；保存侧多出的 yieldMs 不应被当成"未生效"
+  assert.deepEqual(computePendingFields({ bargeInMode: 'detect' }, { bargeInMode: 'detect', yieldMs: 1 }, true), [])
 })
 
 t('保存侧缺键而运行态有值 → 报（改成默认值也属于未生效）', () => {
-  const got = computePendingFields({ mode: 'toggle' }, {}, true).map((f) => f.key)
-  assert.deepEqual(got, ['mode'])
+  const got = computePendingFields({ bargeInMode: 'detect' }, {}, true).map((f) => f.key)
+  assert.deepEqual(got, ['bargeInMode'])
 })
 
 t('严格比较：1 与 "1" 视为不同（类型漂移必须暴露，不做宽容）', () => {
@@ -59,6 +59,13 @@ t('清单非空且每项都有 label（防止 UI 渲染 undefined 标签）', ()
   for (const f of NEXT_ENTRY_FIELD_SPECS) {
     assert.ok(typeof f.key === 'string' && f.key.length > 0)
     assert.ok(typeof f.label === 'string' && f.label.endsWith('Label'), `${f.key} 的 label 应以 Label 结尾`)
+  }
+})
+
+t('即时生效字段不在「下次进入」清单（设置卡片/快捷菜单均重拉 /config）', () => {
+  const live = ['mode', 'autoSend', 'shortcut', 'composerShortcut']
+  for (const k of live) {
+    assert.ok(!NEXT_ENTRY_FIELD_SPECS.some((f) => f.key === k), `${k} 已改为即时生效，不应列为待生效`)
   }
 })
 

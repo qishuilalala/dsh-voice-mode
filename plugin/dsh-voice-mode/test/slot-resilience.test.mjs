@@ -25,6 +25,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const tmp = mkdtempSync(join(tmpdir(), 'dsh-vm-slot-'))
+// 断言失败也必须回收临时目录（原实现只在末尾 rmSync，失败会泄漏 /tmp/dsh-vm-slot-*）。
+process.on('exit', () => {
+  try {
+    rmSync(tmp, { recursive: true, force: true })
+  } catch {
+    // ignore
+  }
+})
 
 let passed = 0
 const t = async (name, fn) => {
@@ -205,6 +213,12 @@ function createSlotCore() {
     declare(name, kind) {
       kinds.set(name, kind)
       entries.set(name, [])
+      // 真实 SlotRegistry.inject 在声明出现时执行已排队的回调；后续声明变更还会重新执行。
+      const waiting = pending.filter((p) => p.name === name)
+      for (const p of waiting) {
+        pending.splice(pending.indexOf(p), 1)
+        p.cb()
+      }
     },
     entriesOf: (name) => entries.get(name) ?? [],
     inject(name, cb) {
@@ -248,7 +262,8 @@ function declareHostSlots(core) {
   core.declare('conversation.input.activity', 'single')
   core.declare('conversation.input.right', 'list')
   core.declare('conversation.input.dock', 'list')
-  core.declare('shell.overlay', 'single')
+  // 0.3.0-rc.1 真实契约：shell.overlay 是 list（见 dsh-client-ui-layout children），不是 single。
+  core.declare('shell.overlay', 'list')
   core.declare('settings.plugin.item', 'list')
   core.declare('settings.section', 'list')
   core.declare('plugins.bundle.config', 'keyed')
@@ -305,11 +320,11 @@ await t('#83-①：activity 被内置 priority 0 占用时，apply 不抛错且�
 // --------------------------------------------------------------------------
 // ② 级联隔离：任一槽位注册抛错，后续槽位照常注册
 // --------------------------------------------------------------------------
-await t('#83-②：中间槽位（shell.overlay）同优先级冲突被隔离，设置面仍全部注册', () => {
+await t('#83-②：中间槽位（shell.overlay list 同 id 同优先级）冲突被隔离，设置面仍全部注册', () => {
   const core = createSlotCore()
   declareHostSlots(core)
-  // 第三方先占 shell.overlay 的 priority 0：插件默认 priority 0 注册 → 抛错
-  core.register({ name: 'shell.overlay', id: 'other-plugin', registrant: 'other-plugin' }, () => null)
+  // 第三方先以同一 id、同一 priority 占 shell.overlay（真实 kind=list）：插件注册同 id 同优先级 → 抛错。
+  core.register({ name: 'shell.overlay', id: 'voice-mode-overlay', registrant: 'other-plugin' }, () => null)
   const warnings = []
   const origWarn = console.warn
   console.warn = (...args) => warnings.push(args.join(' '))
@@ -323,7 +338,7 @@ await t('#83-②：中间槽位（shell.overlay）同优先级冲突被隔离，
     `应记录被隔离槽位的告警，实际：${JSON.stringify(warnings)}`,
   )
   // 冲突槽位：只有第三方那一份，插件那份没注册（预期）
-  assert.deepEqual(names(core, 'shell.overlay'), ['other-plugin'], '冲突槽位不应出现半注册状态')
+  assert.deepEqual(names(core, 'shell.overlay'), ['voice-mode-overlay'], '冲突槽位不应出现半注册状态')
   // 冲突之后的槽位必须仍然注册（原缺陷在这里全丢）
   assert.deepEqual(names(core, 'settings.plugin.item'), ['voice-mode'], '冲突后 settings.plugin.item 未注册（级联未隔离）')
   assert.deepEqual(names(core, 'settings.section'), ['voice-mode'], '冲突后 settings.section 未注册（级联未隔离）')
@@ -331,6 +346,54 @@ await t('#83-②：中间槽位（shell.overlay）同优先级冲突被隔离，
   // 冲突之前的槽位也照常
   assert.deepEqual(names(core, 'conversation.input.right'), ['voice-mode'], '冲突前 right 未注册')
   assert.deepEqual(names(core, 'conversation.input.dock'), ['voice-mode-status'], '冲突前 dock 未注册')
+})
+
+// --------------------------------------------------------------------------
+// ⑥ 更低 priority 抢占 activity：注册抛错被隔离，right 与设置面仍注册
+// --------------------------------------------------------------------------
+await t('#83-⑥：activity 被更低 priority 抢占时注册失败被隔离，right/设置面仍注册', () => {
+  const core = createSlotCore()
+  declareHostSlots(core)
+  // 第三方以比插件 -10 更低的 priority 占用 single 槽（不同 priority 允许并存，但插件在 -10 同优先级冲突）
+  core.register({ name: 'conversation.input.activity', id: 'lower', priority: -20, registrant: 'other-plugin' }, () => null)
+  core.register({ name: 'conversation.input.activity', id: 'shadow', priority: -10, registrant: 'other-plugin' }, () => null)
+  const warnings = []
+  const origWarn = console.warn
+  console.warn = (...args) => warnings.push(args.join(' '))
+  try {
+    assert.doesNotThrow(() => clientMod.apply(makeCtx(core)), 'activity 注册失败不得让 apply 抛错')
+  } finally {
+    console.warn = origWarn
+  }
+  assert.ok(warnings.some((w) => w.includes('conversation.input.activity')), `应记录 activity 注册失败告警，实际：${JSON.stringify(warnings)}`)
+  // 插件未注册进 activity；right 兜底和设置面不得连坐。
+  assert.deepEqual(names(core, 'conversation.input.right'), ['voice-mode'], 'right 兜底槽未注册')
+  assert.deepEqual(names(core, 'settings.plugin.item'), ['voice-mode'], 'settings.plugin.item 未注册')
+  assert.deepEqual(names(core, 'settings.section'), ['voice-mode'], 'settings.section 未注册')
+})
+
+// --------------------------------------------------------------------------
+// ⑦ 延迟声明：apply 后槽位才声明，inject 回调仍执行，后续槽位照常注册
+// --------------------------------------------------------------------------
+await t('#83-⑦：槽位晚于 apply 声明时，inject 回调在声明后执行且不拖垮后续槽位', () => {
+  const core = createSlotCore()
+  core.declare('conversation.input.activity', 'single')
+  core.declare('conversation.input.right', 'list')
+  // 其余 5 个槽位在 apply 时尚未声明：插件 inject 进入 pending 队列
+  assert.doesNotThrow(() => clientMod.apply(makeCtx(core)))
+  assert.deepEqual(names(core, 'conversation.input.activity'), ['voice-mode'], '已声明的 activity 未注册')
+  assert.deepEqual(names(core, 'conversation.input.right'), ['voice-mode'], '已声明的 right 未注册')
+  // 延迟声明后，pending 回调应执行（真实宿主在 declaration 出现时 reconcile）。
+  core.declare('conversation.input.dock', 'list')
+  core.declare('shell.overlay', 'list')
+  core.declare('settings.plugin.item', 'list')
+  core.declare('settings.section', 'list')
+  core.declare('plugins.bundle.config', 'keyed')
+  assert.deepEqual(names(core, 'conversation.input.dock'), ['voice-mode-status'], '延迟声明的 dock 未注册')
+  assert.deepEqual(names(core, 'shell.overlay'), ['voice-mode-overlay'], '延迟声明的 overlay 未注册')
+  assert.deepEqual(names(core, 'settings.plugin.item'), ['voice-mode'], '延迟声明的 settings.plugin.item 未注册')
+  assert.deepEqual(names(core, 'settings.section'), ['voice-mode'], '延迟声明的 settings.section 未注册')
+  assert.deepEqual(names(core, 'plugins.bundle.config'), ['dsh-voice-mode'], '延迟声明的 plugins.bundle.config 未注册')
 })
 
 // --------------------------------------------------------------------------

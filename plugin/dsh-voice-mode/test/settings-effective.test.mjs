@@ -61,7 +61,7 @@ t('strings：effectivePending 双语占位键（{count}/{items}）', () => {
 
 t('settings-form（审查 I-1）：当前生效值取运行态 boot 镜像（不拉 host /config 自比）', () => {
   assert.ok(formSrc.includes("from './runtime-boot.ts'"), '缺 runtime-boot 导入')
-  assert.ok(formSrc.includes('getRuntimeBoot()'), '未读运行态镜像——与 host vset 自比稳态永相等（I-1）')
+  assert.ok(formSrc.includes('useSyncExternalStore(subscribeRuntimeBoot, getRuntimeBoot, getRuntimeBoot)'), '未订阅运行态镜像——与 host vset 自比稳态永相等（I-1）')
   assert.ok(!/fetch\(location\.origin \+ BASE_PATH \+ '\/config'\)/.test(formSrc), '仍在拉 host /config 自比——effective 与 saved 同源，只能比出挂载时快照（I-1）')
 })
 
@@ -85,14 +85,18 @@ t('settings-form（审查 M-4 + T6）：pending 判定走可测模块，且 read
 t('settings-form：字段清单在模块、展示映射在 UI、提示块已渲染', () => {
   const mod = read('src/effective-pending.ts')
   assert.ok(mod.includes('NEXT_ENTRY_FIELD_SPECS'), '缺下次进入字段清单')
-  // 白名单字段必须在清单里（字幕字号/让位窗口/打断抢救/LLM 纠错）
-  for (const k of ['captionFontSize', 'yieldMs', 'bargeInSalvage', 'llmCorrect', 'autoSend', 'wakeWord', 'idleTimeoutMinutes', 'shortcut']) {
+  // 下次进入生效字段必须在清单里（字幕字号/让位窗口/打断抢救/LLM 纠错）；即时字段不在。
+  for (const k of ['captionFontSize', 'yieldMs', 'bargeInSalvage', 'llmCorrect', 'wakeWord', 'idleTimeoutMinutes', 'autoResume']) {
     assert.ok(mod.includes("key: '" + k + "'"), '清单缺 ' + k + '——该字段的生效反馈不显示')
+  }
+  for (const k of ['mode', 'autoSend', 'shortcut', 'composerShortcut']) {
+    assert.ok(!mod.includes("key: '" + k + "'"), k + ' 已即时生效，不应列为下次进入')
   }
   assert.ok(formSrc.includes('NEXT_ENTRY_FMT'), 'UI 层缺展示映射（文案要走 tr）')
   assert.ok(formSrc.includes('function EffectivePending'), '缺提示块组件')
   // 用反引号模板避免内嵌单引号把 JS 字符串弄断
-  assert.ok(formSrc.includes(`<EffectivePending effective={getRuntimeBoot()} value={value} ready={snap?.status === 'ready'} />`), '卡片体未渲染提示块')
+  assert.ok(formSrc.includes(`<EffectivePending effective={runtimeBoot} value={value} ready={snap?.status === 'ready'} />`), '卡片体未渲染提示块（或未订阅 runtimeBoot）')
+  assert.ok(formSrc.includes('useSyncExternalStore(subscribeRuntimeBoot, getRuntimeBoot, getRuntimeBoot)'), '待生效镜像未订阅（fetchConfig 后卡片不重算）')
 })
 
 t('README：设置入口引导 + 四档生效时机', () => {
@@ -107,7 +111,6 @@ t('settings-form（R1 I-1）：NEXT_ENTRY_FIELDS 五项枚举/数字字段全部
   const expect = {
     interruptLevel: ['sev0', 'sev1', 'sev2'],
     bargeInMode: ['bargeInDetect', 'bargeInAuto', 'bargeInManual'],
-    mode: ['modeToggle', 'modeHold', 'modeOnce'],
     captionFontSize: ['captionSizeS', 'captionSizeM', 'captionSizeL', 'captionSizeXL'],
     captionMaxWidth: ['captionWidth50', 'captionWidth70', 'captionWidth90'],
   }

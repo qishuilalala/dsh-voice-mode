@@ -1,5 +1,8 @@
 test/verify-dual.test.mjs
 test/check-lib-drift.test.mjs
+test/check-build-tag.test.mjs
+test/runtime-boot.test.mjs
+test/compat-contract-doc.test.mjs
 test/check-doc-anchors.test.mjs
 test/segmenter.test.mjs
 test/aec.test.mjs

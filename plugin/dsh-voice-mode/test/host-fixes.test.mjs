@@ -7,8 +7,9 @@
  *  M7 /toggle 缺 on 显式 400；M6 /correct enabled=false 返 403 + per-client 限流键；
  *  M11 /asr、/stream 补跨源校验；M13 /models/clean 删两个 kokoro 精度目录；
  *  M3 /models/retry 补 .catch；M14 collectBody 413 后 pause + flush 后断流。
- *  R2 验真轮：M1 sweep 孤立 sid 扫描漏判 finalizing 在途定稿 → resetGen 代际可复用 →
- *    陈旧定稿文本写入新会话缓存（Important 回归）——loop2（resetGen 扫描）行为级实证。
+ *  R2 验真轮：定稿在途期间 sweep + barge-in，旧定稿不得写入新会话缓存（Important 回归）。
+ *  A1 审计后 resetGen 已不再随 sweep 删除（代际单调），本用例保留为完整毒链的行为级实证：
+ *    在途定稿 + 重置 + 旧定稿放行 + 新会话 final，断言不得命中陈旧文本。
  *  R3 验真轮：loop1（finalized 扫描）守卫行为级零锁 → 两段式用例补上（先产缓存再
  *    在途定稿+sweep；与 loop2 毒链用例互为独立变异锁定，只废其一另一个仍绿）。
  *    I-1 修复口径（R3 验真轮发现、落 4916bd8；R5 全库扫尾复核）：t 改 async 后**全部
@@ -233,12 +234,22 @@ await t('两个扫描循环的 continue 条件都含 finalizing.has(sid)', () =>
 // finalizing 恒有，是精确的在途信号。
 //
 // 本用例为行为级实证：真编译 asr-host.ts，桩掉 sherpa-onnx / models / sense-worker
-// （decode 可控挂起），按真实 30s sweep 间隔走完整毒链。耗时 ~32s（sweep 间隔
-// 30s 无法压缩），是为 Important 回归付的必要成本。
+// （decode 可控挂起），走完整毒链。sweep 间隔在测试内通过 setInterval 包装缩短为
+// 100ms（只拦截 30000ms 的 sweep interval，其余定时器原样透传），不再真等 30s。
 // ---------------------------------------------------------------------------
-console.log('R2：sweep 不得在定稿在途时回收 resetGen（代际复用毒链）')
+console.log('R2：定稿在途 + barge-in 时旧定稿不得污染新会话缓存（代际守卫）')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+/** 测试加速：仅把 sweep 的 30s interval 缩成 100ms；不改变生产代码与其它定时器。 */
+async function withFastSweep(fn) {
+  const real = globalThis.setInterval
+  globalThis.setInterval = (cb, ms, ...args) => real(cb, ms === 30000 ? 100 : ms, ...args)
+  try {
+    return await fn()
+  } finally {
+    globalThis.setInterval = real
+  }
+}
 
 // 固定目录（不删除）：asr-host.ts 里 new Worker('./sense-worker.mjs') 的路径由 bundle 的
 // import.meta.url 推导，worker 线程可能晚于测试结束才排空/报错——若目录被 rmSync 掉，
@@ -342,7 +353,7 @@ await build({
 })
 const { createAsrRuntime } = await import(pathToFileURL(sweepBundle).href)
 
-await t('定稿在途时 sweep 不回收 resetGen：barge-in 后旧定稿不得写入新会话缓存', async () => {
+await t('定稿在途 + barge-in：旧定稿不得写入新会话缓存（代际守卫）', () => withFastSweep(async () => {
   const SID = 's-sweep'
   const samples = new Float32Array(1600).fill(0.1)
   const rt = createAsrRuntime({
@@ -356,16 +367,14 @@ await t('定稿在途时 sweep 不回收 resetGen：barge-in 后旧定稿不得�
     bargeInMode: () => 'auto',
   })
   try {
-    // T≈0：进模式 → reset 令 gen=1（毒链起点：必须先有代际，删除才会造成「复用」）
+    // 进模式 → reset 令 gen=1（毒链起点：必须先有代际，删除才会造成「复用」）
     rt.reset(SID)
-    // 等到 sweep 间隔（30s）临近再发起定稿，使 sweep 必然落在 senseP 窗口内。
-    await sleep(29000)
-    // T≈29s：首句 final —— 段被同步摘除（segments 无 sid），finalizing 登记，
+    // 首句 final —— 段被同步摘除（segments 无 sid），finalizing 登记，
     // senseP 挂在桩的 decode 上（≤20s 超时前由本测试放行）。
     const first = rt.feed(SID, samples, true, 0, 0, true)
     await sleep(400) // 等 finalizing 登记完成（feed 内有 await getRecognizer）
-    // T≈30s：sweep 触发。有 bug 时 resetGen[sid] 被删；修复后 finalizing.has(sid) 拦下。
-    await sleep(2200)
+    // 100ms sweep 在 400ms 窗口内已多次触发。有 bug 时 resetGen[sid] 被删；
+    // 修复后 finalizing.has(sid) 拦下。
     // barge-in：reset() 再递增代际。有 bug 时计数器已删 → gen 回到 1（复用）；
     // 修复后 gen=2，旧定稿的守卫 2!==1 必然拦下写回。
     rt.reset(SID)
@@ -394,7 +403,7 @@ await t('定稿在途时 sweep 不回收 resetGen：barge-in 后旧定稿不得�
     rt.dispose()
     await globalThis.__senseAwaitTerminate()
   }
-})
+}))
 
 // ---------------------------------------------------------------------------
 // R3 验真轮：sweep loop1（finalized 扫描循环）的 finalizing 守卫零有效锁——
@@ -409,11 +418,11 @@ await t('定稿在途时 sweep 不回收 resetGen：barge-in 后旧定稿不得�
 //           修复 → continue（缓存与代际都存活）；bug → 删 finalized+resetGen；
 //   阶段 3：第三句 final（epoch0）→ 修复：命中阶段 1 缓存原样返回（不重新定稿）；
 //           bug：缓存被删 → 重新定稿得 FRESH-TEXT（且 sense 调用数 +1）。
-// 耗时 ~31s（sweep 间隔 30s 无法压缩）。
+// sweep 间隔经 withFastSweep 缩短为 100ms（同 R2 毒链用例）。
 // ---------------------------------------------------------------------------
 console.log('R3：sweep loop1（finalized 扫描）不得在定稿在途时删缓存')
 
-await t('sweep loop1 finalizing 守卫：定稿缓存存在时在途定稿不回收（缓存存活+不重定稿）', async () => {
+await t('sweep loop1 finalizing 守卫：定稿缓存存在时在途定稿不回收（缓存存活+不重定稿）', () => withFastSweep(async () => {
   const SID = 's-sweep-loop1'
   const samples = new Float32Array(1600).fill(0.1)
   const base = globalThis.__senseCalls()
@@ -436,26 +445,22 @@ await t('sweep loop1 finalizing 守卫：定稿缓存存在时在途定稿不回
     await sleep(300)
     globalThis.__senseRelease(i1, 'FIRST-OK')
     await first
-    await sleep(100)
-    // ── 阶段 2：逼近 30s sweep 间隔 → epoch1 定稿在途（senseP 挂起制造窗口）
+    // ── 阶段 2：epoch1 定稿在途（senseP 挂起制造窗口）
     // 注意 feed 实参顺序是 (sessionId, samples, final, offset, epoch, manualPressed)：
     // 阶段 2 必须用**不同 epoch**（1），否则会命中阶段 1 的 epoch0 缓存而直接返回，
     // 根本不会产生在途定稿——那样 sweep 见 finalizing 无该 sid 而删缓存是**正确**行为，
     // 用例会假红（实测阶段 2 返回 'FIRST-OK'、senseCalls 不增即此因）。
-    await sleep(29200)
     const i2 = globalThis.__senseCalls()
     globalThis.__senseHang(i2)
     const second = rt.feed(SID, samples, true, 0, 1, true)
     await sleep(400) // 等 finalizing 登记完成（feed 内有 await getRecognizer）
-    // T≈30s：sweep 触发。loop1 见 finalized.has(SID)（阶段 1 产出）+ finalizing.has(SID)
+    // 400ms 窗口内 sweep（100ms）已多次触发。loop1 见 finalized.has(SID)（阶段 1 产出）+ finalizing.has(SID)
     //   → 修复 continue；bug（守卫废）删 finalized+resetGen。
-    await sleep(2200)
     // 放行在途定稿（无 reset → 代际不变，写回守卫 1===1 两条路径都放行；
     // 差别只在缓存是否被 sweep 删过：bug 路径 finalized 被删后由写回重建为 {1:…}，
     // 阶段 1 的 epoch0 条目已丢失）。
     globalThis.__senseRelease(i2, 'STALE-TEXT-1')
     await second
-    await sleep(100)
     // ── 阶段 3：第三句 final（epoch0）：修复命中阶段 1 缓存；bug 缓存缺席重新定稿
     const third = await rt.feed(SID, samples, true, 0, 0, true)
     assert.equal(
@@ -470,7 +475,7 @@ await t('sweep loop1 finalizing 守卫：定稿缓存存在时在途定稿不回
     rt.dispose()
     await globalThis.__senseAwaitTerminate()
   }
-})
+}))
 
 // ---------------------------------------------------------------------------
 // R2 验真轮：listEdgeVoices 的超时 timer 成功后必须 clear（与 asr-host senseP 的

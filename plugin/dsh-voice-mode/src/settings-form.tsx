@@ -25,7 +25,7 @@ function presetVoiceLabel(full: string): string {
   const i = full.lastIndexOf(':')
   return i >= 0 ? full.slice(i + 1) || full : full
 }
-import { getRuntimeBoot } from './runtime-boot.ts'
+import { getRuntimeBoot, subscribeRuntimeBoot } from './runtime-boot.ts'
 import { asTtsEngineKind, isCloudEngine, isThirdPartyEngine, TTS_ENGINE_KINDS, type TtsEngineKind } from './engine-kind.ts'
 import { resolvePresetVoice } from './voice-resolution.ts'
 import { computePendingFields } from './effective-pending.ts'
@@ -56,6 +56,19 @@ const t = {
 
 /** 插件 HTTP 命名空间（与 host 侧 BASE_PATH 常量及其余 client 引用一致，固定不可配置）。 */
 const BASE_PATH = '/voice-mode'
+
+/** 客户端运行态直接消费、可即时生效的字段：保存成功后通知 client 重拉 /config。
+ *  其余字段由进入语音模式时的 fetchConfig 快照消费，仍属「下次进入生效」。
+ *  与 effective-pending.NEXT_ENTRY_FIELD_SPECS 互斥（测试锁定）。 */
+const LIVE_CLIENT_FIELDS = new Set(['mode', 'autoSend'])
+function notifySettingsChanged(field: string, ok: unknown): void {
+  if (ok === false || !LIVE_CLIENT_FIELDS.has(field)) return
+  try {
+    window.dispatchEvent(new Event('dshvm-settings-changed'))
+  } catch {
+    // 非浏览器/测试环境：无需通知
+  }
+}
 
 const cardStyle: React.CSSProperties = {
   border: `1px solid ${t.border}`,
@@ -284,7 +297,10 @@ function CheckRow({
         type="checkbox"
         aria-label={tr(`${field}Label` as TKey)}
         checked={checked}
-        onChange={(e) => void score.set(field, e.target.checked)}
+        onChange={(e) => {
+          const next = e.target.checked
+          void Promise.resolve(score.set(field, next)).then((ok) => notifySettingsChanged(field, ok))
+        }}
       />
       <span className="dshvm-switch-track" aria-hidden="true">
         <span className="dshvm-switch-thumb" />
@@ -568,14 +584,14 @@ function SecretField({
         autoComplete="new-password"
         value={draft}
         placeholder={saved ? tr('secretKeep') : tr('secretPlaceholderEmpty')}
-        aria-label={tr(saved ? 'secretSaved' : 'secretHintBrowser')}
+        aria-label={tr(`${field}Label` as TKey)}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === 'Enter') commit()
         }}
       />
-      {saved ? (
+      {saved && !configOnly ? (
         <button
           type="button"
           onClick={clear}
@@ -608,7 +624,7 @@ function SecretField({
             : note === 'cleared'
               ? tr(configOnly ? 'secretClearedConfigRemains' : 'secretCleared')
               : saved
-                ? tr('secretSaved')
+                ? tr(configOnly ? 'secretFromConfig' : 'secretSaved')
                 : tr('secretHintBrowser')}
       </span>
     </span>
@@ -705,7 +721,9 @@ function PresetKeyField({
       }
     })()
   }
-  const canClearPanelKey = saved && !(fromConfig && !saved)
+  // 配置文件层已有 key 时，清掉面板层不会改变实际使用的 key（配置仍生效）→ 不给「清除」
+  // 这种无效果按钮；状态直接显示「已配（配置文件）」，避免面板层/配置层来源混淆。
+  const canClearPanelKey = saved && !fromConfig
   return (
     <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', width: '100%' }}>
       <input
@@ -714,7 +732,7 @@ function PresetKeyField({
         autoComplete="new-password"
         value={draft}
         placeholder={saved ? tr('secretKeep') : tr('secretPlaceholderEmpty')}
-        aria-label={tr('secretHintBrowser')}
+        aria-label={`${tr('openaiApiKeysLabel')} (${presetId})`}
         onChange={(e) => {
           setDraft(e.target.value)
           if (failed) setFailed(false)
@@ -767,7 +785,7 @@ function PresetKeyField({
             : note === 'cleared'
               ? tr(fromConfig ? 'secretClearedConfigRemains' : 'secretCleared')
               : saved
-                ? tr('presetKeySaved')
+                ? tr(fromConfig ? 'presetKeyFromConfig' : 'presetKeySaved')
                 : fromConfig
                   ? tr('presetKeyFromConfig')
                   : requiresKey
@@ -2076,7 +2094,7 @@ function Row({ name, desc, children }: { name: string; desc: string; children: R
         {hasDesc ? (
           <button
             type="button"
-            aria-label={tr('rowInfo')}
+            aria-label={`${tr('rowInfo')}: ${label}`}
             aria-expanded={showDesc}
             aria-controls={descId}
             onClick={() => setShowDesc((v) => !v)}
@@ -2123,9 +2141,7 @@ const NEXT_ENTRY_FMT: Record<string, (v: unknown) => string> = {
   interruptLevel: (v) => tr(v === 1 ? 'sev1' : v === 2 ? 'sev2' : 'sev0'),
   bargeInMode: (v) => tr(v === 'auto' ? 'bargeInAuto' : v === 'manual' ? 'bargeInManual' : 'bargeInDetect'),
   echoGateDb: (v) => `${v} ${tr('unitDb')}`,
-  autoSend: (v) => (v ? tr('valueOn') : tr('valueOff')),
   autoResume: (v) => (v ? tr('valueOn') : tr('valueOff')),
-  mode: (v) => tr(v === 'hold' ? 'modeHold' : v === 'once' ? 'modeOnce' : 'modeToggle'),
   wakeWord: (v) => (v ? tr('valueQuoted').replace('{value}', String(v)) : tr('valueOff')),
   toolBeep: (v) => (v ? tr('valueOn') : tr('valueOff')),
   captionFontSize: (v) => tr(v === 1 ? 'captionSizeM' : v === 2 ? 'captionSizeL' : v === 3 ? 'captionSizeXL' : 'captionSizeS'),
@@ -2135,16 +2151,12 @@ const NEXT_ENTRY_FMT: Record<string, (v: unknown) => string> = {
   bargeInSalvage: (v) => (v ? tr('valueOn') : tr('valueOff')),
   llmCorrect: (v) => (v ? tr('valueOn') : tr('valueOff')),
   idleTimeoutMinutes: (v) => `${v} ${tr('unitMin')}`,
-  shortcut: (v) => (v ? String(v) : tr('valueOff')),
-  composerShortcut: (v) => (v ? String(v) : tr('valueOff')),
 }
 
 /** 生效提示块：列出「下次进入语音模式才生效」的字段（tier④，NEXT_ENTRY_FIELDS）中
  *  已存值与运行态当前值不一致的项——用户视角＝这几项改了但还没生效。
- *  R2 M-4 登记（无订阅直读）：effective 取自 getRuntimeBoot() 的模块级镜像——客户端
- *  fetchConfig 成功即刷新，但**镜像刷新不触发本卡片重渲染**；重渲染时（保存/切换字段等）
- *  直读最新值，故展示值可能落后于「刚进入语音模式」那一瞬。宿主设置卡通常随导航卸载，
- *  kept-alive 常驻场景无实证；真要覆盖需 runtime-boot 加订阅（跨文件，留待有证据再动）。 */
+ *  effective 经由 useSyncExternalStore 订阅 runtime-boot 模块：fetchConfig 刷新镜像后
+ *  卡片立即重算（修复 0.7.54 后实测的待生效提示残留——改快捷键后提示仍停在旧值）。 */
 function EffectivePending({ effective, value, ready }: { effective: Record<string, unknown> | null; value: Record<string, unknown>; ready?: boolean }): React.ReactElement | null {
   // 判定逻辑在 effective-pending.ts（可单测：ready 门控 / 运行态缺键 / 严格比较 三分支）。
   const pending = computePendingFields(effective, value, ready === true)
@@ -2287,7 +2299,10 @@ function SegGroup({
           aria-pressed={value === o.v}
           onClick={() => {
             void Promise.resolve(score.set(field, o.v)).then((ok) => {
-              if (ok !== false) onSelect?.(o.v)
+              if (ok !== false) {
+                onSelect?.(o.v)
+                notifySettingsChanged(field, ok)
+              }
             })
           }}
         >
@@ -2625,6 +2640,8 @@ export function VoiceSettingsCard({
   // A4 审计 Minor：卡片同时注册 settings.section 与 plugin.item，固定 id 会重复 → useId。
   const cardBodyId = React.useId()
   useLang() // 语言切换时重渲染（字段标题/说明均走词典）
+  // 运行态镜像改为订阅式：fetchConfig 刷新（进入/切会话/即时字段保存）后卡片立即重算待生效项。
+  const runtimeBoot = React.useSyncExternalStore(subscribeRuntimeBoot, getRuntimeBoot, getRuntimeBoot)
   const [snap, setSnap] = useState(() => scope.getSnapshot())
   const [collapsed, setCollapsed] = useState(!defaultOpen) // 默认折叠，与其他设置卡一致；独立设置页（settings.section）默认展开
   useEffect(
@@ -2819,7 +2836,7 @@ export function VoiceSettingsCard({
 
       {!collapsed && (
         <div id={cardBodyId} style={setBody}>
-          <EffectivePending effective={getRuntimeBoot()} value={value} ready={snap?.status === 'ready'} />
+          <EffectivePending effective={runtimeBoot} value={value} ready={snap?.status === 'ready'} />
           <div style={{ marginTop: 4 }}>
             <SegmentTabs active={tab} onChange={setTab} />
             {tab === 'input' ? (

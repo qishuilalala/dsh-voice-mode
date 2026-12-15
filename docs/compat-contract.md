@@ -2,17 +2,17 @@
 
 > 使用口径：本文按日期和版本记录真实回归结果，不代表未测宿主或硬件自动通过。当前包声明 `>=0.1.1-rc.2 <0.4.0-0`；现行发布状态见[首页](../README.md)。历史小节中的类型、端点和行号按其记录时点解读。
 
-## 现行验证集与跨平台矩阵（2026-12-06）
+## 现行验证集与跨平台矩阵（2026-12-15）
 
-默认验证集取 **engines.dsh 下界 + 当前已验证上界 + 每条小版本线最新已验证版本 + 上游当前 latest/next** 去重。当前下界为 `0.1.1-rc.2`、已验证上界为 `0.3.0-rc.1`（registry 当前 `latest=0.2.2-rc.5`、`next=0.3.0-rc.1`、`alpha=0.3.0-alpha.1`）。
+默认验证集取 **engines.dsh 下界 + 当前已验证上界 + 每条小版本线最新已验证版本 + 上游当前 latest/next** 去重。当前下界为 `0.1.1-rc.2`、已验证上界为 `0.3.0-rc.2`（registry 当前 `latest=0.3.0-rc.2`、`next=0.3.0-rc.2`、`alpha=0.3.0-alpha.1`）。
 
-默认 11 版：`0.1.1-rc.2`、`0.1.2-rc.1`、`0.1.5-rc.3`、`0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.5`、`0.2.3-alpha.4`、`0.3.0-rc.1`（以 `scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS` 为单一真源，`scripts/check-anchors.mjs` 默认目标与 `.github/workflows/ci.yml` 类型矩阵同步对齐）。每版检查 9 个 `dsh.client.inject` 锚点和 host/client 双端类型；其中 10 个核心做隔离 runtime 冒烟（`0.1.2-rc.1` 历史未入核心冒烟，如实保留边界；`0.3.0-rc.1` 需 Node 24 运行宿主）。历史全集共 **32 版**锚点/双端类型 + **29 个核心**隔离冒烟；每日上游版本巡检由 `.github/workflows/dsh-version-check.yml` 自动比对。
+默认 11 版：`0.1.1-rc.2`、`0.1.2-rc.1`、`0.1.5-rc.3`、`0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.5`、`0.2.3-alpha.4`、`0.3.0-rc.2`（以 `scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS` 为单一真源，`scripts/check-anchors.mjs` 默认目标与 `.github/workflows/ci.yml` 类型矩阵同步对齐）。每版检查 9 个 `dsh.client.inject` 锚点和 host/client 双端类型；其中 10 个核心做隔离 runtime 冒烟（`0.1.2-rc.1` 历史未入核心冒烟，如实保留边界；`0.3.0-rc.2` 需 Node 24 运行宿主）。历史全集共 **33 版**锚点/双端类型 + **30 个核心**隔离冒烟；每日上游版本巡检由 `.github/workflows/dsh-version-check.yml` 自动比对。
 
 ### 运行时、架构与客户端兼容边界
 
 | 维度 | 支持范围与机制 | 降级与已知边界 |
 | --- | --- | --- |
-| **dsh 宿主版本** | `>=0.1.1-rc.2 <0.4.0-0`（现行 11 版 CI 类型矩阵与锚点守卫，历史 32 版归档） | `≤0.1.6` 走 `ctx.settings.register`；`≥0.1.7` 走 `$DSH_HOME/voice-mode.settings.json` 覆盖层与 `/voice-mode/settings`，热切换行为一致；`<0.4.0-0` 防止未验证 0.4 线预发布被自动放行（0.3.x 宿主自身要求 Node 24+） |
+| **dsh 宿主版本** | `>=0.1.1-rc.2 <0.4.0-0`（现行 11 版 CI 类型矩阵与锚点守卫，历史 33 版归档） | `≤0.1.6` 走 `ctx.settings.register`；`≥0.1.7` 走 `$DSH_HOME/voice-mode.settings.json` 覆盖层与 `/voice-mode/settings`，热切换行为一致；`<0.4.0-0` 防止未验证 0.4 线预发布被自动放行（0.3.x 宿主自身要求 Node 24+） |
 | **Node.js 运行时** | `>=18.0.0`（CI 实测 Node 18 / 22 安装与导入，发布环境 Node 24；仓库单测直引 `.ts` 需 Node ≥22.18） | 官方 Electron 桌面端内运行本地 `kokoro` 时自动探测系统 `PATH` 或 `DSHVM_NODE` 上的独立 Node ≥18 子进程；未安装独立 Node 时返回 `kokoro_needs_node` 可操作提示 |
 | **操作系统与 CPU 架构** | WASM 识别（zipformer2 + Silero VAD + SenseVoice）与纯 WASM 本地 `vits` 跨平台通用；原生 `kokoro`（`sherpa-onnx-node`）预编译覆盖 macOS `arm64/x64`、Linux `x64/arm64`（glibc）、Windows `x64/ia32` | `sherpa-onnx-node` 仅在选择 `kokoro` 时按需动态加载：Windows `arm64` 或 Linux `musl` 等无预编译原生插件的平台不会拖崩 `vits` 或在线引擎 |
 | **桌面端与浏览器** | DSH 官方桌面端（Electron）、Chrome / Edge 103+、Firefox 100+、Safari 16+（要求安全上下文 `localhost` / `HTTPS` / `dsh-app://`） | 采集优先 `AudioWorklet`、自动回退 `ScriptProcessor` 并按实际采样率重采样；Safari/耳机无原生 `echoCancellation` 时自动启用 `NlmsAec` 并在 `detect` 档回落朗读期手动打断；macOS 兼容 `ctrl+click` 右键防误触；触屏粗指针自动展示旁侧 `⋯` 快捷菜单 |
@@ -20,11 +20,11 @@
 在插件目录手工复验：
 
 ```bash
-bash scripts/verify-dual.sh --list          # 当前默认 9 版集合
-bash scripts/verify-dual.sh --list --full   # 32 版历史全集
+bash scripts/verify-dual.sh --list          # 当前默认 11 版集合
+bash scripts/verify-dual.sh --list --full   # 33 版历史全集
 bash scripts/ensure-core.sh 0.2.2-rc.5      # 准备指定版本隔离核心
 bash scripts/verify-dual.sh 0.2.2-rc.5      # 复验指定版本（锚点 + 双端类型 + 隔离冒烟）
-bash scripts/verify-dual.sh --full          # 32 版锚点/双端类型 + 29 核心冒烟
+bash scripts/verify-dual.sh --full          # 33 版锚点/双端类型 + 30 核心冒烟
 bash scripts/typecheck-dual.sh 0.2.2-rc.5   # 仅复验该版 host/client 类型
 ```
 
@@ -1036,5 +1036,5 @@ class AgentDefaultModelConfig extends Service {
 | 旧产物（v0.7.53 源码重建） | ✗ 浏览器 pageerror：`single slot "conversation.input.activity" already has a registration at priority 0 (registered by registerUi) — register at a different priority to shadow it (lowest renders)`（两语言界面各 1 条，冒烟失败） |
 | 新产物（v0.7.54） | ✅ console/pageerror 0 条、恰好一个 mic 按钮、右键菜单 11 项、设置卡/i18n/迁移/热切换/400/403 全绿 |
 
-- **回归锁**：`test/slot-resilience.test.mjs`（5 项：内置占用时以更低 priority 胜出；中间槽位冲突被隔离后设置面仍注册；无占用时正常注册；无 slots 服务不崩；源码锁禁止裸 `ctx.slots.inject(` 且 7 槽全部走 `injectSlot`）。对照验证：把 `src/client.tsx` 退回 HEAD（0.7.53）后该测试立即红，报错文案与真机一致。
+- **回归锁**：`test/slot-resilience.test.mjs`（发布时 5 项；2026-12-15 按真实宿主槽位契约校正并补「更低 priority 抢占用例」「延迟声明」2 项，共 7 项；源码锁禁止裸 `ctx.slots.inject(` 且 7 槽全部走 `injectSlot`）。对照验证：把 `src/client.tsx` 退回 HEAD（0.7.53）后该测试立即红，报错文案与真机一致。
 - **产品取舍**：插件启用时**有意替换**桌面端内置实验性语音输入控件（single 槽语义即「复用已有 cell 表示有意替换其展示」；`-10` 同时保证对方注册不报错）。若用户同时启用官方语音输入插件，本插件位于其前；停用本插件后内置控件自动恢复。

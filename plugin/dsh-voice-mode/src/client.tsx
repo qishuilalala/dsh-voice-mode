@@ -1532,6 +1532,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     source.addEventListener('display', (e: MessageEvent<string>) => {
       try {
         ui.boot = { ...ui.boot, ...displaySettings(JSON.parse(e.data) as Partial<VoiceBootConfig>) }
+        // 关掉朗读后，常驻的「在线朗读缺 Key」提示不再成立；其余设置变更不误伤。
+        if (ui.boot.readAloud === 'off' && ui.notice === t('ttsKeyMissingNotice')) ui.notice = null
         notify()
       } catch {
         // ignore malformed frame
@@ -2190,6 +2192,11 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
       engine.resetFallback() // I-4
       resetTelemetry()
       ui.turn = 'idle' // P2-4：退出复位回合状态
+      // 缺 Key 提示是常驻 notice（不随时间消失）；退出后残留会把徽标旁状态永久占住。
+      if (ui.notice === t('ttsKeyMissingNotice')) {
+        ui.notice = null
+        notify()
+      }
       // I2：keepAudio（打字退出）时不停 TTS——只让出 host/ASR，朗读继续。
       if (!keepAudio) {
         // 双重奏根治：退出即停 TTS，拒绝线保留（host toggle off 用 cancel 停推且 seq 连续，
@@ -2596,7 +2603,8 @@ const ONCE_NO_START_MS = 30_000
 const ONCE_STALL_MS = 10_000
 
 /** 麦克风右键快捷设置（PR #16 by dyguests）：交互模式 / 朗读回复 / 字幕 / 状态条 / 自动发送。
- *  读写与设置卡片同一个 scope（勾选即保存）；交互模式与自动发送下次进入语音模式生效。 */
+ *  读写与设置卡片同一个 scope（勾选即保存）；交互模式与自动发送即时生效（与设置卡片同路径：
+ *  保存成功后通知 client 重拉 /config，不要求重进语音模式）。 */
 function MicMenu({
   scope,
   anchor,
@@ -2714,8 +2722,8 @@ function MicMenu({
     </button>
   )
   const set = (field: string, value: unknown): void => {
-    void Promise.resolve(scope.set(field, value)).finally(() => {
-      if (field === 'mode') {
+    void Promise.resolve(scope.set(field, value)).then((ok) => {
+      if (ok !== false && (field === 'mode' || field === 'autoSend')) {
         try { window.dispatchEvent(new Event('dshvm-settings-changed')) } catch {}
       }
     })
