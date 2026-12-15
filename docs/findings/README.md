@@ -17,6 +17,7 @@
 | [2026-10-23-verification-and-fix-plan.md](2026-10-23-verification-and-fix-plan.md) | 验证与修复计划（v0.7.28 基线复核路径） |
 | [2026-10-28-roadmap-research-brief.md](2026-10-28-roadmap-research-brief.md) | 路线图研究简报（委托研究，非实施批准） |
 | [2026-11-02-voice-engines-first-principles.md](2026-11-02-voice-engines-first-principles.md) | 朗读与识别引擎第一性原理复核（测量优先的依据） |
+| [2026-12-15-adversarial-review.md](2026-12-15-adversarial-review.md) | v0.7.54 发布面与设置链路对抗性复核（修复 8 组、留 3 项 Important/2 项待复现） |
 | [baseline-review-p0-a1-a10.md](baseline-review-p0-a1-a10.md) | 竞品 baseline 评审（A1-A10 各项声学指标） |
 | [dsh-llm-runtime-inventory-2026-09.md](dsh-llm-runtime-inventory-2026-09.md) | dsh-llm 62 运行时导出相关性清单 |
 | [multilang-a11y-compliance-baseline.md](multilang-a11y-compliance-baseline.md) | 多语种 + 字幕 a11y 合规基线 |
