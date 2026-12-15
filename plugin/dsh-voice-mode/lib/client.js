@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "315dc66";
+globalThis.__DSHVM_BUILD_TAG__ = "319a858";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -871,10 +871,10 @@ function createAsrEngine(config, sessionId) {
       }
     }
   };
-  const emit = (listeners, text, meta) => {
+  const emit = (listeners2, text, meta) => {
     const t3 = text.trim();
     if (!t3) return;
-    for (const fn of listeners) {
+    for (const fn of listeners2) {
       try {
         fn(t3, meta);
       } catch {
@@ -2390,6 +2390,7 @@ var zh = {
   mimoApiKeyLabel: "\u5C0F\u7C73 MiMo \u5BC6\u94A5",
   descMimoApiKey: "\u5C0F\u7C73 MiMo \u7684 key\uFF08\u8D70 api-key \u5934\uFF0C\u4E0D\u662F Bearer\uFF09\u3002\u53EA\u4FDD\u5B58\u5728\u5BBF\u4E3B\u4FA7\uFF1B\u7559\u7A7A = \u6CBF\u7528 profile \u7684 mimoTts.apiKey",
   secretSaved: "\u5DF2\u4FDD\u5B58",
+  secretFromConfig: "\u5DF2\u914D\uFF08\u914D\u7F6E\u6587\u4EF6\uFF09",
   secretSaveFailed: "\u4FDD\u5B58\u5931\u8D25\uFF1A\u5BBF\u4E3B\u672A\u63A5\u53D7\uFF08\u68C0\u67E5\u662F\u5426\u88AB\u7B56\u7565\u62E6\u622A\uFF09",
   secretKeep: "\u5DF2\u4FDD\u5B58\uFF08\u7559\u7A7A\u4FDD\u6301\u4E0D\u53D8\uFF09",
   secretClear: "\u6E05\u9664",
@@ -2459,7 +2460,7 @@ var zh = {
   segTuning: "\u8C03\u97F3\u4E0E\u6392\u969C",
   segReplacements: "\u7EA0\u9519\u8BCD\u8868",
   errApiKeyMissingHint: "\u6717\u8BFB\u670D\u52A1\u9700\u8981 API Key\uFF1A\u8BF7\u5728\u4E0A\u65B9\u586B\u5199\u5BC6\u94A5\u540E\u518D\u70B9\u300C\u6D4B\u8BD5\u6717\u8BFB\u300D\uFF0C\u6216\u5207\u6362\u4E3A\u672C\u5730\u5F15\u64CE",
-  ttsKeyMissingNotice: "\u5728\u7EBF\u6717\u8BFB\u7F3A\u5C11 API Key\uFF1A\u8BC6\u522B\u4E0E\u5B57\u5E55\u53EF\u7528\uFF0C\u6717\u8BFB\u4F1A\u5931\u8D25\uFF1B\u8BF7\u5230\u300C\u8BBE\u7F6E \u2192 \u8BED\u97F3\u6A21\u5F0F\u300D\u586B Key\uFF0C\u6216\u5207\u6362\u4E3A\u672C\u5730\u5F15\u64CE\uFF08Edge/\u672C\u5730 VITS/Kokoro\uFF09",
+  ttsKeyMissingNotice: "\u5728\u7EBF\u6717\u8BFB\u7F3A\u5C11 API Key\uFF1A\u8BC6\u522B\u4E0E\u5B57\u5E55\u53EF\u7528\uFF0C\u6717\u8BFB\u4F1A\u5931\u8D25\uFF1B\u8BF7\u5230\u300C\u8BBE\u7F6E \u2192 \u8BED\u97F3\u6A21\u5F0F\u300D\u586B Key\uFF0C\u6216\u5207\u6362\u4E3A Edge / \u672C\u5730 VITS / Kokoro",
   ttsProbeAuthFail: "\u6717\u8BFB\u88AB\u670D\u52A1\u7AEF\u62D2\u7EDD\uFF08\u591A\u4E3A API Key \u7F3A\u5931\u6216\u65E0\u6548\uFF09\uFF1A\u8BF7\u5230\u300C\u8BBE\u7F6E \u2192 \u8BED\u97F3\u6A21\u5F0F\u300D\u586B\u5199\u6216\u66F4\u65B0 Key\uFF0C\u6216\u5207\u6362\u4E3A\u672C\u5730\u5F15\u64CE",
   previewAuth: "\u670D\u52A1\u7AEF\u62D2\u7EDD\u9274\u6743\uFF1AAPI Key \u7F3A\u5931\u6216\u65E0\u6548",
   errRemoteTts: "\u6717\u8BFB\u670D\u52A1\u8FDE\u4E0D\u4E0A\u3001\u62A5\u9519\u6216\u592A\u6162\uFF1B\u914D\u7F6E\u4E86\u56DE\u9000\u65F6\u8FD9\u671F\u95F4\u7528\u672C\u5730\u5F15\u64CE\u6717\u8BFB",
@@ -2488,7 +2489,7 @@ var zh = {
   shortcutNeedModifier: "\u9700\u8981\u81F3\u5C11\u4E00\u4E2A\u4FEE\u9970\u952E",
   shortcutUnsupportedKey: "\u53EA\u652F\u6301\u5B57\u6BCD\u3001\u6570\u5B57\u3001Enter\u3001Space\u3001Tab",
   shortcutPlaceholder: "\u70B9\u5F55\u5236\u540E\u6309\u7EC4\u5408\u952E",
-  shortcutReset: "\u6062\u590D\u9ED8\u8BA4",
+  shortcutReset: "\u6062\u590D\u9ED8\u8BA4\u5FEB\u6377\u952E",
   shortcutNote: "\u8F93\u5165\u6846\u5185\u53EF\u7528 Alt/Option+Enter \u5207\u6362\uFF1B\u652F\u6301 Cmd / Ctrl / Alt / Shift \u7EC4\u5408\uFF1B\u7559\u7A7A\u8868\u793A\u53EA\u7528\u9EA6\u514B\u98CE\u6309\u94AE\u3002\u5F55\u5236\u65F6 Backspace \u6E05\u7A7A\u3001Esc \u53D6\u6D88\uFF1B\u907F\u514D\u6D4F\u89C8\u5668\u5360\u7528\u7684\u7EC4\u5408\uFF08\u5982 Cmd+W / T / N / L\uFF09\u3002\u4FEE\u6539\u540E\u7ACB\u5373\u751F\u6548\uFF0C\u65E0\u9700\u5237\u65B0\u3002",
   secShortcut: "\u5FEB\u6377\u952E",
   elapsedHint: "\u5F53\u524D\u8BED\u97F3\u4F1A\u8BDD\u5DF2\u7528\u65F6\u957F",
@@ -2568,8 +2569,8 @@ var zh = {
   descShowStatusBar: "\u5728\u8F93\u5165\u6846\u4E0A\u65B9\u663E\u793A\u8BED\u97F3\u72B6\u6001\u6761\uFF08\u6CE2\u5F62\u3001\u8BC6\u522B\u6587\u5B57\u3001\u8BA1\u65F6\u3001\u63D0\u793A\u3001\u9000\u51FA\uFF09\uFF1B\u5173\u95ED\u540E\u72B6\u6001\u53EA\u5728\u9EA6\u514B\u98CE\u6309\u94AE\u4E0A\u663E\u793A",
   descWakeWord: "\u5524\u9192\u8BCD\uFF08\u9ED8\u8BA4\u5173\uFF1B\u5982\u300C\u4F60\u597D\u5C0FD\u300D\uFF09\uFF1A\u8BF4\u51FA\u8BCD\u5934\u624D\u8FDB\u5165\u8BC6\u522B\uFF0C\u907F\u514D\u8BEF\u89E6\u3002\u53EF\u4E0E\u547D\u4EE4\u8FDE\u8BF4\uFF08\u300C\u4F60\u597D\u5C0FD\uFF0C\u5E2E\u6211\u67E5\u5929\u6C14\u300D\u2014\u2014\u8BCD\u5934\u4F1A\u81EA\u52A8\u5265\u6389\u3001\u4E0D\u8FDB\u6D88\u606F\uFF09\uFF1B\u6BCF\u53E5\u65AD\u53E5\u6216\u6253\u65AD\u540E\u9700\u91CD\u8BF4\uFF1B\u4EC5\u6301\u7EED\u8046\u542C/\u8BF4\u5B8C\u5C31\u5173\u6A21\u5F0F\u751F\u6548\uFF08\u6309\u4F4F\u8BF4\u8BDD hold \u6A21\u5F0F\u4E0B\u4E0D\u751F\u6548\uFF1Bmanual \u624B\u52A8\u6253\u65AD\u6216 detect \u56DE\u843D manual \u65F6\uFF0C\u7A7A\u95F2\u671F\u5524\u9192\u8BCD\u7167\u5E38\u751F\u6548\uFF0C\u6717\u8BFB\u671F\u6309\u4F4F\u9EA6\u514B\u98CE/Ctrl \u6253\u65AD\uFF09\u3002\u5339\u914D\u5E26\u5BB9\u9519\uFF08\u540C\u97F3\u5B57 / \u524D\u5BFC\u8BED\u6C14\u8BCD\uFF09\uFF0C\u5EFA\u8BAE 3-4 \u5B57\uFF1B\u975E\u4E13\u7528 KWS \u5F15\u64CE\uFF0C\u5608\u6742\u73AF\u5883\u53EF\u80FD\u5EF6\u8FDF\u6216\u8BEF\u6FC0\u6D3B",
   wakePlaceholder: "\u5982\uFF1A\u4F60\u597D\u5C0FD",
-  settingsCardDesc: "\u672C\u5730\u8BC6\u522B + \u9010\u53E5\u6717\u8BFB\uFF0C\u5F00\u53E3\u5373\u53EF\u6253\u65AD\u3002\u8BBE\u7F6E\u5206\u56DB\u6BB5\uFF1A\u8BED\u97F3\u8F93\u5165\u3001\u6717\u8BFB\u3001\u663E\u793A\u4E0E\u4EA4\u4E92\u3001\u9AD8\u7EA7\uFF1B\u6539\u5B8C\u5373\u65F6\u751F\u6548\u3002",
-  settingsEffectiveNote: "\u751F\u6548\u65F6\u673A\u5206\u56DB\u6863\uFF1A\u2460 \u5373\u65F6\u2014\u2014\u6717\u8BFB\u5F15\u64CE / \u97F3\u8272 / \u8BED\u901F / Kokoro \u6A21\u578B\u7CBE\u5EA6\uFF08\u5DF2\u7F13\u5B58\u5219\u5373\u65F6\uFF0C\u5426\u5219\u4E0B\u6B21\u4E0B\u8F7D\uFF09/ \u53E3\u8BED\u5316\u63D0\u793A\u8BCD\uFF08\u5BF9\u540E\u7EED\u56DE\u590D\u751F\u6548\uFF09/ \u6717\u8BFB\u56DE\u590D / \u72B6\u6001\u6761 / \u5B57\u5E55\u6D6E\u5C42 / \u6A21\u578B\u955C\u50CF\uFF08\u4E0B\u6B21\u4E0B\u8F7D\u5C1D\u8BD5\u5373\u751F\u6548\uFF09\uFF1B\u2461 \u4E0B\u6B21\u8BC6\u522B\u65F6\u2014\u2014\u5B9A\u7A3F\u91CD\u8BD1\uFF08SenseVoice\uFF09/ \u9006\u6587\u672C\u5F52\u4E00\u5316\uFF1B\u2462 \u4E0B\u4E00\u6BB5\u8BDD\u2014\u2014\u9759\u97F3\u5224\u5B9A\u65F6\u957F\uFF08\u65AD\u53E5\u7AEF\u70B9\uFF1B\u53D1\u9001\u7B49\u5F85\u56FA\u5B9A 1.2 \u79D2\u4E0D\u53D7\u5F71\u54CD\uFF09\uFF1B\u2463 \u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u2014\u2014\u6253\u65AD\u7075\u654F\u5EA6 / \u6253\u65AD\u65B9\u5F0F / \u56DE\u58F0\u95E8\u63A7 / \u5FEB\u6377\u952E / \u81EA\u52A8\u53D1\u9001 / \u81EA\u52A8\u6062\u590D / \u4EA4\u4E92\u6A21\u5F0F / \u5524\u9192\u8BCD / \u5DE5\u5177\u63D0\u793A\u97F3 / \u5B57\u5E55\u5B57\u53F7 / \u5B57\u5E55\u5BBD\u5EA6 / \u77ED\u5E94\u7B54\u8BA9\u4F4D / \u8BA9\u4F4D\u7A97\u53E3 / \u6253\u65AD\u8BED\u97F3\u62A2\u6551 / LLM \u7EA0\u9519 / \u7A7A\u95F2\u65F6\u957F\u3002\u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u624D\u751F\u6548\u7684\u9879\u4F1A\u5217\u5728\u5361\u7247\u9876\u90E8\uFF08\u542B\u5F53\u524D\u751F\u6548\u503C\uFF09\u3002",
+  settingsCardDesc: "\u672C\u5730\u8BC6\u522B\u3001\u9010\u53E5\u6717\u8BFB\u3001\u5F00\u53E3\u5373\u53EF\u6253\u65AD\uFF1B\u56DB\u6BB5\u8BBE\u7F6E\uFF0C\u6539\u5B8C\u81EA\u52A8\u4FDD\u5B58\u3002",
+  settingsEffectiveNote: "\u751F\u6548\u65F6\u673A\u5206\u56DB\u6863\uFF1A\u2460 \u5373\u65F6\u2014\u2014\u6717\u8BFB\u5F15\u64CE / \u97F3\u8272 / \u8BED\u901F / Kokoro \u6A21\u578B\u7CBE\u5EA6\uFF08\u5DF2\u7F13\u5B58\u5219\u5373\u65F6\uFF0C\u5426\u5219\u4E0B\u6B21\u4E0B\u8F7D\uFF09/ \u53E3\u8BED\u5316\u63D0\u793A\u8BCD\uFF08\u5BF9\u540E\u7EED\u56DE\u590D\u751F\u6548\uFF09/ \u6717\u8BFB\u56DE\u590D / \u72B6\u6001\u6761 / \u5B57\u5E55\u6D6E\u5C42 / \u4EA4\u4E92\u6A21\u5F0F / \u81EA\u52A8\u53D1\u9001 / \u5FEB\u6377\u952E / \u6A21\u578B\u955C\u50CF\uFF08\u4E0B\u6B21\u4E0B\u8F7D\u5C1D\u8BD5\u5373\u751F\u6548\uFF09\uFF1B\u2461 \u4E0B\u6B21\u8BC6\u522B\u65F6\u2014\u2014\u5B9A\u7A3F\u91CD\u8BD1\uFF08SenseVoice\uFF09/ \u9006\u6587\u672C\u5F52\u4E00\u5316\uFF1B\u2462 \u4E0B\u4E00\u6BB5\u8BDD\u2014\u2014\u9759\u97F3\u5224\u5B9A\u65F6\u957F\uFF08\u65AD\u53E5\u7AEF\u70B9\uFF1B\u53D1\u9001\u7B49\u5F85\u56FA\u5B9A 1.2 \u79D2\u4E0D\u53D7\u5F71\u54CD\uFF09\uFF1B\u2463 \u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u2014\u2014\u6253\u65AD\u7075\u654F\u5EA6 / \u6253\u65AD\u65B9\u5F0F / \u56DE\u58F0\u95E8\u63A7 / \u81EA\u52A8\u6062\u590D / \u5524\u9192\u8BCD / \u5DE5\u5177\u63D0\u793A\u97F3 / \u5B57\u5E55\u5B57\u53F7 / \u5B57\u5E55\u5BBD\u5EA6 / \u77ED\u5E94\u7B54\u8BA9\u4F4D / \u8BA9\u4F4D\u7A97\u53E3 / \u6253\u65AD\u8BED\u97F3\u62A2\u6551 / LLM \u7EA0\u9519 / \u7A7A\u95F2\u65F6\u957F\u3002\u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u624D\u751F\u6548\u7684\u9879\u4F1A\u5217\u5728\u5361\u7247\u9876\u90E8\uFF08\u542B\u5F53\u524D\u751F\u6548\u503C\uFF09\u3002",
   effectivePending: "\u6709 {count} \u9879\u4FEE\u6539\u5C06\u5728\u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u65F6\u751F\u6548\uFF1A{items}",
   valueOn: "\u5F00",
   valueOff: "\u5173",
@@ -2829,6 +2830,7 @@ var en = {
   mimoApiKeyLabel: "MiMo API key",
   descMimoApiKey: "Xiaomi MiMo key (sent as the api-key header, not Bearer). Host-side only; empty = use the profile mimoTts.apiKey",
   secretSaved: "Saved",
+  secretFromConfig: "Configured (config file)",
   secretSaveFailed: "Save failed: the host did not accept it (check for policy restrictions)",
   secretKeep: "Saved (leave empty to keep)",
   secretClear: "Clear",
@@ -2897,7 +2899,7 @@ var en = {
   segTuning: "Tuning & troubleshooting",
   segReplacements: "Corrections",
   errApiKeyMissingHint: "Read-aloud requires an API key: fill the key above and click Test read-aloud, or switch to a local engine",
-  ttsKeyMissingNotice: "Online read-aloud has no API key: recognition and captions work, but speech will fail. Fill the key under Settings \u2192 Voice mode, or switch to a local engine (Edge / local VITS / Kokoro)",
+  ttsKeyMissingNotice: "Online read-aloud has no API key: recognition and captions work, but speech will fail. Fill the key under Settings \u2192 Voice mode, or switch to Edge / local VITS / Kokoro",
   ttsProbeAuthFail: "The service rejected read-aloud (usually a missing or invalid API key): fill or update the key under Settings \u2192 Voice mode, or switch to a local engine",
   previewAuth: "The server rejected authentication: API key missing or invalid",
   errRemoteTts: "The TTS server is unreachable, failing or too slow; the local fallback reads aloud meanwhile if one is configured",
@@ -2926,7 +2928,7 @@ var en = {
   shortcutNeedModifier: "At least one modifier is required",
   shortcutUnsupportedKey: "Only letters, digits, Enter, Space and Tab are supported",
   shortcutPlaceholder: "Click Record, then press a combo",
-  shortcutReset: "Reset to default",
+  shortcutReset: "Reset shortcuts",
   shortcutNote: "Alt/Option+Enter toggles inside the composer; Cmd / Ctrl / Alt / Shift combos are supported; leaving it empty means mic button only. While recording, Backspace clears and Esc cancels; avoid browser-reserved combos (Cmd+W / T / N / L). Changes apply immediately.",
   secShortcut: "Shortcut",
   elapsedHint: "Current voice session duration",
@@ -3005,8 +3007,8 @@ var en = {
   descShowStatusBar: "Show the voice status bar above the composer (waveform, transcript, timer, notices, exit); when off, state shows only on the mic button",
   descWakeWord: 'Wake word (default off; e.g. "Hey D"): recognition starts only after you say it, to avoid accidental triggers. You may say it together with your command ("Hey D, check the weather" \u2014 the wake word is stripped and never sent); it must be repeated after each utterance split or barge-in; inactive in hold-to-talk mode (in manual barge-in or when detect falls back to manual, the wake word still works when idle while playback requires holding mic/Ctrl to interrupt). Fault-tolerant matching (homophones / leading fillers); 3-4 characters recommended; not a dedicated KWS engine \u2014 noisy environments may delay or falsely trigger',
   wakePlaceholder: "e.g. Hey D",
-  settingsCardDesc: "Local recognition plus sentence-by-sentence read-aloud; speak to interrupt. Four sections: voice input, read aloud, display & interaction, advanced. Changes apply instantly.",
-  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / model mirror (next download attempt); \u2461 next recognition \u2014 finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / shortcut / auto-send / auto-resume / interaction mode / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
+  settingsCardDesc: "Local recognition, sentence-by-sentence read-aloud, and barge-in; four settings sections, saved automatically.",
+  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt); \u2461 next recognition \u2014 finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
   effectivePending: "{count} change(s) will apply next time you enter voice mode: {items}",
   valueOn: "On",
   valueOff: "Off",
@@ -3380,25 +3382,25 @@ function registerScopeDispose(host, raw) {
   host.effect(() => raw.dispose);
 }
 function createScopeBridge(raw) {
-  const listeners = [];
+  const listeners2 = [];
   let off = null;
   function resubscribe() {
     off?.();
     off = raw.subscribe(forward);
   }
   function forward() {
-    for (const entry of [...listeners]) entry.fn();
+    for (const entry of [...listeners2]) entry.fn();
   }
   const scope = {
     getSnapshot: () => raw.getSnapshot(),
     subscribe(fn) {
       const entry = { fn };
-      listeners.push(entry);
-      if (listeners.length === 1) off = raw.subscribe(forward);
+      listeners2.push(entry);
+      if (listeners2.length === 1) off = raw.subscribe(forward);
       return () => {
-        const i = listeners.indexOf(entry);
-        if (i >= 0) listeners.splice(i, 1);
-        if (listeners.length === 0 && off !== null) {
+        const i = listeners2.indexOf(entry);
+        if (i >= 0) listeners2.splice(i, 1);
+        if (listeners2.length === 0 && off !== null) {
           off();
           off = null;
         }
@@ -3413,7 +3415,7 @@ function createScopeBridge(raw) {
         raw.invalidate();
         return;
       }
-      if (listeners.length === 0) return;
+      if (listeners2.length === 0) return;
       resubscribe();
     }
   };
@@ -3528,11 +3530,25 @@ function resolvePresetVoice(settingVoice, presetVoice) {
 
 // src/runtime-boot.ts
 var runtimeBoot = null;
+var listeners = /* @__PURE__ */ new Set();
 function setRuntimeBoot(boot) {
+  if (runtimeBoot === boot) return;
   runtimeBoot = boot;
+  for (const fn of [...listeners]) {
+    try {
+      fn();
+    } catch {
+    }
+  }
 }
 function getRuntimeBoot() {
   return runtimeBoot;
+}
+function subscribeRuntimeBoot(fn) {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
 }
 
 // src/settings-form.tsx
@@ -3611,9 +3627,7 @@ var NEXT_ENTRY_FIELD_SPECS = [
   { key: "interruptLevel", label: "interruptLevelLabel" },
   { key: "bargeInMode", label: "bargeInModeLabel" },
   { key: "echoGateDb", label: "echoGateDbLabel" },
-  { key: "autoSend", label: "autoSendLabel" },
   { key: "autoResume", label: "autoResumeLabel" },
-  { key: "mode", label: "modeLabel" },
   { key: "wakeWord", label: "wakeWordLabel" },
   { key: "toolBeep", label: "toolBeepLabel" },
   { key: "captionFontSize", label: "captionFontSizeLabel" },
@@ -3622,9 +3636,7 @@ var NEXT_ENTRY_FIELD_SPECS = [
   { key: "yieldMs", label: "yieldMsLabel" },
   { key: "bargeInSalvage", label: "bargeInSalvageLabel" },
   { key: "llmCorrect", label: "llmCorrectLabel" },
-  { key: "idleTimeoutMinutes", label: "idleTimeoutMinutesLabel" },
-  { key: "shortcut", label: "shortcutLabel" },
-  { key: "composerShortcut", label: "composerShortcutLabel" }
+  { key: "idleTimeoutMinutes", label: "idleTimeoutMinutesLabel" }
 ];
 function computePendingFields(effective, value, ready, specs = NEXT_ENTRY_FIELD_SPECS) {
   if (!ready || !effective) return [];
@@ -4519,6 +4531,14 @@ var t2 = {
   brand: "var(--dsw-alias-brand-primary)"
 };
 var BASE_PATH = "/voice-mode";
+var LIVE_CLIENT_FIELDS = /* @__PURE__ */ new Set(["mode", "autoSend"]);
+function notifySettingsChanged(field, ok) {
+  if (ok === false || !LIVE_CLIENT_FIELDS.has(field)) return;
+  try {
+    window.dispatchEvent(new Event("dshvm-settings-changed"));
+  } catch {
+  }
+}
 var cardStyle = {
   border: `1px solid ${t2.border}`,
   background: t2.bg,
@@ -4733,7 +4753,10 @@ function CheckRow({
         type: "checkbox",
         "aria-label": t(`${field}Label`),
         checked,
-        onChange: (e) => void score.set(field, e.target.checked)
+        onChange: (e) => {
+          const next = e.target.checked;
+          void Promise.resolve(score.set(field, next)).then((ok) => notifySettingsChanged(field, ok));
+        }
       }
     ),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dshvm-switch-track", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dshvm-switch-thumb" }) })
@@ -4960,7 +4983,7 @@ function SecretField({
         autoComplete: "new-password",
         value: draft,
         placeholder: saved ? t("secretKeep") : t("secretPlaceholderEmpty"),
-        "aria-label": t(saved ? "secretSaved" : "secretHintBrowser"),
+        "aria-label": t(`${field}Label`),
         onChange: (e) => setDraft(e.target.value),
         onBlur: commit,
         onKeyDown: (e) => {
@@ -4968,7 +4991,7 @@ function SecretField({
         }
       }
     ),
-    saved ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    saved && !configOnly ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "button",
       {
         type: "button",
@@ -4995,7 +5018,7 @@ function SecretField({
         role: "status",
         "aria-live": "polite",
         style: { fontSize: 11, color: failed ? "var(--dsw-alias-state-error-primary)" : note === "cleared" ? t2.term : "var(--dsw-alias-state-success-primary)" },
-        children: failed ? t("secretSaveFailed") : note === "saved" ? t("secretSaved") : note === "cleared" ? t(configOnly ? "secretClearedConfigRemains" : "secretCleared") : saved ? t("secretSaved") : t("secretHintBrowser")
+        children: failed ? t("secretSaveFailed") : note === "saved" ? t("secretSaved") : note === "cleared" ? t(configOnly ? "secretClearedConfigRemains" : "secretCleared") : saved ? t(configOnly ? "secretFromConfig" : "secretSaved") : t("secretHintBrowser")
       }
     )
   ] });
@@ -5074,7 +5097,7 @@ function PresetKeyField({
       }
     })();
   };
-  const canClearPanelKey = saved && !(fromConfig && !saved);
+  const canClearPanelKey = saved && !fromConfig;
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap", width: "100%" }, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "input",
@@ -5084,7 +5107,7 @@ function PresetKeyField({
         autoComplete: "new-password",
         value: draft,
         placeholder: saved ? t("secretKeep") : t("secretPlaceholderEmpty"),
-        "aria-label": t("secretHintBrowser"),
+        "aria-label": `${t("openaiApiKeysLabel")} (${presetId})`,
         onChange: (e) => {
           setDraft(e.target.value);
           if (failed) setFailed(false);
@@ -5126,7 +5149,7 @@ function PresetKeyField({
           fontWeight: saved || requiresKey && !fromConfig ? 500 : 400,
           color: failed ? "var(--dsw-alias-state-error-primary)" : note === "saved" || note === null && saved ? "var(--dsw-alias-state-success-primary)" : note === "cleared" || fromConfig || !requiresKey ? t2.term : "var(--dsw-alias-state-warn-primary, #d29922)"
         },
-        children: failed ? t("secretSaveFailed") : note === "saved" ? t("secretSaved") : note === "cleared" ? t(fromConfig ? "secretClearedConfigRemains" : "secretCleared") : saved ? t("presetKeySaved") : fromConfig ? t("presetKeyFromConfig") : requiresKey ? t("presetKeyMissing") : t("secretHintBrowser")
+        children: failed ? t("secretSaveFailed") : note === "saved" ? t("secretSaved") : note === "cleared" ? t(fromConfig ? "secretClearedConfigRemains" : "secretCleared") : saved ? t(fromConfig ? "presetKeyFromConfig" : "presetKeySaved") : fromConfig ? t("presetKeyFromConfig") : requiresKey ? t("presetKeyMissing") : t("secretHintBrowser")
       }
     )
   ] });
@@ -6214,7 +6237,7 @@ function Row({ name: name2, desc, children }) {
         "button",
         {
           type: "button",
-          "aria-label": t("rowInfo"),
+          "aria-label": `${t("rowInfo")}: ${label}`,
           "aria-expanded": showDesc,
           "aria-controls": descId,
           onClick: () => setShowDesc((v) => !v),
@@ -6249,9 +6272,7 @@ var NEXT_ENTRY_FMT = {
   interruptLevel: (v) => t(v === 1 ? "sev1" : v === 2 ? "sev2" : "sev0"),
   bargeInMode: (v) => t(v === "auto" ? "bargeInAuto" : v === "manual" ? "bargeInManual" : "bargeInDetect"),
   echoGateDb: (v) => `${v} ${t("unitDb")}`,
-  autoSend: (v) => v ? t("valueOn") : t("valueOff"),
   autoResume: (v) => v ? t("valueOn") : t("valueOff"),
-  mode: (v) => t(v === "hold" ? "modeHold" : v === "once" ? "modeOnce" : "modeToggle"),
   wakeWord: (v) => v ? t("valueQuoted").replace("{value}", String(v)) : t("valueOff"),
   toolBeep: (v) => v ? t("valueOn") : t("valueOff"),
   captionFontSize: (v) => t(v === 1 ? "captionSizeM" : v === 2 ? "captionSizeL" : v === 3 ? "captionSizeXL" : "captionSizeS"),
@@ -6260,9 +6281,7 @@ var NEXT_ENTRY_FMT = {
   yieldMs: (v) => `${v} ${t("unitMs")}`,
   bargeInSalvage: (v) => v ? t("valueOn") : t("valueOff"),
   llmCorrect: (v) => v ? t("valueOn") : t("valueOff"),
-  idleTimeoutMinutes: (v) => `${v} ${t("unitMin")}`,
-  shortcut: (v) => v ? String(v) : t("valueOff"),
-  composerShortcut: (v) => v ? String(v) : t("valueOff")
+  idleTimeoutMinutes: (v) => `${v} ${t("unitMin")}`
 };
 function EffectivePending({ effective, value, ready }) {
   const pending = computePendingFields(effective, value, ready === true);
@@ -6386,7 +6405,10 @@ function SegGroup({
       "aria-pressed": value === o.v,
       onClick: () => {
         void Promise.resolve(score.set(field, o.v)).then((ok) => {
-          if (ok !== false) onSelect?.(o.v);
+          if (ok !== false) {
+            onSelect?.(o.v);
+            notifySettingsChanged(field, ok);
+          }
         });
       },
       children: o.label
@@ -6624,6 +6646,7 @@ function VoiceSettingsCard({
 }) {
   const cardBodyId = React.useId();
   useLang();
+  const runtimeBoot2 = React.useSyncExternalStore(subscribeRuntimeBoot, getRuntimeBoot, getRuntimeBoot);
   const [snap, setSnap] = (0, import_react2.useState)(() => scope.getSnapshot());
   const [collapsed, setCollapsed] = (0, import_react2.useState)(!defaultOpen);
   (0, import_react2.useEffect)(
@@ -6746,7 +6769,7 @@ function VoiceSettingsCard({
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { ...setChevron, transform: collapsed ? "rotate(0deg)" : "rotate(180deg)" }, "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("svg", { viewBox: "0 0 16 16", width: 14, height: 14, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { fill: "currentColor", d: "M4 6l4 4 4-4z" }) }) })
     ] }),
     !collapsed && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { id: cardBodyId, style: setBody, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EffectivePending, { effective: getRuntimeBoot(), value, ready: snap?.status === "ready" }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EffectivePending, { effective: runtimeBoot2, value, ready: snap?.status === "ready" }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 4 }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SegmentTabs, { active: tab, onChange: setTab }),
         tab === "input" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { role: "tabpanel", "aria-label": t("segInput"), children: [
@@ -7955,7 +7978,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     notice: null,
     sseDown: false
   };
-  const listeners = /* @__PURE__ */ new Set();
+  const listeners2 = /* @__PURE__ */ new Set();
   const audioListeners = /* @__PURE__ */ new Set();
   let source = null;
   let playingEndAt = 0;
@@ -8143,7 +8166,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     }
   );
   const notify = () => {
-    for (const fn of listeners) {
+    for (const fn of listeners2) {
       try {
         fn({ active: activeSessionId, ui: { ...ui, levels: [...ui.levels], botLevels: [...ui.botLevels] } });
       } catch {
@@ -8188,6 +8211,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     source.addEventListener("display", (e) => {
       try {
         ui.boot = { ...ui.boot, ...displaySettings(JSON.parse(e.data)) };
+        if (ui.boot.readAloud === "off" && ui.notice === t("ttsKeyMissingNotice")) ui.notice = null;
         notify();
       } catch {
       }
@@ -8586,10 +8610,10 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     },
     ui,
     subscribe(fn) {
-      listeners.add(fn);
+      listeners2.add(fn);
       fn({ active: activeSessionId, ui: { ...ui, levels: [...ui.levels], botLevels: [...ui.botLevels] } });
       return () => {
-        listeners.delete(fn);
+        listeners2.delete(fn);
       };
     },
     setNotice(hint) {
@@ -8678,6 +8702,10 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
       engine.resetFallback();
       resetTelemetry();
       ui.turn = "idle";
+      if (ui.notice === t("ttsKeyMissingNotice")) {
+        ui.notice = null;
+        notify();
+      }
       if (!keepAudio) {
         doSkipAudio();
       }
@@ -8846,7 +8874,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
       } finally {
         skippingAudio = false;
       }
-      listeners.clear();
+      listeners2.clear();
       audioListeners.clear();
     }
   };
@@ -9077,8 +9105,8 @@ function MicMenu({
   ] }, label);
   const action = (key, label, onPick, disabled = false) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", role: "menuitem", className: "dshvm-menu-item", disabled, onClick: onPick, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: label }) }, key);
   const set2 = (field, value) => {
-    void Promise.resolve(scope.set(field, value)).finally(() => {
-      if (field === "mode") {
+    void Promise.resolve(scope.set(field, value)).then((ok) => {
+      if (ok !== false && (field === "mode" || field === "autoSend")) {
         try {
           window.dispatchEvent(new Event("dshvm-settings-changed"));
         } catch {
