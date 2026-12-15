@@ -591,7 +591,7 @@ function SecretField({
           if (e.key === 'Enter') commit()
         }}
       />
-      {saved && !configOnly ? (
+      {saved && (!configOnly || note === 'saved') ? (
         <button
           type="button"
           onClick={clear}
@@ -721,9 +721,9 @@ function PresetKeyField({
       }
     })()
   }
-  // 配置文件层已有 key 时，清掉面板层不会改变实际使用的 key（配置仍生效）→ 不给「清除」
-  // 这种无效果按钮；状态直接显示「已配（配置文件）」，避免面板层/配置层来源混淆。
-  const canClearPanelKey = saved && !fromConfig
+  // 配置文件层已有 key 时：初始只显示「已配（配置文件）」、不显示无效果的「清除」；
+  // 用户刚在本面板覆盖保存（note==='saved'）后仍允许清除该覆盖，回到配置文件 key。
+  const canClearPanelKey = saved && (!fromConfig || note === 'saved')
   return (
     <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', width: '100%' }}>
       <input
