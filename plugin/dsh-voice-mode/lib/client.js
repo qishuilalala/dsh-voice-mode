@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "319a858";
+globalThis.__DSHVM_BUILD_TAG__ = "3539cae";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -4991,7 +4991,7 @@ function SecretField({
         }
       }
     ),
-    saved && !configOnly ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    saved && (!configOnly || note === "saved") ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "button",
       {
         type: "button",
@@ -5097,7 +5097,7 @@ function PresetKeyField({
       }
     })();
   };
-  const canClearPanelKey = saved && !fromConfig;
+  const canClearPanelKey = saved && (!fromConfig || note === "saved");
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap", width: "100%" }, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "input",
