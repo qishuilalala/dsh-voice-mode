@@ -1,6 +1,6 @@
 # 2026-12-15 发布面与设置链路对抗性复核
 
-> 基线：`dsh-voice-mode v0.7.54`（tag `v0.7.54`，发布主提交 `315dc66`）；审查后修复提交 `319a858` + `6c7efd5` + `3539cae` + `64d3d45`（未发版）。
+> 基线：`dsh-voice-mode v0.7.54`（tag `v0.7.54`，发布主提交 `315dc66`）；审查后修复提交 `319a858` + `6c7efd5` + `3539cae` + `64d3d45`，并随 **`v0.7.55`** 发布（2026-12-15；发布主提交 `5a3dbdf`，tag `v0.7.55` → `705d5f7`，npm `latest=0.7.55`）。
 > 环境：dsh `0.3.0-rc.1`（本机 Web profile）、Node 24.24.0、Chromium 真实页面；未做真机声学验收。
 > 结论：**发布面/设置链路 6 组问题已修并实证；剩余 Important 为反代安全边界与 `/focus` 首次加载竞态，另有 2 项运行时线索待复现。**
 
@@ -46,6 +46,6 @@
 
 - 全量：`npm test` → **123/123 文件通过**（129.9s；`host-fixes` 3.73s）。
 - 门禁：`typecheck`、`check:build-tag`、`check:lib-drift`、`check:doc-anchors`（DRIFT 0/0、无法判定 110/110）、`check:release-sync`、`check:engines`、`check:root-manifest` 全部 exit 0。
-- CI：`64d3d45` 上 CI 4/4 jobs success、Plugin Security Scan success。
+- 发布（v0.7.55）：tag 推送触发 Release 工作流 2m15s 成功（全部门禁 + `pnpm test` + `check:lib-drift` + OIDC publish + Release）；npm `0.7.55` 的 `gitHead=705d5f7`、`_npmUser=GitHub Actions`（OIDC）、tarball sha512 与 `dist.integrity` 一致、23 文件、两份产物 BUILD_TAG 均为 `705d5f7`；CI 4/4 与 Plugin Security Scan success；`gh release view v0.7.55` 正文与 CHANGELOG 0.7.55 段一致。
 - 实机（Chromium，1280×720）：待生效提示/快捷键/自动发送/交互模式/工具提示音对照、配置层密钥显示与清除按钮数量、设置卡头部摘要；测试后设置恢复原值（`autoSend=true`、`mode=hold`、`shortcut=Ctrl+Shift+V`、`toolBeep=false`）。
 - 未做：真机麦克风/扬声器听感、Electron 桌面实际安装、浅色主题、L4 真实 LLM 闭环、跨平台。
