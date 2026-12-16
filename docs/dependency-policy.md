@@ -7,7 +7,7 @@
 | 类别 | 清单 | 合并门槛 |
 |---|---|---|
 | **开发工具及宿主类型** | `typescript`、`esbuild`、`playwright-core`、`@types/*` 与 `@deepseek-ai/dsh-*` 宿主类型包。Cordis 也有宿主对等依赖声明。 | 核对类型矩阵、单测与全新安装。构建工具升级后检查产物差异。 |
-| **运行时依赖** | `sherpa-onnx@1.13.6`、`sherpa-onnx-node@1.13.6`、`@deepseek-ai/schemastery@3.19.0`（锁文件解析版本）。 | 大版本升级需核对调用接口。原生推理依赖成对验证，覆盖实际模型、安装形态和目标平台。 |
+| **运行时依赖** | `sherpa-onnx@2.0.4`、`sherpa-onnx-node@2.0.4`、`@deepseek-ai/schemastery@3.20.0`（锁文件解析版本）。 | 大版本升级需核对调用接口。原生推理依赖成对验证，覆盖实际模型、安装形态和目标平台。 |
 | **内联依赖** | `msedge-tts@2.1.1` 打入 `lib/msedge-tts.cjs`，本地包 `@voice-mode/core@0.1.0` 打入插件产物。两者在 `devDependencies` 声明。 | 重建并核对入库产物、随包许可证和变更所涉及的真实服务或共享逻辑回归。 |
 
 ## 重建内联依赖
@@ -35,6 +35,13 @@
   结论：升级并配对到同一版本 `sherpa-onnx@2.0.3` + `sherpa-onnx-node@2.0.3`（此前 `sherpa-onnx` 用 caret、
   node addon 用精确版本，易出现两个不同小版本并存的错配）。教训：本仓**已具备**真模型回归手段，
   「真模型回归不可行」的说法不成立，后续运行时 major 一律先跑该闸再定。
+- 2026-12-16（日常维护，CI / 运行时 / 开发依赖）：
+  - PR #84（`ai-plugin-scanner-action` 1.2.821 → 1.2.824）属 CI 动作依赖，全绿即合并。
+  - PR #85（`sherpa-onnx` / `sherpa-onnx-node` 2.0.3 → 2.0.4）为运行时 patch：先跑真实模型离线闸
+    （`node test/offline-gates.mjs`，**10/10**：TTS 10.1s、冷首包 6.7s、5s 定稿 5.8s、准确率 100%），无行为退化后合并。
+  - PR #86（maintenance 组：`cordis` 4.1.0 → 4.2.0 与 `cosmokit` 1.10.0、`schemastery` 3.19.0 → 3.20.0、
+    `@types/node` 26.6.11 → 26.6.12、`playwright-core` 1.65.2 → 1.66.0）：client 产物内联了 cordis/cosmokit
+    与 schemastery，`check:lib-drift` 如期变红（首次在依赖 PR 上触发）；补 `chore(lib)` 重建两份入库产物提交后全绿合并。
 
 ## 兼容性矩阵的位置
 

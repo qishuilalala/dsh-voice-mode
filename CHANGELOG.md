@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### 维护
+
+- **依赖例行维护（2026-12-16，Dependabot）**：`sherpa-onnx` / `sherpa-onnx-node` 配对 2.0.3 → 2.0.4（真实模型离线闸 10/10 通过后合并：TTS 10.1s、冷首包 6.7s、5s 定稿 5.8s、准确率 100%）；`@deepseek-ai/cordis` 4.1.0 → 4.2.0（`cosmokit` 1.10.0）、`@deepseek-ai/schemastery` 3.19.0 → 3.20.0、`@types/node` 26.6.11 → 26.6.12、`playwright-core` 1.65.2 → 1.66.0（浏览器侧产物内联的 cordis/cosmokit 与 schemastery 同步重建并提交 `lib/`）；`hashgraph-online/ai-plugin-scanner-action` 1.2.821 → 1.2.824。全部门禁与 123 个测试文件通过。
+
 ## [0.7.55] - 2026-12-15
 
 ### 修复
