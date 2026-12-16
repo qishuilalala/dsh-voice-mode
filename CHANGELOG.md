@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### 兼容
+
+- **覆盖 dsh `0.3.0-rc.3`**（2026-12-16 上游 latest/next 通道）：Node 要求不变（`^24.22.3 || >=26.13.1`），cordis peer 由 `~4.2.0` 上调为 **`~4.2.1`** → 类型映射新增 `0.3.0-rc.3 → 4.2.1`（保留旧映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck（cordis 4.2.1）、隔离核心 runtime 冒烟（Node 24.24.0，端口 3186）全绿。现行集保持 11 版（0.3 线 `rc.2` → `rc.3` 轮换）、历史全集 33→**34 版**、核心冒烟 30→**31**；CI typecheck 矩阵与 `check-anchors` 默认集同步。实证见 `docs/compat-contract.md` §39。
+
 ### 维护
 
 - **依赖例行维护（2026-12-16，Dependabot）**：`sherpa-onnx` / `sherpa-onnx-node` 配对 2.0.3 → 2.0.4（真实模型离线闸 10/10 通过后合并：TTS 10.1s、冷首包 6.7s、5s 定稿 5.8s、准确率 100%）；`@deepseek-ai/cordis` 4.1.0 → 4.2.0（`cosmokit` 1.10.0）、`@deepseek-ai/schemastery` 3.19.0 → 3.20.0、`@types/node` 26.6.11 → 26.6.12、`playwright-core` 1.65.2 → 1.66.0（浏览器侧产物内联的 cordis/cosmokit 与 schemastery 同步重建并提交 `lib/`）；`hashgraph-online/ai-plugin-scanner-action` 1.2.821 → 1.2.824。全部门禁与 123 个测试文件通过。
