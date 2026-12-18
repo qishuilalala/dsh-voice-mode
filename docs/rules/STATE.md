@@ -5,7 +5,7 @@
 ## 当前版本与发布状态
 
 - 最新正式版为 `v0.7.55`（2026-12-15；发布主提交 `5a3dbdf`，tag `v0.7.55` 指向 lib 提交 `705d5f7`；npm `latest=0.7.55`（gitHead `705d5f7`）、GitHub Release 已生成）。该版为**修复 + 治理**：设置生效时机与待生效提示对齐（`mode`/`autoSend`/快捷键即时生效、镜像订阅刷新）、缺 Key 提示生命周期与配置层密钥来源文案、发布门补到 tag 发布路径（双产物标签 + `check:lib-drift`）、`host-fixes` 加速；无兼容矩阵/依赖/engines 变更。上一正式版为 `v0.7.54`（Issue #83 修复 + 0.3.0-rc.2 兼容，矩阵 11/33/30）。
-- 兼容上界推进到 dsh **`0.3.0-rc.4`**：现行矩阵 11/35/32（默认 11 版、历史全集 35 版、核心冒烟 32）；四层实证见[兼容契约 §40](../compat-contract.md)（§39 为 0.3.0-rc.3、§38 为 0.3.0-rc.2）。
+- 兼容上界推进到 dsh **`0.3.0-rc.4`**：现行矩阵 12/35/32（默认 12 版＝0.3 线 latest `rc.3` 与 next `rc.4` 同钉、历史全集 35 版、核心冒烟 32）；四层实证见[兼容契约 §40](../compat-contract.md)（§39 为 0.3.0-rc.3、§38 为 0.3.0-rc.2）。
 - 构建使用 [vendor](../../plugin/dsh-voice-mode/vendor) 内锁定的 `@voice-mode/core@0.1.0` 压缩包，`lib/` 产物与源码分提交。
 - 依赖维护（2026-12-16，Dependabot 合并，无版本发布）：`sherpa-onnx` / `sherpa-onnx-node` 2.0.4（真实模型离线闸 10/10）、`@deepseek-ai/cordis` 4.2.0、`@deepseek-ai/schemastery` 3.20.0、`playwright-core` 1.66.0、`@types/node` 26.6.12；`lib/` 随内联依赖重建（main `b10c0e0`）。
 
