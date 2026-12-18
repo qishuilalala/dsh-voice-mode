@@ -2,17 +2,17 @@
 
 > 使用口径：本文按日期和版本记录真实回归结果，不代表未测宿主或硬件自动通过。当前包声明 `>=0.1.1-rc.2 <0.4.0-0`；现行发布状态见[首页](../README.md)。历史小节中的类型、端点和行号按其记录时点解读。
 
-## 现行验证集与跨平台矩阵（2026-12-16）
+## 现行验证集与跨平台矩阵（2026-12-18）
 
-默认验证集取 **engines.dsh 下界 + 当前已验证上界 + 每条小版本线最新已验证版本 + 上游当前 latest/next** 去重。当前下界为 `0.1.1-rc.2`、已验证上界为 `0.3.0-rc.3`（registry 当前 `latest=0.3.0-rc.3`、`next=0.3.0-rc.3`、`alpha=0.3.0-alpha.1`）。
+默认验证集取 **engines.dsh 下界 + 当前已验证上界 + 每条小版本线最新已验证版本 + 上游当前 latest/next** 去重。当前下界为 `0.1.1-rc.2`、已验证上界为 `0.3.0-rc.4`（registry 当前 `latest=0.3.0-rc.3`、`next=0.3.0-rc.4`、`alpha=0.3.0-alpha.1`）。
 
-默认 11 版：`0.1.1-rc.2`、`0.1.2-rc.1`、`0.1.5-rc.3`、`0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.5`、`0.2.3-alpha.4`、`0.3.0-rc.3`（以 `scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS` 为单一真源，`scripts/check-anchors.mjs` 默认目标与 `.github/workflows/ci.yml` 类型矩阵同步对齐）。每版检查 9 个 `dsh.client.inject` 锚点和 host/client 双端类型；其中 10 个核心做隔离 runtime 冒烟（`0.1.2-rc.1` 历史未入核心冒烟，如实保留边界；`0.3.0-rc.3` 需 Node 24 运行宿主）。历史全集共 **34 版**锚点/双端类型 + **31 个核心**隔离冒烟；每日上游版本巡检由 `.github/workflows/dsh-version-check.yml` 自动比对。
+默认 11 版：`0.1.1-rc.2`、`0.1.2-rc.1`、`0.1.5-rc.3`、`0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.5`、`0.2.3-alpha.4`、`0.3.0-rc.4`（以 `scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS` 为单一真源，`scripts/check-anchors.mjs` 默认目标与 `.github/workflows/ci.yml` 类型矩阵同步对齐）。每版检查 9 个 `dsh.client.inject` 锚点和 host/client 双端类型；其中 10 个核心做隔离 runtime 冒烟（`0.1.2-rc.1` 历史未入核心冒烟，如实保留边界；`0.3.0-rc.4` 需 Node 24 运行宿主）。历史全集共 **35 版**锚点/双端类型 + **32 个核心**隔离冒烟；每日上游版本巡检由 `.github/workflows/dsh-version-check.yml` 自动比对。
 
 ### 运行时、架构与客户端兼容边界
 
 | 维度 | 支持范围与机制 | 降级与已知边界 |
 | --- | --- | --- |
-| **dsh 宿主版本** | `>=0.1.1-rc.2 <0.4.0-0`（现行 11 版 CI 类型矩阵与锚点守卫，历史 34 版归档） | `≤0.1.6` 走 `ctx.settings.register`；`≥0.1.7` 走 `$DSH_HOME/voice-mode.settings.json` 覆盖层与 `/voice-mode/settings`，热切换行为一致；`<0.4.0-0` 防止未验证 0.4 线预发布被自动放行（0.3.x 宿主自身要求 Node 24+） |
+| **dsh 宿主版本** | `>=0.1.1-rc.2 <0.4.0-0`（现行 11 版 CI 类型矩阵与锚点守卫，历史 35 版归档） | `≤0.1.6` 走 `ctx.settings.register`；`≥0.1.7` 走 `$DSH_HOME/voice-mode.settings.json` 覆盖层与 `/voice-mode/settings`，热切换行为一致；`<0.4.0-0` 防止未验证 0.4 线预发布被自动放行（0.3.x 宿主自身要求 Node 24+） |
 | **Node.js 运行时** | `>=18.0.0`（CI 实测 Node 18 / 22 安装与导入，发布环境 Node 24；仓库单测直引 `.ts` 需 Node ≥22.18） | 官方 Electron 桌面端内运行本地 `kokoro` 时自动探测系统 `PATH` 或 `DSHVM_NODE` 上的独立 Node ≥18 子进程；未安装独立 Node 时返回 `kokoro_needs_node` 可操作提示 |
 | **操作系统与 CPU 架构** | WASM 识别（zipformer2 + Silero VAD + SenseVoice）与纯 WASM 本地 `vits` 跨平台通用；原生 `kokoro`（`sherpa-onnx-node`）预编译覆盖 macOS `arm64/x64`、Linux `x64/arm64`（glibc）、Windows `x64/ia32` | `sherpa-onnx-node` 仅在选择 `kokoro` 时按需动态加载：Windows `arm64` 或 Linux `musl` 等无预编译原生插件的平台不会拖崩 `vits` 或在线引擎 |
 | **桌面端与浏览器** | DSH 官方桌面端（Electron）、Chrome / Edge 103+、Firefox 100+、Safari 16+（要求安全上下文 `localhost` / `HTTPS` / `dsh-app://`） | 采集优先 `AudioWorklet`、自动回退 `ScriptProcessor` 并按实际采样率重采样；Safari/耳机无原生 `echoCancellation` 时自动启用 `NlmsAec` 并在 `detect` 档回落朗读期手动打断；macOS 兼容 `ctrl+click` 右键防误触；触屏粗指针自动展示旁侧 `⋯` 快捷菜单 |
@@ -21,10 +21,10 @@
 
 ```bash
 bash scripts/verify-dual.sh --list          # 当前默认 11 版集合
-bash scripts/verify-dual.sh --list --full   # 34 版历史全集
+bash scripts/verify-dual.sh --list --full   # 35 版历史全集
 bash scripts/ensure-core.sh 0.2.2-rc.5      # 准备指定版本隔离核心
 bash scripts/verify-dual.sh 0.2.2-rc.5      # 复验指定版本（锚点 + 双端类型 + 隔离冒烟）
-bash scripts/verify-dual.sh --full          # 34 版锚点/双端类型 + 31 核心冒烟
+bash scripts/verify-dual.sh --full          # 35 版锚点/双端类型 + 32 核心冒烟
 bash scripts/typecheck-dual.sh 0.2.2-rc.5   # 仅复验该版 host/client 类型
 ```
 
@@ -1053,4 +1053,20 @@ class AgentDefaultModelConfig extends Service {
 | L4 真 LLM 闭环 | ⏸ 未在本版本单独跑（`npm run verify:l4` 走引擎直连，与宿主版本无关） |
 
 - **矩阵**：现行集保持 11 版（0.3 线 `rc.2` → `rc.3` 轮换，符合「每条线最新已验证版」）；历史全集 33 → **34 版**、核心冒烟 30 → **31**。CI typecheck 矩阵与 `check-anchors` 默认集同步。对外「已验证至」更新为 **0.3.0-rc.3**。
+- **兼容声明**：`engines.dsh` 不变（`<0.4.0-0` 已覆盖 rc 版）；本轮无产品代码/依赖清单变更，**不发版**（最新正式版仍为 v0.7.55）。
+
+## 40. 0.3.0-rc.4 复核（2026-12-18，0.3 线 next 通道 rc 续版）
+
+- **发现途径**：每日上游巡检发现 `next` 由 `0.3.0-rc.3` 前进到 **`0.3.0-rc.4`**（2026-12-17 13:03 UTC 发布＝21:03 CST；`latest` 仍为 `0.3.0-rc.3`，`alpha` 仍为 `0.3.0-alpha.1`）；`check-dsh-version.sh --check` 报未覆盖。
+- **依赖面**：Node 要求不变（`^24.22.3 || >=26.13.1`）；四个宿主类型包的 cordis peer 仍为 **`~4.2.1`**、`@deepseek-ai/schemastery` 仍为 `~3.20.1`；聚合包 `@deepseek-ai/dsh` 解包内容除版本字符串外与 rc.3 逐文件一致（diff 空）。类型映射复用 `0.3.0-rc.4 → 4.2.1`（保留旧映射）。
+- **四层结果**：
+
+| 层 | 0.3.0-rc.4 |
+|---|---|
+| L1 锚点 | ✅ 8 项存在 + 1 项已登记例外（`dsh-client-ui-settings-plugins` 该线仍停发） |
+| L2 双 typecheck（host + client，cordis 4.2.1） | ✅ 全绿 |
+| L3 runtime 冒烟（隔离核心 `/tmp/dshcore/dsh-0-3-0-rc-4`，Node 24.24.0，端口 3186） | ✅ 全绿（host 三端点 200、mic 中英、恰好一个 mic、右键菜单 11 项、设置卡/i18n/迁移/热切换/400/403、console 0 error） |
+| L4 真 LLM 闭环 | ⏸ 未在本版本单独跑（`npm run verify:l4` 走引擎直连，与宿主版本无关） |
+
+- **矩阵**：现行集保持 11 版（0.3 线 `rc.3` → `rc.4` 轮换，符合「每条线最新已验证版」）；历史全集 34 → **35 版**、核心冒烟 31 → **32**。CI typecheck 矩阵与 `check-anchors` 默认集同步。对外「已验证至」更新为 **0.3.0-rc.4**。
 - **兼容声明**：`engines.dsh` 不变（`<0.4.0-0` 已覆盖 rc 版）；本轮无产品代码/依赖清单变更，**不发版**（最新正式版仍为 v0.7.55）。
