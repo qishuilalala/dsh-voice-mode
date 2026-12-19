@@ -31,10 +31,11 @@ if [ "\${FAIL_STAGE:-}" = '${stage}' ]; then exit 7; fi
   const current = run(['--list']).output.split('\n')
   const full = run(['--list', '--full']).output.split('\n')
   assert.equal(full.length, 35, '历史全集不得丢失')
-  assert.equal(current.length, 12)
+  assert.equal(current.length, 11)
   const latestPerLine = new Map(full.map(v => [v.split('-')[0], v]))
-  // latest/next 分叉时两者同钉现行集：full.at(-1) 为 next（线内最新），另含当前 latest 标签 0.3.0-rc.3（2026-12-18 实测）。
-  assert.deepEqual(new Set(current), new Set([full[0], full.at(-1), ...latestPerLine.values(), '0.2.2-rc.1', '0.3.0-rc.3']), '端点、各线最新、latest 与 next 均须保留')
+  // 现行集 = 端点 + 各线最新（含 0.3 线 rc.4）+ 0.2.2-rc.1；2026-12-19 latest 升到 rc.4 后，
+  // 12-18 为 latest/next 分叉临时同钉的 rc.3 按契约回收到历史全集。
+  assert.deepEqual(new Set(current), new Set([full[0], full.at(-1), ...latestPerLine.values(), '0.2.2-rc.1']), '端点、各线最新均须保留')
   const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
   assert.deepEqual(ci.match(/run: bash scripts\/typecheck-dual.sh (.+)/)[1].split(' '), current)
   assert.equal(ci.match(/name: Typecheck matrix \((.+)\)/)[1], current.join(' / '))
@@ -42,11 +43,11 @@ if [ "\${FAIL_STAGE:-}" = '${stage}' ]; then exit 7; fi
   const defaultTargetsMatch = anchorsSrc.match(/const DEFAULT_TARGETS = \[([\s\S]*?)\]/)
   assert.ok(defaultTargetsMatch, 'check-anchors.mjs 应声明 DEFAULT_TARGETS')
   const defaultTargets = [...defaultTargetsMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1])
-  assert.deepEqual(defaultTargets, current, 'check-anchors.mjs 默认检查集必须与现行 12 版完全一致')
+  assert.deepEqual(defaultTargets, current, 'check-anchors.mjs 默认检查集必须与现行 11 版完全一致')
   const defaults = run()
   assert.equal(defaults.calls[0], 'anchors ' + current.join(' '))
   assert.equal(defaults.calls[1], 'types ' + current.join(' ') + ' hmr=0')
-  assert.equal(defaults.calls.filter(c => c.startsWith('runtime ')).length, 11)
+  assert.equal(defaults.calls.filter(c => c.startsWith('runtime ')).length, 10)
   assert.match(defaults.calls[2], /dsh-0-1-1-rc-2.*3135 hmr=1$/)
   assert.equal(run(['--full']).calls.filter(c => c.startsWith('runtime ')).length, 32)
   const historical = run(['0.1.5-rc.2', '0.1.5-rc.2'], { DSHVM_CORE_ROOT: '/tmp/custom cores', DSHVM_SMOKE_PORT: '4200' })
