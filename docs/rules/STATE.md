@@ -4,7 +4,7 @@
 
 ## 当前版本与发布状态
 
-- 最新正式版为 `v0.7.56`（2026-12-22；发布主提交/标签待发布后回填；npm `latest=0.7.56` 发布后核对）。该版为**新增**：英文流式识别模型选项（Issue #88：`streamingAsrModel` 默认 `zh` / 可选 `en` Kroko；1.5s 定稿尾垫、按「下次识别」安全切换；设置/README/NOTICE/ADR-0017 同步），并收录 0.3.0-rc.3/rc.4 兼容矩阵与 12-16 依赖维护。上一正式版为 `v0.7.55`（修复 + 治理）。
+- 最新正式版为 `v0.7.56`（2026-12-22；发布主提交 `e504b8e`，tag `v0.7.56` 指向 lib 提交 `b520cbe`；npm `latest=0.7.56`（gitHead `b520cbe`）、GitHub Release 已生成）。该版为**新增**：英文流式识别模型选项（Issue #88：`streamingAsrModel` 默认 `zh` / 可选 `en` Kroko；1.5s 定稿尾垫、按「下次识别」安全切换；设置/README/NOTICE/ADR-0017 同步），并收录 0.3.0-rc.3/rc.4 兼容矩阵与 12-16 依赖维护。上一正式版为 `v0.7.55`（修复 + 治理）。
 - 兼容上界推进到 dsh **`0.3.0-rc.4`**：现行矩阵 11/35/32（默认 11 版＝各线最新含 0.3 线 `rc.4`；历史全集 35 版、核心冒烟 32；2026-12-19 `latest` 由 rc.3 升到 rc.4 后从 12 版回收，见[兼容契约 §41](../compat-contract.md)）；rc.4 四层实证见[兼容契约 §40](../compat-contract.md)（§39 为 0.3.0-rc.3、§38 为 0.3.0-rc.2）。
 - 构建使用 [vendor](../../plugin/dsh-voice-mode/vendor) 内锁定的 `@voice-mode/core@0.1.0` 压缩包，`lib/` 产物与源码分提交。
 - 依赖维护（2026-12-16，Dependabot 合并，无版本发布）：`sherpa-onnx` / `sherpa-onnx-node` 2.0.4（真实模型离线闸 10/10）、`@deepseek-ai/cordis` 4.2.0、`@deepseek-ai/schemastery` 3.20.0、`playwright-core` 1.66.0、`@types/node` 26.6.12；`lib/` 随内联依赖重建（main `b10c0e0`）。
