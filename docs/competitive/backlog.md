@@ -85,7 +85,7 @@
 | 注册 MCP `voice_*` 工具 | Ready | 1-2 天 | `index.ts` 的 `export const inject`（`['webServer','settings','sessions']`，按符号定位；原写 `:121` 是 VOICE_SPOKEN_SECTION 声明，`:88` 是 `return 'unknown'`，以及 2026-10-21 前快照的 `:130`，均已漂移）+ `systemPrompt`（HEAD 无此字段，仅 `index.ts` 的 `system-prompt/assemble` 回调，需先加）——2026-10-21 R15-J 改按**符号锚**重锚 | 需 peer 实证 tools/jobs/agents 可达性 |
 | 设置卡 CardForm draft/validate 模式 | Ready | 150 行 | `settings-form.tsx:128`（历史时点） `function NumberField`（draft/commit/红框校验样板 `:143-193`；全文件 **1206 行**——PR #16 后 +19，原「1187 行」为重写前的旧值）+ `settings-form.tsx:357`（历史时点） SelectField / `:332` VoiceSelect（同类 draft 样板可仿）；旧 `250-330`/全文件 1240 行两处旧值均已漂移 | 无需求牵引推迟 |
 | 全局并发闸门 + AbortSignal 队列 | Ready | 80 行 | `index.ts:653`（历史时点） `export function apply`（与上一行同指同一入口；原写 `:88` 是 `return 'unknown'`，已漂移） | 无需求牵引推迟（与 tts-queue epoch 协同） |
-| `@deepseek-ai/dsh-llm` 运行时 API 接入（62 导出） | Ready | 1-2 天 | `index.ts:20` `import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'`（当前**仅 type-only**，无 runtime 导入）+ `index.ts:489-538` `export const Config`（原写 `:480-489` 跨 Config interface 尾与 schema 头） | 需先实测 62 导出挑有用的 |
+| `@deepseek-ai/dsh-llm` 运行时 API 接入（62 导出） | Ready | 1-2 天 | `index.ts:20` `import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'`（当前**仅 type-only**，无 runtime 导入）+ `index.ts:693-747` `export const Config`（原写 `:480-489` 跨 Config interface 尾与 schema 头） | 需先实测 62 导出挑有用的 |
 | 批 4 第二步：Edge `<mstts:express-as>` 注入 | 未实施 | 1-2 天 | ADR-0007「落地顺序」第 2 步 | 待用户需要时启动（msedge-tts 2.0.7 无 `style`，需 fork 或自拼 SSML） |
 | batch 4 I2：LLM prompt 注入 emotion 使用指引 | 未实施 | 待定 | `src/prompts.ts` 的 `spokenPrompt`（原名 `VOICE_SPOKEN_PROMPT`）+ host inject `systemPrompt` | 需先扩 host inject 加 systemPrompt |
 | batch 5 Q4：hold 1500ms 时长调整 | 未实施 | 待定 | hold 窗口 | 留批 6 真机观测，按真机数据调整 |
@@ -118,6 +118,6 @@
 - **4 缺口测试已全补**：`zh-60s.wav` fixture（批 7N `b0e45fe`）/ `backchannel-yield` 守卫（批 7N `ee4312b`）/ `yieldMs` wiring E2E（批 7N `58f6d77`）/ `preview-error-classify`（批 7O `cbcdd61`）+ `settings-load` zod strip（批 7O `390f292`）。
 - **Q1**：旧 settings 持久化文件含已砍键时 zod strip 行为——批 7O 已补 `test/settings-load.test.mjs` 自动化断言；生产环境亲跑仍待用户实测。
 - **P3 登记（批 7P，只登记不实现）**：
-  - host 侧 VAD 重放脚本（待真机 fixture；锚点 `src/asr-host.ts:666-669` 与 detect 区块 `src/asr-host.ts:852-853`（`vad.acceptWaveform` → `isSpeech = vad.isDetected()`）——原写 `:613-617`/`:752-764` 已漂移；scripts/analyze-fixture.mjs）。
+  - host 侧 VAD 重放脚本（待真机 fixture；锚点 `src/asr-host.ts:782-785` 与 detect 区块 `src/asr-host.ts:971-972`（`vad.acceptWaveform` → `isSpeech = vad.isDetected()`）——原写 `:613-617`/`:752-764` 已漂移；scripts/analyze-fixture.mjs）。
   - ADR-0006 二级标定（待真机样本；`docs/findings/2026-09-14-fixture-verdict.md` 现仅单设备样本，需更多设备）。
   - fixture-recorder 单测 vs 书面豁免二选一（C；锚点 `src/fixture-recorder.ts`）。

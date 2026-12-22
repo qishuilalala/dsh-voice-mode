@@ -89,11 +89,12 @@ DSH 语音双工插件：进入语音模式 → 流式识别入草稿 → 静音
 | autoSend | true | 定稿后自动发送（关=只填输入框不发送） |
 | composerShortcut | Alt+Enter | 光标在输入框时切语音模式的快捷键；留空=禁用；不插入换行 |
 | spokenFormat | true | 朗读前把 Markdown/代码块等转成口语化文本 |
+| streamingAsrModel | zh | Issue #88：流式识别模型（实时字幕/唤醒/让位/流式回退定稿）——`zh` 中文默认（zipformer2-zh-int8）/ `en` 英文 Kroko（约 71MB，固定 revision，CC-BY-SA 署名见 NOTICE）；只影响流式阶段，SenseVoice 仍 auto；下次识别生效，旧段/在途定稿结束前不切 |
 | senseVoice | true | 是否启用 SenseVoice 定稿通道（关则只用流式 zipformer） |
 | wakeWord | '' | 唤醒词（留空关闭，只在 toggle 模式下使用） |
 | toolBeep | false | 工具调用提示音（AI 调工具时轻响，避免误以为卡住） |
 
-**生效时机四档**（Issue #15 批 6）：① 即时（引擎/音色/语速/口语化提示词/模型镜像）② 下次识别（定稿重译/ITN）③ 下一段话（silenceMs 端点）④ 下次进入语音模式（其余，含上表大部分）。设置卡片顶部显示「已保存未生效」项及当前生效值（与运行态 boot 快照比对）。**自动发送附加等待固定 1200ms**（批 5，与 silenceMs 解耦——调低断句阈值不再压缩发送窗）。
+**生效时机四档**（Issue #15 批 6）：① 即时（引擎/音色/语速/口语化提示词/模型镜像）② 下次识别（流式识别模型/定稿重译/ITN）③ 下一段话（silenceMs 端点）④ 下次进入语音模式（其余，含上表大部分）。设置卡片顶部显示「已保存未生效」项及当前生效值（与运行态 boot 快照比对）。**自动发送附加等待固定 1200ms**（批 5，与 silenceMs 解耦——调低断句阈值不再压缩发送窗）。
 
 ## 诊断
 

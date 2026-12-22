@@ -48,7 +48,7 @@ pnpm run check:doc-anchors  # 校验全仓 Markdown 代码锚点与基线一致
 ## 延伸阅读
 
 - **核心约束与设置实现**：[CONTEXT.md](../CONTEXT.md)
-- **架构决策（ADR 0001–0015）**：[docs/adr/README.md](adr/README.md)
+- **架构决策（ADR 0001–0017）**：[docs/adr/README.md](adr/README.md)
 - **宿主与跨平台兼容契约**：[docs/compat-contract.md](compat-contract.md)
 - **测试分层与真机验收清单**：[docs/qa/TEST-SYSTEM.md](qa/TEST-SYSTEM.md)、[docs/qa/must-verify-manually.md](qa/must-verify-manually.md)
 - **早期批次账本与历史计划归档**：[docs/rules/archive/STATE-until-2026-11-12.md](rules/archive/STATE-until-2026-11-12.md)、[docs/archive/README.md](archive/README.md)

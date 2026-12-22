@@ -48,7 +48,7 @@ pnpm run build
 dsh plugin --profile web add .
 ```
 
-Restart the DSH host process after installing or updating the bundle. On first entry into voice mode, the plugin lazily downloads the local recognition models (~160 MB streaming model + optional ~228 MB SenseVoice model, with `.part` resume and live progress in the status bar; users in mainland China can set `modelHost` to `https://hf-mirror.com`, or pre-download via `npm run prefetch` inside the package directory).
+Restart the DSH host process after installing or updating the bundle. On first entry into voice mode, the plugin lazily downloads the local recognition models (~160 MB Chinese streaming model; the English streaming option adds ~71 MB; optional ~228 MB SenseVoice model; with `.part` resume and live progress in the status bar; users in mainland China can set `modelHost` to `https://hf-mirror.com`, or pre-download via `npm run prefetch` inside the package directory).
 
 ---
 
@@ -76,7 +76,7 @@ Restart the DSH host process after installing or updating the bundle. On first e
 
 ![Redesigned 4-tab Settings Panel](https://raw.githubusercontent.com/qishuilalala/dsh-voice-mode/HEAD/plugin/dsh-voice-mode/assets/settings-panel.png)
 
-### Settings Reference (36 Keys)
+### Settings Reference (37 Keys)
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -103,6 +103,7 @@ Restart the DSH host process after installing or updating the bundle. On first e
 | `spokenFormat` | `true` | Inject a spoken-style prompt ("short natural sentences, no Markdown formatting") into active voice-mode replies only; **applies live** |
 | `senseVoice` | `true` | Re-transcribe finalized segments with SenseVoice for punctuation and ITN (disabling saves ~228 MB of model downloads and uses streaming zipformer only) |
 | `senseITN` | `true` | SenseVoice inverse text normalization (normalizes spoken numbers, dates, and currencies) |
+| `streamingAsrModel` | `zh` | Streaming recognition model for live captions, wake word, backchannel yielding, and the streaming fallback final: `zh` Chinese (default, current zipformer2 Chinese model) / `en` English (Kroko English model, ~71 MB; captions update about every 1.3 s). Does not change SenseVoice finalization (still auto-detects language); for mixed Chinese/English speech choose your primary language; **applies on next recognition** |
 | `openaiPreset` | empty (manual) | Built-in online TTS preset: `siliconflow-cosyvoice2` / `siliconflow-fish` / `openrouter-openai` / `openai-official` / `groq-playai` / `selfhosted-kokoro` / `selfhosted-vllm` (or `custom`); **applies live** |
 | `openaiBaseUrl` | empty (preset/config) | Online TTS base URL override (priority: settings panel > preset > bundle config); **applies live** |
 | `openaiModel` | empty (preset/config) | Online TTS model override (same priority as `openaiBaseUrl`); **applies live** |
@@ -117,7 +118,7 @@ Restart the DSH host process after installing or updating the bundle. On first e
 | `bargeInSalvage` | `true` | Barge-in speech salvage: merges 250 ms pre-onset audio from the playback ring buffer into the new ASR segment so initial words are preserved |
 | `llmCorrect` | `false` | Optional pre-send LLM pass to fix homophones/typos/punctuation using the host's configured model (falls back to raw transcript on error or timeout) |
 
-**Four effect-timing tiers**: ① **Immediate** (shortcuts, interaction mode, read-aloud scope, auto-send, caption/status-bar toggles, TTS engine/preset/keys/voice/rate, replacement rules, spoken-format prompt, model mirror) ② **Next recognition** (SenseVoice finalization, ITN) ③ **Next utterance** (silence threshold) ④ **Next voice-mode entry** (barge-in sensitivity/mode, echo gate, auto-resume, wake word, tool beep, caption dimensions, yielding/salvage, LLM correction, idle timeout). Pending changes display a banner at the top of the settings card showing their **current effective values**.
+**Four effect-timing tiers**: ① **Immediate** (shortcuts, interaction mode, read-aloud scope, auto-send, caption/status-bar toggles, TTS engine/preset/keys/voice/rate, replacement rules, spoken-format prompt, model mirror) ② **Next recognition** (streaming recognition model, SenseVoice finalization, ITN) ③ **Next utterance** (silence threshold) ④ **Next voice-mode entry** (barge-in sensitivity/mode, echo gate, auto-resume, wake word, tool beep, caption dimensions, yielding/salvage, LLM correction, idle timeout). Pending changes display a banner at the top of the settings card showing their **current effective values**.
 
 ### Local Voices & Common Edge Voices
 
@@ -255,7 +256,7 @@ The plugin declares only a `prepack` script (used when packaging from source); i
 
 - In Voice Mode, select **Copy diagnostics** in the status bar above the chat input. To show the bar, use **Settings → Voice Mode → Display & interaction**. The snapshot includes a build hash, runtime state, selected settings, and any available stage timings. It contains no audio or transcript text. The plugin sends no telemetry.
 - API keys are stored host-only (`0600`) and never returned to browsers; third-party notices for bundled code are listed in [THIRD_PARTY_NOTICES.md](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/THIRD_PARTY_NOTICES.md), and vulnerability reporting is documented in [SECURITY.md](https://github.com/qishuilalala/dsh-voice-mode/blob/main/SECURITY.md).
-- Downloaded speech models from the [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) ecosystem remain under their upstream model licenses (not covered by this package's MIT license).
+- Downloaded speech models from the [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) ecosystem remain under their upstream model licenses (not covered by this package's MIT license); attribution and license notes for runtime-downloaded models are in [NOTICE](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/NOTICE).
 
 ---
 
@@ -265,6 +266,7 @@ The plugin declares only a `prepack` script (used when packaging from source); i
 | --- | --- |
 | Clicking mic shows permission denied | Allow microphone access in the browser address bar (or iOS Settings → Safari → Microphone); non-loopback origins require `HTTPS` |
 | Model download is slow or stalls | Downloads resume automatically via `.part` files; in mainland China set `modelHost` to `https://hf-mirror.com` in Settings → Advanced |
+| Live captions show Chinese for English speech | In Settings → Voice mode → Advanced → Streaming recognition model, select `English` (downloads ~71 MB once; applies on next recognition). Final text is still auto-detected by SenseVoice; no need to change it |
 | Unsure how to trigger push-to-talk | From idle, **hold the mic button directly**; for keyboard push-to-talk, enter voice mode first and hold **`Ctrl` (bottom-left `⌃ Control` on macOS, not `⌘ Command`)** for ≥220 ms until the status bar shows recording |
 | Default Edge TTS has no audio | Edge relies on Microsoft's online service; switch to offline local `vits` / `kokoro` or a configured online preset in Settings → Read-aloud (`0.7.23` and earlier are deprecated due to an upstream handshake change — upgrade to latest) |
 | Desktop Kokoro asks for Node.js | Install Node.js `>=18` on system `PATH` (or set `DSHVM_NODE`) and restart the desktop app, or switch to `vits` / `edge` |

@@ -33,7 +33,7 @@
 
 在任意 DeepSeek Harness 会话中，点击输入框旁的麦克风按钮即可进行语音对话：
 
-- **边说边出字** —— 宿主端本地流式识别（`zipformer2` 流式 + `SenseVoice` 整段标点与数字规范化），无需额外配置语音识别 API Key；默认停顿约 1.5 秒断句写入草稿，再安静约 1.2 秒自动发送（也可关闭自动发送仅作听写）。
+- **边说边出字** —— 宿主端本地流式识别（`zipformer2` 流式 + `SenseVoice` 整段标点与数字规范化），无需额外配置语音识别 API Key；流式模型可选中文（默认）或 English（Issue #88），英文语音的实时字幕不再显示中文乱码；默认停顿约 1.5 秒断句写入草稿，再安静约 1.2 秒自动发送（也可关闭自动发送仅作听写）。
 - **按句朗读与字幕** —— 模型回复生成过程中按句合成播放，支持 4 档字号、3 档宽度的实时字幕浮层与最近 8 句回看；代码块自动跳过不念。
 - **随时打断与让位** —— 朗读期间开口说话可打断播放并保留刚说出的前半句（`bargeInSalvage`）；插话「嗯 / 对」等短应答词可自动暂停让位 1.5 秒后继续朗读（`backchannelYield`）；外放环境下可自动或手动切换为按住麦克风 / `Ctrl` 打断。
 - **三种交互模式与五类朗读引擎** —— 支持「持续聆听（`toggle`）」「按住说话（`hold`）」「说完就关（`once`）」；朗读支持默认的 `edge` 云端、本地离线的 `vits`（中文）/ `kokoro`（中英混读，103 音色），以及自备密钥的 `openai` 兼容接口与 `mimo`（小米 MiMo）。
@@ -61,7 +61,7 @@
 
 ## 快速开始
 
-首次进入语音模式会自动下载本地识别模型（约 160MB 流式模型 + 可选约 228MB SenseVoice 定稿模型，支持断点续传；中国大陆网络可在设置中将模型镜像设为 `https://hf-mirror.com`）。宿主自身的对话大模型仍需按常规配置。
+首次进入语音模式会自动下载本地识别模型（约 160MB 中文流式模型；选英文流式模型时另需约 71MB；可选约 228MB SenseVoice 定稿模型；支持断点续传；中国大陆网络可在设置中将模型镜像设为 `https://hf-mirror.com`）。宿主自身的对话大模型仍需按常规配置。
 
 ```sh
 dsh plugin --profile web add dsh-voice-mode
@@ -92,11 +92,11 @@ dsh plugin --profile web add dsh-voice-mode
 | ≤ 0.1.5 | 设置 → Plugins → 插件配置 → 语音模式 | dsh 官方设置存储 |
 | ≥ 0.1.6-alpha | 左侧 **Plugins** → 已安装的 `dsh-voice-mode` → 详情页「语音模式」卡片 | 0.1.6：官方设置存储；0.1.7+：插件覆盖层文件 `$DSH_HOME/voice-mode.settings.json`（权限 `0600`） |
 
-设置面板分为四个标签页：① **语音输入**（交互模式、唤醒词、自动发送、打断方式与灵敏度、静音停顿、快捷键录制）② **朗读**（朗读范围、引擎选择、在线预设与独立 API Key、音色试听、语速、「测试朗读」）③ **显示与交互**（字幕字号/宽度、状态条、切回自动恢复、工具提示音、空闲超时）④ **高级**（SenseVoice 定稿、数字规范化、口语化提示词、让位窗口、打断语音抢救、大模型纠错、纠错词表、模型镜像与缓存管理）。
+设置面板分为四个标签页：① **语音输入**（交互模式、唤醒词、自动发送、打断方式与灵敏度、静音停顿、快捷键录制）② **朗读**（朗读范围、引擎选择、在线预设与独立 API Key、音色试听、语速、「测试朗读」）③ **显示与交互**（字幕字号/宽度、状态条、切回自动恢复、工具提示音、空闲超时）④ **高级**（流式识别模型、SenseVoice 定稿、数字规范化、口语化提示词、让位窗口、打断语音抢救、大模型纠错、纠错词表、模型镜像与缓存管理）。
 
-**生效时机分四档**：① 即时生效（快捷键、交互模式、朗读范围、自动发送、字幕与状态条开关、朗读引擎/预设/音色/语速、纠错词表、口语化提示词、模型镜像）② 下次识别生效（SenseVoice 定稿重译、逆文本归一化）③ 下一段话生效（静音判定时长）④ 下次进入语音模式生效（其余声学门控、唤醒词、字号宽度与空闲超时等）。设置面板顶部会提示「已保存但尚未生效」的项及其**当前生效值**。
+**生效时机分四档**：① 即时生效（快捷键、交互模式、朗读范围、自动发送、字幕与状态条开关、朗读引擎/预设/音色/语速、纠错词表、口语化提示词、模型镜像）② 下次识别生效（流式识别模型、SenseVoice 定稿重译、逆文本归一化）③ 下一段话生效（静音判定时长）④ 下次进入语音模式生效（其余声学门控、唤醒词、字号宽度与空闲超时等）。设置面板顶部会提示「已保存但尚未生效」的项及其**当前生效值**。
 
-完整 **36 项设置键说明表**、在线 TTS YAML 示例与 HTTP 路由定义见 [插件详细文档（中文）](plugin/dsh-voice-mode/README.md) 与 [English Documentation](plugin/dsh-voice-mode/README.en.md)。
+完整 **37 项设置键说明表**、在线 TTS YAML 示例与 HTTP 路由定义见 [插件详细文档（中文）](plugin/dsh-voice-mode/README.md) 与 [English Documentation](plugin/dsh-voice-mode/README.en.md)。
 
 ---
 
@@ -145,6 +145,7 @@ flowchart LR
 | 点击麦克风无反应，状态条红字报错 | 浏览器未授予麦克风权限，或通过非 HTTPS 的局域网 IP 访问（浏览器要求 `localhost` 或 HTTPS 安全上下文才开放麦克风） |
 | 按住说话不知道按哪个键（尤其是 Mac） | 可直接用鼠标/触屏**按住麦克风按钮**说话；若用键盘，请先点麦克风进入语音模式，再**长按左/右 `⌃ Control` 键**（Mac 上不是 `⌘ Command`）说话、松开发送 |
 | 状态条卡在「正在加载模型… x%」 | 首次使用需下载识别模型；中国大陆网络可在设置「高级 → 模型镜像」中选 `https://hf-mirror.com`，或在插件目录运行 `npm run prefetch` 预下载 |
+| 英文语音的实时字幕显示中文乱码 | 在设置「高级 → 流式识别模型」选择 `English`（首次需下载约 71MB 英文模型，下次识别生效）；定稿文本不受影响，仍由 SenseVoice 自动识别语言 |
 | 默认 Edge 朗读无声或提示暂不可用 | Edge 朗读依赖微软在线接口与外网连通；可在设置「朗读」页点击「测试朗读」查看具体原因，或一键切换到离线本地引擎 `VITS` / `Kokoro` 及已配密钥的在线预设 |
 | 桌面端（Electron）选择本地 Kokoro 提示需要 Node.js | Electron 内置 V8 限制了 `sherpa-onnx-node` 原生外部缓冲区，插件会自动调用系统 `PATH` 上的独立 `Node.js ≥ 18`（也可通过环境变量 `DSHVM_NODE` 指定路径）；未装独立 Node 时可改用 `Edge` 或本地 `VITS` |
 | 扬声器外放时容易误打断或打不断 | 默认 `detect` 会在检测不到浏览器回声消除时将朗读期切为长按打断；仍受外放音量影响时，可将「打断方式」设为 `manual`（空闲正常说话，朗读期按住麦克风或 `Ctrl` 打断），或佩戴耳机 |
@@ -158,10 +159,10 @@ flowchart LR
 
 | 文档 | 内容 |
 | --- | --- |
-| [插件完整文档（中文）](plugin/dsh-voice-mode/README.md) | 全量 36 项设置表、在线预设与本地模型配置、API 路由、权限与数据流声明、开发说明 |
+| [插件完整文档（中文）](plugin/dsh-voice-mode/README.md) | 全量 37 项设置表、在线预设与本地模型配置、API 路由、权限与数据流声明、开发说明 |
 | [English Documentation](plugin/dsh-voice-mode/README.en.md) | Full user, configuration, privacy, and developer guide in English |
 | [兼容契约](docs/compat-contract.md) | 已验证 `dsh` 版本矩阵、操作系统/架构/浏览器支持情况与未覆盖说明 |
-| [文档总索引](docs/README.md) | 架构决策（ADR 0001–0015）、路线图、测试体系与历史归档入口 |
+| [文档总索引](docs/README.md) | 架构决策（ADR 0001–0017）、路线图、测试体系与历史归档入口 |
 | [CHANGELOG.md](CHANGELOG.md) | 各版本变更记录 |
 | [贡献指南](CONTRIBUTING.md) | 源码构建、自动化检查、问题报告与发布检查 |
 | [SECURITY.md](SECURITY.md) | 安全策略、数据边界与私密漏洞报告方式 |
@@ -171,7 +172,7 @@ flowchart LR
 ## 参与贡献、许可证与致谢
 
 - **贡献指南与行为准则**：提交 Issue 或 Pull Request 前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)，架构背景见 [CONTEXT.md](CONTEXT.md) 与 [docs/adr/](docs/adr/README.md)。
-- **开源许可**：[MIT License](LICENSE)（第三方内联依赖声明见 [THIRD_PARTY_NOTICES.md](plugin/dsh-voice-mode/THIRD_PARTY_NOTICES.md)，首次运行时按需下载的语音模型遵循其各自上游许可证）。
+- **开源许可**：[MIT License](LICENSE)（第三方内联依赖声明见 [THIRD_PARTY_NOTICES.md](plugin/dsh-voice-mode/THIRD_PARTY_NOTICES.md)，首次运行时按需下载的语音模型遵循其各自上游许可证；模型署名见 [NOTICE](plugin/dsh-voice-mode/NOTICE)）。
 - **致谢**：
   - 早期上游项目：[haoku123/dsh-voice](https://github.com/haoku123/dsh-voice)
   - 核心语音组件：[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0，本地流式 ASR / SenseVoice / VITS / Kokoro 推理）、[msedge-tts](https://github.com/Migushthe2nd/MsEdgeTTS)（Edge 在线合成）

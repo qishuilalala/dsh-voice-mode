@@ -5,3 +5,26 @@ This package includes software derived from dsh-voice
 (https://github.com/haoku123/dsh-voice), Copyright (c) 2026 haoku123,
 licensed under the MIT License. The derived portions were substantially
 modified and extended for DeepSeek Harness (dsh) integration.
+
+Runtime-downloaded speech models
+--------------------------------
+This package does not bundle model weights. When voice mode is used, the
+following models are downloaded on demand from their upstream repositories
+and verified by SHA-256.
+
+- Chinese streaming ASR (default): csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30,
+  Apache-2.0 (as marked on its Hugging Face model card).
+- English streaming ASR (streamingAsrModel=en): csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06,
+  converted from Banafo/Kroko-ASR. Banafo describes its community models as CC-BY-SA;
+  its model card does not state a version (LICENSE file was empty when checked on 2026-12-22;
+  see https://huggingface.co/Banafo/Kroko-ASR and the CC-BY-SA 4.0 text at
+  https://creativecommons.org/licenses/by-sa/4.0/). The unmodified weights are downloaded at
+  runtime and are not included in this MIT-licensed package.
+  Attribution: Banafo / Kroko ASR (https://huggingface.co/Banafo/Kroko-ASR) and
+  csukuangfj (https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06).
+- SenseVoice finalizer (optional): FunAudioLLM/SenseVoiceSmall, FunASR model license v1.1
+  (https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE), via csukuangfj's conversion.
+
+Other runtime-downloaded models (Silero VAD and local TTS models) remain under
+their respective upstream licenses. The MIT license of this package does not
+cover external model weights.

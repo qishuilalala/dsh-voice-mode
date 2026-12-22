@@ -15,6 +15,7 @@ test/sense-worker.test.mjs
 test/detect-route.test.mjs
 test/verify-client.mjs
 test/asr-host-rebuild.test.mjs
+test/asr-streaming-model.test.mjs
 test/barge-in-manual.test.mjs
 test/barge-in-detect-behavior.test.mjs
 test/sense-lang.test.mjs

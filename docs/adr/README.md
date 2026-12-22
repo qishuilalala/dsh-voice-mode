@@ -22,6 +22,7 @@
 | [0014](0014-voice-direction-2026-11.md) | 语音演进方向收敛（聚焦可靠性与多引擎朗读扩展） | 已接受 |
 | [0015](0015-asr-replacements-stopgap.md) | 识别后纠错替换表（`asrReplacements` 文本后处理方案） | 已接受 |
 | [0016](0016-client-replay-cache.md) | 客户端重播缓存（「重播上一句」本地内存回放） | 已接受 |
+| [0017](0017-streaming-asr-model.md) | 流式识别模型按语言选择（`streamingAsrModel`，默认中文 / 可选英文 Kroko） | 已接受（尚未发布） |
 
 ## 格式约定
 
