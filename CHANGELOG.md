@@ -7,13 +7,15 @@
 
 ## [Unreleased]
 
+## [0.7.56] - 2026-12-22
+
 ### 新增
 
-- **英文流式识别模型选项（Issue #88）**：新增 `streamingAsrModel`（默认 `zh`，可选 `en`），英文模式使用 Kroko 英文流式模型（固定 revision + SHA-256，约 71MB），实时字幕/唤醒词/让位与 SenseVoice 关闭时的回退定稿不再输出中文乱码；SenseVoice 定稿仍自动识别语言。英文模型定稿尾垫 1.5s（中文保持 0.5s），模型切换按「下次识别」生效，且新模型就绪失败时保留旧 recognizer、不释放正在使用的 recognizer；`modelStatus`/`retryModel`/`warmup` 跟随当前模型，`prefetch` 同步追加英文模型（全量预取多 71MB）。设置文案/中英文 README/CONTEXT/`NOTICE` 与测试同步；Kroko 许可版本未标明为已知待确认项（详见 ADR-0017 与 2026-12-22 findings）。**尚未发布**；上线前需真实麦克风/口音验收与许可确认。
+- **英文流式识别模型选项（Issue #88）**：新增 `streamingAsrModel`（默认 `zh`，可选 `en`），英文模式使用 Kroko 英文流式模型（固定 revision + SHA-256，约 71MB），实时字幕/唤醒词/让位与 SenseVoice 关闭时的回退定稿不再输出中文乱码；SenseVoice 定稿仍自动识别语言。英文模型定稿尾垫 1.5s（中文保持 0.5s），模型切换按「下次识别」生效，且新模型就绪失败时保留旧 recognizer、不释放正在使用的 recognizer；`modelStatus`/`retryModel`/`warmup` 跟随当前模型，`prefetch` 同步追加英文模型（全量预取多 71MB）。设置文案/中英文 README/CONTEXT/`NOTICE` 与测试同步；Kroko 上游只标 CC-BY-SA（版本未标明，运行时下载未修改权重并已署名/附许可链接，详见 ADR-0017 与 2026-12-22 findings）；真实麦克风/口音验收仍需真机复核。
 
 ### 兼容
 
-- **矩阵回收（2026-12-19）**：上游 `latest` 由 `0.3.0-rc.3` 升到 `0.3.0-rc.4`（`next` 同为 rc.4）后，按契约「+ 上游当前 latest/next」去重，现行集由 12 版回收为 **11 版**（移除已被 rc.4 取代的 rc.3，仍保留在 35 版历史全集）；默认核心冒烟 11→**10**、历史核心 32 不变；`verify-dual.sh`、`check-anchors`、CI typecheck 矩阵、`verify-dual.test.mjs` 同步。无新版本/产品代码/依赖变更，**不发版**。见 `docs/compat-contract.md` §41。
+- **矩阵回收（2026-12-19）**：上游 `latest` 由 `0.3.0-rc.3` 升到 `0.3.0-rc.4`（`next` 同为 rc.4）后，按契约「+ 上游当前 latest/next」去重，现行集由 12 版回收为 **11 版**（移除已被 rc.4 取代的 rc.3，仍保留在 35 版历史全集）；默认核心冒烟 11→**10**、历史核心 32 不变；`verify-dual.sh`、`check:anchors`、CI typecheck 矩阵、`verify-dual.test.mjs` 同步。无新版本/产品代码/依赖变更，**不单独发版**（随本版 `0.7.56` 收录）。见 `docs/compat-contract.md` §41。
 
 - **覆盖 dsh `0.3.0-rc.4`**（2026-12-17 上游 next 通道；`latest` 仍为 `0.3.0-rc.3`）：Node 要求与 cordis 档位不变（`^24.22.3 || >=26.13.1`；四个宿主类型包 peer 仍 `~4.2.1`、schemastery `~3.20.1`）→ 类型映射新增 `0.3.0-rc.4 → 4.2.1`（保留旧映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck、隔离核心 runtime 冒烟（Node 24.24.0，端口 3186）全绿。当时因 0.3 线 latest=`0.3.0-rc.3` 与 next=`0.3.0-rc.4` 分叉，现行集扩为 **12 版**（同钉两者，默认核心 10→11；2026-12-19 rc.4 转 latest 后回收 11 版，见下条）、历史全集 34→**35 版**、核心冒烟 31→**32**；CI typecheck 矩阵与 `check-anchors` 默认集同步（12 项）。Issue #87（2026-12-18 上游巡检因 latest 未入 11 版现行集告警）随此修复关闭。实证见 `docs/compat-contract.md` §40。
 
@@ -21,7 +23,7 @@
 
 ### 维护
 
-- **依赖例行维护（2026-12-16，Dependabot）**：`sherpa-onnx` / `sherpa-onnx-node` 配对 2.0.3 → 2.0.4（真实模型离线闸 10/10 通过后合并：TTS 10.1s、冷首包 6.7s、5s 定稿 5.8s、准确率 100%）；`@deepseek-ai/cordis` 4.1.0 → 4.2.0（`cosmokit` 1.10.0）、`@deepseek-ai/schemastery` 3.19.0 → 3.20.0、`@types/node` 26.6.11 → 26.6.12、`playwright-core` 1.65.2 → 1.66.0（浏览器侧产物内联的 cordis/cosmokit 与 schemastery 同步重建并提交 `lib/`）；`hashgraph-online/ai-plugin-scanner-action` 1.2.821 → 1.2.824。全部门禁与 123 个测试文件通过。
+- **依赖例行维护（2026-12-16，Dependabot）**：`sherpa-onnx` / `sherpa-onnx-node` 配对 2.0.3 → 2.0.4（真实模型离线闸 10/10 通过后合并：TTS 10.1s、冷首包 6.7s、5s 定稿 5.8s、准确率 100%）；`@deepseek-ai/cordis` 4.1.0 → 4.2.0（`cosmokit` 1.10.0）、`@deepseek-ai/schemastery` 3.19.0 → 3.20.0、`@types/node` 26.6.11 → 26.6.12、`playwright-core` 1.65.2 → 1.66.0（浏览器侧产物内联的 cordis/cosmokit 与 schemastery 同步重建并提交 `lib/`）；`hashgraph-online/ai-plugin-scanner-action` 1.2.821 → 1.2.824。全部门禁与 123 个测试文件通过（随本版 `0.7.56` 收录）。
 
 ## [0.7.55] - 2026-12-15
 
