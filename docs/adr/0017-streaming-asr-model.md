@@ -22,7 +22,7 @@
 - 定稿尾垫按**段创建时的模型**固化：`zh` 0.5s、`en` 1.5s（Kroko 在 0.5s pad 下漏尾词，1.5s 才稳定；`zh` 对 pad 不敏感，避免给中文路径增加解码时间）。
 - 模型切换按「下次识别」生效：设置 getter 实时读值；`getRecognizer` 只在没有引用中的 feed（含 finalize 等待）、没有进行中段时释放旧 recognizer 并创建新 recognizer；否则继续用旧模型，待旧段/定稿结束后的下一次调用再切。引用计数覆盖 `getRecognizer` 返回值到 `feed` 结束（含 `finalizeP` 等待；`reset` 清空 finalizing 登记后仍由引用计数保护）；`getRecognizer` 用串行链避免并发 free/create。新模型先就绪再释放旧 recognizer，下载失败保留旧模型。模型权重按语言分别缓存，不自动清理；`modelStatus`/`retryModel`/`warmup` 跟随当前设置。
 - `scripts/prefetch.mjs` 加英文模型条目并锁 revision；`prefetch-pins` 守卫扩展为同时解析 `EN_MODEL_REPO/EN_MODEL_FILES`。
-- 许可：Kroko 为 Banafo 社区模型，上游只公开标注 CC-BY-SA，模型卡未写版本、`LICENSE` 文件为空；这是**许可版本未确认**的开放项，不隐藏。运行时只下载未修改权重、不随包分发；在 `NOTICE`/README 记录 Banafo 署名、转换仓库、CC-BY-SA 链接与未修改事实。自动生成的第三方包声明文件仍只由生成器管理 npm 内联包，不手改。
+- 许可：Kroko 为 Banafo 社区模型，上游只公开标注 CC-BY-SA，模型卡未写版本、`LICENSE` 文件为空；这是**许可版本未确认**的开放项，不隐藏。运行时只下载未修改权重、不随包分发；在 `NOTICE`/README 记录 Banafo 署名、转换仓库、CC-BY-SA 链接与未修改事实。自动生成的第三方包声明文件仍只由生成器管理 npm 内联包，不手改。**最终取舍（2026-12-22）**：在运行时下载、署名与许可链接齐全的前提下保留 Kroko 作为 `en` 默认；上游版本确认保留为发布前项，若维护者/法务要求确定版本，再按上表切到 Apache-2.0 的 en-2023-06-21。
 - 明确不做：自动检测/热切换、双语模型、`senseLanguage`/`recognitionLanguage` 语言锁、默认改英文、按 UI 语言推断、额外的模型选择器或配置层；英文 `okay`/连词词表扩展也不在本轮（避免默认中文行为变化，另立后续）。
 
 ## 后果

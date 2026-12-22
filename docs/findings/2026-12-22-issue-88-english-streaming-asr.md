@@ -63,6 +63,7 @@
 ## 5. 许可与供应链
 
 - Kroko 为 `csukuangfj` 转换的 Banafo/Kroko 社区模型；Banafo 卡称 CC-BY-SA、未写版本，LICENSE 为空。**若按 CC-BY-SA 4.0 文义**（版本未确认），未修改权重的运行时下载不触发 ShareAlike 到代码/输出；仍需署名与许可链接。已写入 `NOTICE`（含 Banafo 模型卡与 CC-BY-SA 4.0 链接；README 指向 NOTICE），明确 MIT 不覆盖权重、未修改、Banafo 与转换仓库来源。**版本未确认是发布前待办**。
+- 补充核查（2026-12-22）：Kroko 的引擎代码仓库 `kroko-ai/kroko-onnx` 为 Apache-2.0，但该许可不覆盖模型权重；若干独立社区文档（如 Red Panda Transcribe、AetherSDR）把 Kroko 社区模型标为 CC BY-SA 4.0，上游模型卡本身仍未写版本。**最终决策**：保留 Kroko 作为 `en` 默认（运行时下载、署名/链接齐全），把上游版本确认保留为发布前项；若要求确定许可，切到 Apache-2.0 的 en-2023-06-21（代价见上）。
 - en-2023-06-21 / en-2023-06-26 为 Apache-2.0；前者准确率/体积/cadence 实测见上；若许可必须确定，切换仅改 `config` 中的模型表。
 - 四文件固定 revision `572aaf4e…`；`models.ts` 的 `ensureModelFile` URL 构造支持 revision；`prefetch` 同步锁 revision 并加入 `prefetch-pins` 守卫；hf-mirror 对同一 revision 返回 206。
 - 双模型缓存：zh 167 + en 71 + SenseVoice 239 + VAD 2 ≈ 480MB；未自动清理旧流式模型。
