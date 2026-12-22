@@ -52,6 +52,21 @@ t('Kokoro 两档 revision 与 tts-local.ts 一致（上游换文件时不锁 rev
   }
 })
 
+t('英文流式模型 revision 在 prefetch 与 asr-host 两侧一致（Issue #88）', () => {
+  const prefetchRev = /const EN_ASR_REV = '([0-9a-f]{40})'/.exec(prefetch)?.[1]
+  const runtimeRev = /const EN_MODEL_REVISION = '([0-9a-f]{40})'/.exec(asrHost)?.[1]
+  assert.ok(prefetchRev, 'prefetch 缺固定 EN_ASR_REV')
+  assert.ok(runtimeRev, 'asr-host 缺固定 EN_MODEL_REVISION')
+  assert.equal(prefetchRev, runtimeRev, '英文流式模型 revision 两侧不一致（预下载与运行时验签必有一侧白下）')
+  const revMap = /const MODEL_REVS = \{([\s\S]*?)\n\}/.exec(prefetch)?.[1] ?? ''
+  assert.ok(
+    revMap.includes("'csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06': EN_ASR_REV"),
+    'prefetch 的 MODEL_REVS 未实际挂载英文 repo → revision（只改 EN_ASR_REV 仍会走 main）',
+  )
+  const enFiles = /const EN_MODEL_FILES: ModelFileSpec\[\] = \[([\s\S]*?)\]/.exec(asrHost)?.[1] ?? ''
+  assert.equal((enFiles.match(/revision: EN_MODEL_REVISION/g) ?? []).length, 4, 'EN_MODEL_FILES 四个文件必须全部锁 revision')
+})
+
 t('prefetch 的 Kokoro 下载 URL 与路径编码正确（不用 /main 且不把 "/" 编成 %2F）', () => {
   const kokoroBlock = prefetch.slice(prefetch.indexOf('Kokoro 中英朗读模型'))
   assert.ok(!kokoroBlock.includes(/\/tree\/main/.source), 'Kokoro 树枚举仍在请求 /tree/main')
@@ -96,9 +111,14 @@ t('文件 ↔ 摘要对应关系一致（防止两文件摘要互换后仍绿）
   const int8Main = /: \{ file: 'model\.int8\.onnx', revision: '[^']+', sha256: '([0-9a-f]{64})' \}/.exec(runtime)
   assert.ok(fp32Main, '运行时找不到 Kokoro fp32 主模型摘要')
   assert.ok(int8Main, '运行时找不到 Kokoro int8 主模型摘要')
+  const enBlock = /const EN_MODEL_FILES: ModelFileSpec\[\] = \[([\s\S]*?)\]/.exec(asrHost)?.[1] ?? ''
+  const enSpecific = [...enBlock.matchAll(/\{ file: '([^']+)',[^}]*sha256: '([0-9a-f]{64})'/g)]
+    .map(([, file, sha]) => [`csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/${file}`, sha])
+  assert.equal(enSpecific.length, 4, '英文流式模型清单解析异常（应为 4 个文件）')
   const REPO_SPECIFIC = new Map([
     ['csukuangfj/kokoro-multi-lang-v1_1/model.onnx', fp32Main[1]],
     ['csukuangfj/kokoro-int8-multi-lang-v1_1/model.int8.onnx', int8Main[1]],
+    ...enSpecific,
   ])
 
   const mismatched = []
@@ -150,6 +170,7 @@ t('prefetch 逐文件按 repo 精确比对（解析运行时 *_REPO 与 *_FILES�
     return m[1]
   }
   const modelRepo = repoConstOf(runtime, 'MODEL_REPO')
+  const enModelRepo = repoConstOf(runtime, 'EN_MODEL_REPO')
   const vadRepo = repoConstOf(runtime, 'VAD_REPO')
   const senseRepo = repoConstOf(runtime, 'SENSE_REPO')
   const kInt8 = repoConstOf(runtime, 'KOKORO_MODEL_DIR_INT8')
@@ -172,6 +193,7 @@ t('prefetch 逐文件按 repo 精确比对（解析运行时 *_REPO 与 *_FILES�
   // asr-host：三份清单（tokens.txt 各不相同，正是互换检测的关键）
   const asrSrc = read('../src/asr-host.ts')
   put(modelRepo, parseFiles('MODEL_FILES', asrSrc))
+  put(enModelRepo, parseFiles('EN_MODEL_FILES', asrSrc))
   put(vadRepo, parseFiles('VAD_FILES', asrSrc))
   put(senseRepo, parseFiles('SENSE_FILES', asrSrc))
   // tts-local：VITS 主清单 + Kokoro 两档（共享文件同时归属两个 repo）

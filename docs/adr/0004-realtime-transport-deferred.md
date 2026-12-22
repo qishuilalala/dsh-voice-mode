@@ -30,7 +30,7 @@
 |---|---|---|
 | `segmentEpoch` | `src/asr.ts:258`（历史时点快照） | 弃段/定稿后迟到的 partial 响应 |
 | `detectGeneration` | `src/asr.ts:289`（历史时点快照） | 重置后旧 vadOnly 响应推进 `detectSent` 水位 |
-| `resetGen` | `src/asr-host.ts:301` | 定稿期间会话被 reset，陈旧缓存写回 |
+| `resetGen` | `src/asr-host.ts:365` | 定稿期间会话被 reset，陈旧缓存写回 |
 | `turnGen` | `src/index.ts` 的 `turnGen`（声明 `const turnGen = new Map<string, number>()`）+ get/set + 迟到回合守卫；会话清理处 `turnGen.delete`（按符号定位，不钉行号） | 旧回合的 turn state 覆盖新回合 |
 | TTS `q.epoch` | `src/tts-queue.ts:286`（`SessionQueue` 接口；其 `epoch` 字段声明在 :290） | 打断后积压句子与孤儿泵继续广播 |
 
@@ -55,7 +55,7 @@
 保留的：`turnGen`（LLM 回合语义，与传输无关）、TTS `q.epoch`（打断语义，与传输无关）。其余计数器和水位也先保留；删除须逐项证明取消、重连与迟到结果的行为不回归，不能预先承诺数量。
 
 配套建议（同一次改动内）：
-- 上行 PCM 改 **int16**（当前 f32，`src/asr.ts:390`（历史时点快照） 与 `:1237` 的 Float32Array 构造 + `src/asr-host.ts:154-155`（pcmToSamples）Float32Array 解析；2026-10-21 前快照的 `src/asr.ts:232` 已漂移，本轮按现态行号刷新）——带宽减半，样本量化会变化，识别质量须实测
+- 上行 PCM 改 **int16**（当前 f32，`src/asr.ts:390`（历史时点快照） 与 `:1237` 的 Float32Array 构造 + `src/asr-host.ts:220-221`（pcmToSamples）Float32Array 解析；2026-10-21 前快照的 `src/asr.ts:232` 已漂移，本轮按现态行号刷新）——带宽减半，样本量化会变化，识别质量须实测
 - 下行 TTS 改二进制帧，去掉 base64
 
 ## 预期后果

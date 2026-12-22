@@ -1,12 +1,13 @@
 /**
  * zipformer2 流式 ASR（host 侧，sherpa-onnx Node WASM）。
  *
- * - 模型：csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30
- *   （encoder.int8.onnx ≈153.7MB / decoder.onnx / joiner.int8.onnx / tokens.txt）
+ * - 模型：默认中文 csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30
+ *   （encoder.int8.onnx ≈153.7MB / decoder.onnx / joiner.int8.onnx / tokens.txt）；
+ *   Issue #88 可选英文 Kroko（encoder.onnx / decoder.onnx / joiner.onnx / tokens.txt，锁 revision）。
  * - 懒下载：首次识别触发，断点续传（.part），上游失败自动换 host
  *   （huggingface.co <-> hf-mirror.com）。
  * - 流式协议：每「发声段」一个 OnlineStream；POST 增量 PCM（f32 LE 16k），
- *   host 记录已喂样本数只吃增量；final=1 时补 0.5s 尾垫并返回定稿文本。
+ *   host 记录已喂样本数只吃增量；final=1 时按本段模型补尾垫（zh 0.5s / en 1.5s）并返回定稿文本。
  * - 下载进度经 SSE `asr-progress` 广播，完成发 `asr-ready`（client 状态条用）。
  */
 import { statSync } from 'node:fs'
@@ -49,6 +50,9 @@ const { createOnlineRecognizer, createVad } = sherpa_onnx as unknown as {
 
 import { ensureModelFile, validateModelHost, HOST_PRIMARY, type ModelFileSpec } from './models.ts'
 
+/** 流式识别模型选项（Issue #88）：只影响实时字幕/唤醒词/让位判断与流式回退定稿；SenseVoice 仍固定 auto。 */
+export type StreamingAsrModel = 'zh' | 'en'
+
 /** 模型仓库与文件清单（SHA256 固定，供应链校验）。 */
 export const MODEL_REPO = 'csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30'
 const MODEL_FILES: ModelFileSpec[] = [
@@ -57,6 +61,58 @@ const MODEL_FILES: ModelFileSpec[] = [
   { file: 'joiner.int8.onnx', sha256: 'b34584dc6f561089e1d747fedebb3765f2caa72c927ef54d7ca55e5ae40a814b' },
   { file: 'tokens.txt', sha256: '6193c7ea1c96d0d9a1e9652789b40d13a8a913b434a5451e93158f5a09fd6652' },
 ]
+
+/**
+ * 英文流式模型（Issue #88）：Kroko 社区模型，英文专用。
+ * 上游许可为 CC-BY-SA（Banafo 模型卡；版本未在模型卡标明），署名见 NOTICE/README；
+ * 仅运行时按需下载，不随包分发权重。固定 revision 防止上游 main 替换同名文件。
+ */
+export const EN_MODEL_REPO = 'csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06'
+const EN_MODEL_REVISION = '572aaf4e2e0c603c3fc2a574d096e755a178faa1'
+const EN_MODEL_FILES: ModelFileSpec[] = [
+  { file: 'encoder.onnx', revision: EN_MODEL_REVISION, sha256: 'd4881c57449d581e0770fd53fa66c2fdc6cd167d92ece7c715e603defc96d9d4' },
+  { file: 'decoder.onnx', revision: EN_MODEL_REVISION, sha256: '455ba38466fce8d5a57e7db68a323b684079ca4d9e1dd93a740d9b2429aae3b1' },
+  { file: 'joiner.onnx', revision: EN_MODEL_REVISION, sha256: 'd406f616736350e2a7df3e39398b78eb2fc1a2ca6973a19d3853fa3227e25b52' },
+  { file: 'tokens.txt', revision: EN_MODEL_REVISION, sha256: '396dbeb5f4858875690716084f54e90d339679d0ba3e6b5b584f3d7589254d2d' },
+]
+
+interface StreamingModelSpec {
+  repo: string
+  files: ModelFileSpec[]
+  encoder: string
+  decoder: string
+  joiner: string
+  tokens: string
+  /** 定稿尾垫（秒）：Kroko 需 1.5s 才能 flush 尾词；中文模型 0.5s 现状保持不变。 */
+  finalizePadSec: number
+}
+
+/** 语言 → 流式模型规格。默认 zh；en 仅用于英文语音（中英混说请选主要语言）。 */
+const STREAMING_MODELS: Record<StreamingAsrModel, StreamingModelSpec> = {
+  zh: {
+    repo: MODEL_REPO,
+    files: MODEL_FILES,
+    encoder: 'encoder.int8.onnx',
+    decoder: 'decoder.onnx',
+    joiner: 'joiner.int8.onnx',
+    tokens: 'tokens.txt',
+    finalizePadSec: 0.5,
+  },
+  en: {
+    repo: EN_MODEL_REPO,
+    files: EN_MODEL_FILES,
+    encoder: 'encoder.onnx',
+    decoder: 'decoder.onnx',
+    joiner: 'joiner.onnx',
+    tokens: 'tokens.txt',
+    finalizePadSec: 1.5,
+  },
+}
+
+/** 规范化设置值：未知值回退 zh（保持默认/旧配置行为）。 */
+export function resolveStreamingAsrModel(raw: unknown): StreamingAsrModel {
+  return raw === 'en' ? 'en' : 'zh'
+}
 
 /** P2-1 Silero VAD 模型：官方 sherpa 文档下载源（csukuangfj/vad，~2MB）。 */
 export const VAD_REPO = 'csukuangfj/vad'
@@ -76,6 +132,8 @@ export interface AsrRuntimeOptions {
   cacheDir: string
   /** 模型上游 host getter（下载期读最新设置；为空用默认源）。 */
   modelHost: () => string
+  /** Issue #88：流式识别模型（getter 实时读设置；缺省 zh = 旧行为）。 */
+  streamingAsrModel?: () => StreamingAsrModel
   /** P4：SenseVoice 定稿重译开关（getter 实时读设置；false 时不下载/不创建模型）。 */
   senseVoice: () => boolean
   /** 断句静音阈值（getter 实时读设置，毫秒）：驱动端点 VAD 的 minSilenceDuration。 */
@@ -147,7 +205,7 @@ export interface ModelFileStatus {
   size: number
 }
 export interface ModelsStatus {
-  asr: { repo: string; ready: boolean; files: ModelFileStatus[]; failLatchMs: number }
+  asr: { repo: string; lang: StreamingAsrModel; ready: boolean; files: ModelFileStatus[]; failLatchMs: number }
   vad: { repo: string; ready: boolean; size: number; failLatchMs: number }
   sense: { repo: string; ready: boolean; size: number; failLatchMs: number; enabled: boolean }
   /** 正在下载的文件与百分比（最近一次 asr-progress 值）。 */
@@ -224,22 +282,26 @@ export function rmsOf(samples: Float32Array): number {
 }
 
 export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
-  const { cacheDir, modelHost, broadcast, senseVoice, silenceMs, senseITN, allowCustomHost, bargeInMode } = options
+  const { cacheDir, modelHost, streamingAsrModel, broadcast, senseVoice, silenceMs, senseITN, allowCustomHost, bargeInMode } = options
   /** 设置面板实时进度：记录最近一次 asr-progress（含 VAD/SenseVoice 下载）。 */
   let lastProgress: { file: string; percent: number } | null = null
   const localBroadcast = (event: string, payload: unknown): void => {
     if (event === 'asr-progress') lastProgress = payload as { file: string; percent: number }
     broadcast(event, payload)
   }
-  const repoDir = join(cacheDir, MODEL_REPO)
   const vadDir = join(cacheDir, VAD_REPO)
   const senseDir = join(cacheDir, SENSE_REPO)
   /** 规范化模型源（下载期读最新设置；非法值回退官方源；白名单由 models.ts 强制）。 */
   const normalizedModelHost = (): string => validateModelHost(modelHost(), allowCustomHost) ?? HOST_PRIMARY
+  /** 当前应使用的流式模型（getter 实时读设置；未知值回退 zh）。 */
+  const desiredStreamingModel = (): StreamingAsrModel => resolveStreamingAsrModel(streamingAsrModel?.() ?? 'zh')
+  const modelDir = (spec: StreamingModelSpec): string => join(cacheDir, spec.repo)
   /** 段对象（epoch = 客户端段身份）。 */
   interface Segment {
     stream: SherpaStream
     fed: number
+    /** 本段创建时所用流式模型的定稿尾垫（秒）；切模型后旧段仍用旧值。 */
+    padSec: number
     vad: SherpaVad | null
     /** P2-2：VAD 段完成后的待确认端点（仅语义需升档时存在）。 */
     pendingEndpoint: { at: number; confirmMs: number; textAtPending: string } | null
@@ -312,61 +374,110 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
    * 则返回 null，绝不新建（与 senseDisposed 相同的「完成前判序」思路）。
    */
   let recognizerDisposed = false
-  let modelsReady = false
-  let modelsLoading: Promise<boolean> | null = null
-  /** ASR 模型下载失败退避（与 vad/sense 一致）：源不可达时 60s 内不重试，
-   *  否则每拍 partial 都触发一轮下载尝试，增量识别被拉垮数百 ms。 */
-  let asrFailAt = 0
+  let recognizerModel: StreamingAsrModel | null = null
+  /** 识别器引用计数：feed（含 finalize 等待）与预热取到 recognizer 后持有；>0 时禁止切换/free。 */
+  let recognizerRefs = 0
+  /** 串行化 recognizer 获取/切换（含模型下载），避免并发调用各自 free/create。 */
+  let recognizerChain: Promise<void> = Promise.resolve()
+  /** 本 runtime 已通过 SHA256 校验的流式模型（切回旧模型免重复校验）。 */
+  const readyModels = new Set<StreamingAsrModel>()
+  /** 按模型的下载失败退避（与 vad/sense 一致：60s 内不重试）。 */
+  const failUntil = new Map<StreamingAsrModel, number>()
+  /** 串行化模型下载，避免并发 ensure 重复下载/进度混淆。 */
+  let modelLoadChain: Promise<void> = Promise.resolve()
 
-  const ensureModels = async (): Promise<boolean> => {
-    if (modelsReady) return true
-    // 下载失败退避：60s 内不重试（与 VAD/SenseVoice 语义一致；期间作 loading）。
-    if (Date.now() < asrFailAt) return false
-    if (!modelsLoading) {
-      modelsLoading = (async () => {
-        // 逐文件 ensure：已存在则校验 SHA256（篡改/损坏自愈重下），缺失则懒下载。
-        // 不能只查存在性就跳过——否则损坏模型绕过校验被 recognizer 加载后崩溃。
-        for (const f of MODEL_FILES) {
-          if (!(await ensureModelFile({ repo: MODEL_REPO, repoDir, spec: f, primaryHost: normalizedModelHost(), allowCustomHost, broadcast: localBroadcast, signal: dlAbort.signal }))) {
-            asrFailAt = Date.now() + 60000
-            broadcast('asr-error', { file: f.file })
-            return false
-          }
+  const ensureModels = (model: StreamingAsrModel): Promise<boolean> => {
+    const run = modelLoadChain.then(async (): Promise<boolean> => {
+      if (readyModels.has(model)) return true
+      if (Date.now() < (failUntil.get(model) ?? 0)) return false
+      const spec = STREAMING_MODELS[model]
+      const specDir = modelDir(spec)
+      // 逐文件 ensure：已存在则校验 SHA256（篡改/损坏自愈重下），缺失则懒下载。
+      // 不能只查存在性就跳过——否则损坏模型绕过校验被 recognizer 加载后崩溃。
+      for (const f of spec.files) {
+        if (!(await ensureModelFile({ repo: spec.repo, repoDir: specDir, spec: f, primaryHost: normalizedModelHost(), allowCustomHost, broadcast: localBroadcast, signal: dlAbort.signal }))) {
+          failUntil.set(model, Date.now() + 60000)
+          broadcast('asr-error', { file: f.file })
+          return false
         }
-        modelsReady = true
-        broadcast('asr-ready', {})
-        return true
-      })().finally(() => {
-        modelsLoading = null
-        lastProgress = null // I-13：成功/失败都清，否则设置面板永久显示「下载中 x%」遮蔽失败态
-      })
-    }
-    return modelsLoading
+      }
+      readyModels.add(model)
+      broadcast('asr-ready', { model })
+      return true
+    })
+    modelLoadChain = run.then(() => undefined, () => undefined)
+    return run.finally(() => {
+      lastProgress = null // I-13：成功/失败都清，否则设置面板永久显示「下载中 x%」遮蔽失败态
+    })
   }
 
-  const getRecognizer = async (): Promise<SherpaRecognizer | null> => {
-    // M-2：入口判序——dispose 之后不得再起 recognizer 初始化。
-    if (recognizerDisposed) return null
-    if (!(await ensureModels())) return null
-    // M-2：await 期间 dispose 可能已到达（ensureModels 首用要下 153MB encoder）——
-    // 此时新建的 recognizer 无人 free，判序拦下，绝不赋值回闭包。
-    if (recognizerDisposed) return null
-    if (recognizer) return recognizer
-    const t = (f: string): string => join(repoDir, f)
-    recognizer = createOnlineRecognizer({
-      modelConfig: {
-        transducer: {
-          encoder: t('encoder.int8.onnx'),
-          decoder: t('decoder.onnx'),
-          joiner: t('joiner.int8.onnx'),
+  /**
+   * 获取当前模型 recognizer，并加一引用（调用方必须 releaseRecognizer）。
+   * 切换模型只在没有任何引用/进行中段时发生（在途 finalize 的 feed 持有引用，覆盖 reset
+   * 清空 finalizing 登记的窗口）；否则继续用旧模型，待旧段/定稿结束后的下一次调用再切
+   * （I1：in-flight finalize 的旧 recognizer 引用不可被 free）。
+   */
+  const getRecognizer = (): Promise<SherpaRecognizer | null> => {
+    const run = recognizerChain.then(async (): Promise<SherpaRecognizer | null> => {
+      // M-2：入口判序——dispose 之后不得再起 recognizer 初始化。
+      if (recognizerDisposed) return null
+      const wanted = desiredStreamingModel()
+      if (recognizer && recognizerModel === wanted) {
+        recognizerRefs++
+        return recognizer
+      }
+      if (recognizer && (recognizerRefs > 0 || segments.size > 0)) {
+        recognizerRefs++
+        return recognizer
+      }
+      // 先确保新模型就绪，再释放旧 recognizer；新模型失败时保留旧模型继续服务
+      // （英文下载失败不应让已有中文识别一起失效）。
+      const old = recognizer
+      if (!(await ensureModels(wanted))) {
+        if (recognizerDisposed) return null
+        if (old) {
+          recognizerRefs++
+          return old
+        }
+        return null
+      }
+      // M-2：await 期间 dispose 可能已到达（首用下载窗口以秒计）——此时绝不新建。
+      if (recognizerDisposed) return null
+      if (old) {
+        try {
+          old.free()
+        } catch {
+          // ignore
+        }
+        recognizer = null
+        recognizerModel = null
+      }
+      const spec = STREAMING_MODELS[wanted]
+      const dir = modelDir(spec)
+      const created = createOnlineRecognizer({
+        modelConfig: {
+          transducer: {
+            encoder: join(dir, spec.encoder),
+            decoder: join(dir, spec.decoder),
+            joiner: join(dir, spec.joiner),
+          },
+          tokens: join(dir, spec.tokens),
+          numThreads: 4,
+          provider: 'cpu',
+          debug: 0,
         },
-        tokens: t('tokens.txt'),
-        numThreads: 4,
-        provider: 'cpu',
-        debug: 0,
-      },
+      })
+      recognizer = created
+      recognizerModel = wanted
+      recognizerRefs++
+      return created
     })
-    return recognizer
+    recognizerChain = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  const releaseRecognizer = (): void => {
+    if (recognizerRefs > 0) recognizerRefs--
   }
 
   // --- P2-1 Silero VAD：独立懒下载（失败仅降级端点提示，不阻塞 ASR）。 ---
@@ -584,6 +695,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     }
     const rec = await getRecognizer()
     if (!rec) return { text: '', loading: true }
+    try {
     if (recognizerDisposed) return { text: '' }
     // 预热 SenseVoice recognizer：说话早期即并行创建（228MB 加载 2-5s 阻塞事件循环，
     // 若拖到 final 同步等待会阻塞宿主响应 → 浏览器链路上游超时兜底 502）。
@@ -594,7 +706,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       // 预热 worker（模型下载 + worker 内 create）：阻塞在 worker 线程，主线程只等回执。
       void getSenseWorker().catch(() => {})
     }
-    return withSegLock(`${sessionId}\u0000${epoch}`, async () => {
+    return await withSegLock(`${sessionId}\u0000${epoch}`, async () => {
       if (recognizerDisposed) return { text: '' }
       // 幂等守卫：该 epoch 已定稿（客户端对瞬时失败的 final 重试 / 定稿后迟到 partial）→
       // 返回缓存文本、不重建流。
@@ -612,8 +724,12 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       }
       let seg = sessSegs.get(epoch)
       if (!seg) {
-        if (samples.length === 0 && final) return { text: '' }
-        seg = { stream: rec.createStream(), fed: 0, vad: null, pendingEndpoint: null, lastText: '', allSamples: [], lastActivity: Date.now(), freed: false }
+        if (samples.length === 0 && final) {
+          // 空 final 不应留下空会话 map：否则 `segments.size > 0` 会阻塞模型切换/回收。
+          if (sessSegs.size === 0) segments.delete(sessionId)
+          return { text: '' }
+        }
+        seg = { stream: rec.createStream(), fed: 0, padSec: STREAMING_MODELS[recognizerModel ?? 'zh'].finalizePadSec, vad: null, pendingEndpoint: null, lastText: '', allSamples: [], lastActivity: Date.now(), freed: false }
         sessSegs.set(epoch, seg)
       }
       seg.lastActivity = Date.now()
@@ -721,8 +837,8 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         let settled = seg.lastText
         try {
           if (!seg.freed && !recognizerDisposed) {
-            // 定稿：尾垫 0.5s 静音让尾部字 flush 出来。
-            const pad = new Float32Array(rec.config.featConfig.sampleRate / 2)
+            // 定稿：尾垫静音让尾部字 flush 出来（中文 0.5s；Kroko 1.5s，按本段模型固化）。
+            const pad = new Float32Array(Math.round(rec.config.featConfig.sampleRate * seg.padSec))
             seg.stream.acceptWaveform(rec.config.featConfig.sampleRate, pad)
             let n = 0
             while (!seg.freed && !recognizerDisposed && rec.isReady(seg.stream)) {
@@ -774,6 +890,9 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       finalizing.get(sessionId)!.set(epoch, finalizeP)
       return { text: await finalizeP }
     })
+    } finally {
+      releaseRecognizer()
+    }
   }
 
   // host 侧超时回收：无活动超 90s 的段（页面崩溃/断电/kill 后悬挂）清理，每 30s 扫一次。
@@ -911,6 +1030,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         // ignore
       }
       recognizer = null
+      recognizerModel = null
       for (const [, dv] of detectVads) {
         try {
           dv.free?.()
@@ -924,7 +1044,11 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     warmup: () => {
       // 非阻塞预热：host 启动即后台加载，把 ~5s 模型加载前移。
       // 逐项 fire-and-forget，任一项失败不影响其它；下载失败会走既有 60s 退避。
-      void getRecognizer().catch(() => undefined)
+      void getRecognizer()
+        .then((rec) => {
+          if (rec) releaseRecognizer()
+        })
+        .catch(() => undefined)
       void ensureVadModel().catch(() => undefined)
       if (senseVoice()) void getSenseWorker().catch(() => undefined)
     },
@@ -958,18 +1082,21 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     modelStatus: () => {
       // 同步快照（大小 stat 用已缓存信息：asr 文件逐个 stat 是异步——模型状态为诊断用途，损失精度可接受：
       // 改为同步收集已存在文件大小并异步顺带）。为接口简单，直接返回收集结果：
-      const asrFiles: ModelFileStatus[] = MODEL_FILES.map((n) => ({
+      const lang = desiredStreamingModel()
+      const spec = STREAMING_MODELS[lang]
+      const specDir = modelDir(spec)
+      const asrFiles: ModelFileStatus[] = spec.files.map((n) => ({
         name: n.file,
         exists: (() => {
           try {
-            return statSync(join(repoDir, n.file)).isFile()
+            return statSync(join(specDir, n.file)).isFile()
           } catch {
             return false
           }
         })(),
         size: (() => {
           try {
-            return statSync(join(repoDir, n.file)).size
+            return statSync(join(specDir, n.file)).size
           } catch {
             return 0
           }
@@ -1001,10 +1128,11 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         // ready 语义 = 文件可用（exists），而非进程内是否已实例化——
         // 重启后文件齐全却显示「未下载」会误导用户（体验修复）。
         asr: {
-          repo: MODEL_REPO,
+          repo: spec.repo,
+          lang,
           ready: asrFiles.every((f) => f.exists),
           files: asrFiles,
-          failLatchMs: Math.max(0, asrFailAt - Date.now()),
+          failLatchMs: Math.max(0, (failUntil.get(lang) ?? 0) - Date.now()),
         },
         vad: {
           repo: VAD_REPO,
@@ -1034,9 +1162,9 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         return !!(await ensureSenseModel())
       }
       // asr：已就绪则无需动作；未就绪则触发下载（模型下载失败时点重试补下）。
-      if (modelsReady) return true
-      asrFailAt = 0
-      return await ensureModels()
+      const model = desiredStreamingModel()
+      failUntil.delete(model)
+      return await ensureModels(model)
     },
   }
 }

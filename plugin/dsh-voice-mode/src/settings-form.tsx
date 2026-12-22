@@ -2131,7 +2131,7 @@ function Row({ name, desc, children }: { name: string; desc: string; children: R
 }
 
 /** Issue #15 批 6：「下次进入语音模式生效」的字段清单（§2.D 实测语义：其余字段或即时
- *  热生效——ttsEngine/kokoroModel/voice/rate，或懒重建——senseITN/senseVoice，或段级
+ *  热生效——ttsEngine/kokoroModel/voice/rate，或懒重建——streamingAsrModel/senseITN/senseVoice，或段级
  *  ——silenceMs，均不在此列）。
  *  R1 I-1：每个字段都必须有 fmt——裸 String() 回落会把内部值（0/1/2、detect、1）直出到
  *  中文界面（「交互模式（当前生效 toggle）」「字幕字号（当前生效 1）」）。fmt 一律映射到
@@ -2315,7 +2315,7 @@ function SegGroup({
 
 /** 模型状态载荷（/voice-mode/models/status 返回）。 */
 interface ModelsStatusPayload {
-  asr: { repo: string; ready: boolean; files: Array<{ name: string; exists: boolean; size: number }>; failLatchMs: number }
+  asr: { repo: string; lang?: 'zh' | 'en'; ready: boolean; files: Array<{ name: string; exists: boolean; size: number }>; failLatchMs: number }
   vad: { repo: string; ready: boolean; size: number; failLatchMs: number }
   sense: { repo: string; ready: boolean; size: number; failLatchMs: number; enabled: boolean }
   tts: {
@@ -2603,7 +2603,7 @@ function ModelStatusView(): React.ReactElement {
         )}
       </div>
       {mkRow(
-        tr('modelStreamingAsr'),
+        tr('modelStreamingAsr') + (st?.asr?.lang ? ` · ${tr(st.asr.lang === 'en' ? 'accentEnglish' : 'accentMandarin')}` : ''),
         { ready: !!st?.asr?.ready, size: st?.asr?.files?.reduce((a, f) => a + f.size, 0) ?? 0, failLatchMs: st?.asr?.failLatchMs ?? 0 },
         'asr',
         anyDownloading ? st.progress : null,
@@ -3193,6 +3193,17 @@ export function VoiceSettingsCard({
             {tab === 'advanced' ? (
               <div role="tabpanel" aria-label={tr('segAdvanced')}>
                 <GroupTitle first>{tr('secRecognition')}</GroupTitle>
+                <Row name="streamingAsrModel" desc={tr('descStreamingAsrModel')}>
+                  <SegGroup
+                    score={scope}
+                    field="streamingAsrModel"
+                    value={value.streamingAsrModel === 'en' ? 'en' : 'zh'}
+                    options={[
+                      { v: 'zh', label: tr('accentMandarin') },
+                      { v: 'en', label: tr('accentEnglish') },
+                    ]}
+                  />
+                </Row>
                 <Row name="senseVoice" desc={tr('descSenseVoice')}>
                   <CheckRow field="senseVoice" checked={value.senseVoice !== false} score={scope} />
                 </Row>

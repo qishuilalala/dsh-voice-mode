@@ -17,7 +17,7 @@
 
 | 目录 | 说明 |
 | --- | --- |
-| [adr/](adr/README.md) | 架构决策记录（ADR 0001–0015）：关键技术方案的背景、取舍与后果 |
+| [adr/](adr/README.md) | 架构决策记录（ADR 0001–0017）：关键技术方案的背景、取舍与后果 |
 | [plan/](plan/README.md) | 现行[产品路线图](plan/roadmap-2026-10.md)与[近期实施规划](plan/plan-2026-11.md) |
 | [qa/](qa/README.md) | 测试分层体系、离线基准门禁与真机验收清单 |
 | [findings/](findings/README.md) | 声学测量、运行时行为分析与真机录制结论 |

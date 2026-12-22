@@ -6,6 +6,7 @@ export declare const inject: string[]
 
 export type TtsEngineKind = 'edge' | 'vits' | 'kokoro' | 'openai' | 'mimo'
 export type KokoroModel = 'int8' | 'fp32'
+export type StreamingAsrModel = 'zh' | 'en'
 
 export interface AsrReplacement {
   from: string[]
@@ -61,6 +62,7 @@ export interface VoiceSettingsValue {
   shortcut: string
   composerShortcut: string
   spokenFormat: boolean
+  streamingAsrModel: StreamingAsrModel
   senseVoice: boolean
   wakeWord: string
   toolBeep: boolean
@@ -110,6 +112,7 @@ export interface Config {
   shortcut: string
   composerShortcut: string
   spokenFormat: boolean
+  streamingAsrModel: StreamingAsrModel
   senseVoice: boolean
   wakeWord: string
   toolBeep: boolean

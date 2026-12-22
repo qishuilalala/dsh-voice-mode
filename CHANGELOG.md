@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **英文流式识别模型选项（Issue #88）**：新增 `streamingAsrModel`（默认 `zh`，可选 `en`），英文模式使用 Kroko 英文流式模型（固定 revision + SHA-256，约 71MB），实时字幕/唤醒词/让位与 SenseVoice 关闭时的回退定稿不再输出中文乱码；SenseVoice 定稿仍自动识别语言。英文模型定稿尾垫 1.5s（中文保持 0.5s），模型切换按「下次识别」生效，且新模型就绪失败时保留旧 recognizer、不释放正在使用的 recognizer；`modelStatus`/`retryModel`/`warmup` 跟随当前模型，`prefetch` 同步追加英文模型（全量预取多 71MB）。设置文案/中英文 README/CONTEXT/`NOTICE` 与测试同步；Kroko 许可版本未标明为已知待确认项（详见 ADR-0017 与 2026-12-22 findings）。**尚未发布**；上线前需真实麦克风/口音验收与许可确认。
+
 ### 兼容
 
 - **矩阵回收（2026-12-19）**：上游 `latest` 由 `0.3.0-rc.3` 升到 `0.3.0-rc.4`（`next` 同为 rc.4）后，按契约「+ 上游当前 latest/next」去重，现行集由 12 版回收为 **11 版**（移除已被 rc.4 取代的 rc.3，仍保留在 35 版历史全集）；默认核心冒烟 11→**10**、历史核心 32 不变；`verify-dual.sh`、`check-anchors`、CI typecheck 矩阵、`verify-dual.test.mjs` 同步。无新版本/产品代码/依赖变更，**不发版**。见 `docs/compat-contract.md` §41。

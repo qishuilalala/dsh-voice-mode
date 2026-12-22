@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * dsh-voice-mode 模型预下载（prefetch）：安装后、首次使用前预热
- * ASR（zipformer2 ~160MB / VAD ~2MB / SenseVoice ~228MB）与本地 TTS
+ * ASR（zipformer2 中文 ~160MB + 英文 Kroko ~71MB / VAD ~2MB / SenseVoice ~228MB）与本地 TTS
  * （vits-zh-ll ~130MB / kokoro int8 ~109MB）模型缓存，全部带 SHA256 校验
  * （与运行时 src/asr-host.ts / src/tts-local.ts 清单一致）。
  *
@@ -20,6 +20,13 @@ const MODELS = {
     'decoder.onnx': '06522ad63cec0fdf6809f4e1db9bb4f7d710c34582e3b35db62ac60eccafac7e',
     'joiner.int8.onnx': 'b34584dc6f561089e1d747fedebb3765f2caa72c927ef54d7ca55e5ae40a814b',
     'tokens.txt': '6193c7ea1c96d0d9a1e9652789b40d13a8a913b434a5451e93158f5a09fd6652',
+  },
+  // Issue #88：英文流式模型（Kroko 社区模型；仅 en 选项使用；CC-BY-SA 署名见 NOTICE/README）
+  'csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06': {
+    'encoder.onnx': 'd4881c57449d581e0770fd53fa66c2fdc6cd167d92ece7c715e603defc96d9d4',
+    'decoder.onnx': '455ba38466fce8d5a57e7db68a323b684079ca4d9e1dd93a740d9b2429aae3b1',
+    'joiner.onnx': 'd406f616736350e2a7df3e39398b78eb2fc1a2ca6973a19d3853fa3227e25b52',
+    'tokens.txt': '396dbeb5f4858875690716084f54e90d339679d0ba3e6b5b584f3d7589254d2d',
   },
   // VAD（Silero 端点检测）
   'csukuangfj/vad': {
@@ -83,7 +90,11 @@ const KOKORO_REPOS = [
     sha: 'acc4adc175b9d9986106cd20060329673ad5a2e12ef3c557d2d3745b694f8b38',
   },
 ]
-const MODEL_REVS = Object.fromEntries(KOKORO_REPOS.map((k) => [k.repo, k.rev]))
+const EN_ASR_REV = '572aaf4e2e0c603c3fc2a574d096e755a178faa1'
+const MODEL_REVS = {
+  'csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06': EN_ASR_REV,
+  ...Object.fromEntries(KOKORO_REPOS.map((k) => [k.repo, k.rev])),
+}
 const encodeRelPath = (rel) => rel.split('/').map(encodeURIComponent).join('/')
 
 const defaultCacheDir = () =>

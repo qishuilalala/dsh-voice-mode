@@ -46,7 +46,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { rm } from 'node:fs/promises'
-import { createAsrRuntime, handleAsrRequest } from './asr-host.ts'
+import { createAsrRuntime, handleAsrRequest, type StreamingAsrModel } from './asr-host.ts'
 import { AsrReplacementSchema, createAsrReplacer, type AsrReplacement } from './asr-replacements.ts'
 import { SentenceSegmenter } from './segmenter.ts'
 import { EdgeTtsEngine, TtsQueue, listEdgeVoices, type TtsEngine } from './tts-queue.ts'
@@ -254,6 +254,9 @@ export interface VoiceSettingsValue {
    * 关掉即对后续回复失效；非语音会话不受影响）。
    */
   spokenFormat: boolean
+  /** Issue #88：流式识别模型（zh 中文默认 / en 英文 Kroko）。只影响实时字幕、唤醒词/让位与流式回退定稿；
+   *  SenseVoice 定稿仍固定 auto。变更后按「下次识别」生效（旧段/在途定稿结束后切）。 */
+  streamingAsrModel: StreamingAsrModel
   /** P4：SenseVoice 定稿重译（带标点 + ITN；默认开，关=只用流式 zipformer，省 228MB 模型）。 */
   senseVoice: boolean
   /** 唤醒词（空 = 关；如「你好小D」）：待机态说出后激活，避免误触。 */
@@ -319,6 +322,7 @@ const VOICE_SETTINGS_DEFAULTS: VoiceSettingsValue = {
   shortcut: 'Ctrl+Shift+V',
   composerShortcut: 'Alt+Enter',
   spokenFormat: true,
+  streamingAsrModel: 'zh',
   senseVoice: true,
   wakeWord: '',
   toolBeep: false,
@@ -371,6 +375,7 @@ const DESC = {
   echoGateDb: en.descEchoGate,
   shortcut: en.descShortcut,
   spokenFormat: en.descSpokenFormat,
+  streamingAsrModel: en.descStreamingAsrModel,
   senseVoice: en.descSenseVoice,
   wakeWord: en.descWakeWord,
   toolBeep: en.descToolBeep,
@@ -457,6 +462,10 @@ export function createVoiceSettingsSchema(defs?: Partial<VoiceSettingsValue>): z
       .boolean()
       .default(d.spokenFormat)
       .description(DESC.spokenFormat),
+    streamingAsrModel: z
+      .union([z.const('zh'), z.const('en')])
+      .default(d.streamingAsrModel)
+      .description(DESC.streamingAsrModel),
     senseVoice: z
       .boolean()
       .default(d.senseVoice)
@@ -594,6 +603,8 @@ export interface Config {
   composerShortcut: string
   /** 语音会话注入口语化提示词（默认开；仅活跃语音会话生效）。 */
   spokenFormat: boolean
+  /** Issue #88：流式识别模型（zh 中文默认 / en 英文 Kroko）；只影响流式阶段，SenseVoice 仍 auto。 */
+  streamingAsrModel: StreamingAsrModel
   /** P4：SenseVoice 定稿重译（带标点 + ITN；默认开）。 */
   senseVoice: boolean
   /** 唤醒词（空 = 关；如「你好小D」）。 */
@@ -719,6 +730,7 @@ export const Config: z<Config> = z.object({
   shortcut: z.string().default('Ctrl+Shift+V'),
   composerShortcut: z.string().default('Alt+Enter'),
   spokenFormat: z.boolean().default(true),
+  streamingAsrModel: z.union([z.const('zh'), z.const('en')]).default('zh'),
   senseVoice: z.boolean().default(true),
   wakeWord: z.string().default(''),
   toolBeep: z.boolean().default(false),
@@ -747,14 +759,14 @@ function voiceSettingsFromConfig(config: Config): VoiceSettingsValue {
   const {
     ttsEngine, kokoroModel, voice, rate, interruptLevel, silenceMs,
     idleTimeoutMinutes, modelHost, autoSend, autoResume, mode, readAloud, showCaptions, showStatusBar, bargeInMode,
-    echoGateDb, shortcut, composerShortcut, spokenFormat, senseVoice, wakeWord, toolBeep,
+    echoGateDb, shortcut, composerShortcut, spokenFormat, streamingAsrModel, senseVoice, wakeWord, toolBeep,
     senseITN, captionFontSize, captionMaxWidth, backchannelYield, yieldMs, bargeInSalvage, llmCorrect,
     asrReplacements,
   } = config
   return {
     ttsEngine, kokoroModel, voice, rate, interruptLevel, silenceMs,
     idleTimeoutMinutes, modelHost, autoSend, autoResume, mode, readAloud, showCaptions, showStatusBar, bargeInMode,
-    echoGateDb, shortcut, composerShortcut, spokenFormat, senseVoice, wakeWord, toolBeep,
+    echoGateDb, shortcut, composerShortcut, spokenFormat, streamingAsrModel, senseVoice, wakeWord, toolBeep,
     senseITN, captionFontSize, captionMaxWidth, backchannelYield, yieldMs, bargeInSalvage, llmCorrect,
     asrReplacements,
     // E1：预设无 Config 基线（用户覆盖层专属），默认空 = 手动。
@@ -1122,6 +1134,8 @@ export function apply(ctx: Context, config: Config): void {
   const asr = createAsrRuntime({
     cacheDir: config.cacheDir,
     modelHost: () => vset.modelHost,
+    // Issue #88：流式识别模型（getter 实时读取；新段只在旧段/在途定稿结束后切换，见 asr-host.ts）。
+    streamingAsrModel: () => vset.streamingAsrModel,
     // P4：SenseVoice 定稿重译开关（实时读取，关闭则不下载/不创建模型）。
     senseVoice: () => vset.senseVoice,
     // 断句静音阈值（实时读取）：端点 VAD minSilenceDuration 跟随设置。
@@ -1283,9 +1297,10 @@ export function apply(ctx: Context, config: Config): void {
   // 设置变化即时生效（applies 'live'）：音色/语速直接热更换；引擎切换重建引擎并
   // 清空在途队列（fork 新增）；其余在下次进入生效。
   // 批 A：先取 prev 再赋值 vset（顺序敏感——next.xxx !== prev.xxx 同一引用比较恒 false
-  // 会导致 markStale 永远不被调）；ASR 字段（ITN/senseVoice）
+  // 会导致 markStale 永远不被调）；定稿 ASR 字段（ITN/senseVoice）
   // 任一变化 → asr.markStale() 让现有 fingerprint-gated lazy 重建路径（asr-host.ts:396-401）
-  // 下次自动触发，避开主动 free 破坏 I1 的反模式。
+  // 下次自动触发，避开主动 free 破坏 I1 的反模式。流式识别模型由 getter 读取，
+  // 由 getRecognizer 在旧段/在途定稿结束后自行切换（不需要 markStale）。
   /**
    * 远端引擎配置体检（启动 + 引擎重建时各一次）。
    * 目的：配置漏填时**日志里能直接看到原因**（日志完备），与 UI 的可行动提示互相印证；
