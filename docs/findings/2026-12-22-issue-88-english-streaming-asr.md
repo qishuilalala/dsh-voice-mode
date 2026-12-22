@@ -1,6 +1,6 @@
 # Issue #88 英文流式识别选项：第一性原理核实、对抗性审查与实测
 
-> 状态：已随 `v0.7.56` 发布（2026-12-22）；`v0.7.57` 补丁追加真实验证发现的切换可靠性、英文唤醒/让位/端点与中英文体验修正。真实麦克风/口音/噪声验收与 Kroko 许可版本确认仍未完成，保留为后续复核项。
+> 状态：已随 `v0.7.56` 发布（2026-12-22）；`v0.7.57` 补丁追加真实验证发现的切换可靠性、英文唤醒/让位/端点与中英文体验修正；线上宿主已重启并复核 v0.7.57。真实麦克风/口音/噪声验收与 Kroko 许可版本确认仍未完成，保留为后续复核项。
 >
 > 日期：2026-12-22。范围：issue #88 的模型、数据、许可与接入方案；不改默认中文路径。
 > 方法：5 个只读子角色（产品第一性原理 / ASR 运行时架构 / 设置-UI-i18n / 模型实测 / 许可与供应链）+ 主会话源码核对与真实模型端到端复核。实测仅用 TTS 与官方小样本，**未做真实麦克风/口音/回声验收**；未复现 issue 的原 80 条语料。
@@ -121,7 +121,7 @@ Issue 方向正确；v0.7.56 范围收敛为**流式模型选项**，v0.7.57 追
 - **英文短唤醒词误触发**：`matchWakeWord` 的 1 编辑距离容错把 `The dog…`/`They do…`/`Hey there…` 对 `Hey D` 判命中。v0.7.57 对纯拉丁且 <5 字符的唤醒词关闭容错（精确前缀仍命中）；`hey dash → hey dsh` 的长词容错保留。补负例测试。
 - **英文让位/端点缺口**：`right` 在默认 ≤4 上限下不可达、`okay` 不在词表、英文句末 `and/but/so` 只有 200/350ms 窗口。v0.7.57 在 `en` 段启用 `okay`/`right` 与英文连词升档 800ms；中文默认路径仍 ≤4 且不新增词（客户端经 `/config` 获知模型，旧宿主缺字段按 zh）。
 - **体验/文档**：设置标题改为「流式识别语言 / Streaming recognition language」，选项用「中文/Chinese」「English」；说明写清首次英文下载、applies 时机与关闭 SenseVoice 的交叉影响；SenseVoice 文案补交叉提醒；模型未下载按钮改为「下载 / 重试」；修正 README 下载时机、补英文用户引导与 Kroko 许可/真机限制；修正 ADR 索引「尚未发布」、ADR 不存在的「上表」与 findings「发布前不应发布」。
-- **全链路实测**：临时宿主（真实 `apply`/设置存储/`/settings`/`/models/status`/`/asr`，真实 zh/en/VAD/SenseVoice 模型）验证设置持久化、非法值不覆盖、重启保留；默认 zh 对英文 partial 为中文、SenseVoice 定稿为英文；切 en 后 partial/final 英文；切 zh 后中文；SenseVoice off/on 均验证；`/config` 下发模型字段。**线上 dsh 进程当时启动于 12-16，仍是旧宿主内存态**，需重启宿主后新宿主入口才在真实 GUI 生效（待重启后复核）。
+- **全链路实测**：临时宿主（真实 `apply`/设置存储/`/settings`/`/models/status`/`/asr`，真实 zh/en/VAD/SenseVoice 模型）验证设置持久化、非法值不覆盖、重启保留；默认 zh 对英文 partial 为中文、SenseVoice 定稿为英文；切 en 后 partial/final 英文；切 zh 后中文；SenseVoice off/on 均验证；`/config` 下发模型字段。**线上宿主复核**：17:13:39 重启后的 dsh.service 加载 v0.7.57；带本机启动令牌读取线上 `/config` 得 `buildTag=7222e8a`、`streamingAsrModel=zh`，`/settings` 为 zh，`/models/status` 的 asr 为 zh 且 ready=true；线上 POST 设 en 后 `/config` 与模型状态变 en，再设回 zh 并确认恢复。真实麦克风仍待真机验证。
 
 ## 7. 已落地范围
 
@@ -136,9 +136,9 @@ Issue 方向正确；v0.7.56 范围收敛为**流式模型选项**，v0.7.57 追
 
 - 聚焦单测：`test/asr-streaming-model.test.mjs`（9 项：默认 zh/0.5s pad、en/1.5s pad、已缓存时旧段/空 final 后切换、下载中/失败不阻塞旧 recognizer、新模型失败保留旧模型、创建抛错保留旧模型、在途 finalize+reset 引用守卫、modelStatus 跟随、/config 与英文门控接线）、`test/wakeword.test.mjs`（39 项，含英文短词误唤醒负例）、`test/backchannel.test.mjs`（32 项，含 en 门控）、`test/endpoint.test.mjs`（8 项，含英文连词）、`test/prefetch-pins.test.mjs`（7 项，含 revision 挂载/逐文件锁版本）、`test/strings-coverage.test.mjs`（21 项）、`test/settings-doc-consistency.test.mjs`、`test/settings-effective.test.mjs`、`test/asr-host-rebuild.test.mjs` 等均通过；`pnpm test` **124/124 文件**通过（L4 真实 LLM 首跑因 MiMo 合成 32.8s 超 30s 预算失败，复跑 8.75s 通过，属外部延迟波动）。
 - 真实模型端到端（`createAsrRuntime`，WASM，senseVoice=false）：英文 Edge 音频经 en-kroko 输出 `Can you check the logs for the desktop app and tell me why the build failed?`；切 zh 后中文音频输出完整中文；`modelStatus` 跟随为 zh。日志中 `asr-ready` 按模型到达；无 CJK 英文残留。
-- 真实模型全链路（临时宿主加载真实 `apply`/设置存储，挂真实 zh/en/VAD/SenseVoice 模型，`senseVoice` 关/开分别跑）：`/settings` 默认 zh、写 en 返回 200、非法 `fr` 返回 400 且不覆盖、重启后仍为 en；`/config` 返回 `streamingAsrModel`；`/toggle` + `/asr` 在默认 zh 下英文 partial 为中文、SenseVoice final 为英文；切 en 后 partial/final 为英文；切 zh 后中文；`/models/status` 随设置为 en/zh 且 ready=true。**尚未覆盖真实麦克风/口音/噪声**，且线上宿主在复核时仍为 12-16 启动的旧进程（待重启后复核）。
+- 真实模型全链路（临时宿主加载真实 `apply`/设置存储，挂真实 zh/en/VAD/SenseVoice 模型，`senseVoice` 关/开分别跑）：`/settings` 默认 zh、写 en 返回 200、非法 `fr` 返回 400 且不覆盖、重启后仍为 en；`/config` 返回 `streamingAsrModel`；`/toggle` + `/asr` 在默认 zh 下英文 partial 为中文、SenseVoice final 为英文；切 en 后 partial/final 为英文；切 zh 后中文；`/models/status` 随设置为 en/zh 且 ready=true。**尚未覆盖真实麦克风/口音/噪声**；线上宿主已重启并核对 v0.7.57（见上）。
 - 已运行并通过：`pnpm run build`、`pnpm run check:lib-drift`（6 产物一致）、`pnpm run typecheck`、`pnpm test`（**124/124 文件**）、`pnpm run check:doc-anchors`（与基线精确一致）、`pnpm run check:root-manifest`、`node scripts/check-notices-versions.mjs`。
-- 待补：真实麦克风/口音验收、Kroko 许可版本确认、真机体验（1.3s cadence、混合语种）；重启宿主后在真实 GUI 复核加载版本与设置保存。
+- 待补：真实麦克风/口音验收、Kroko 许可版本确认、真机体验（1.3s cadence、混合语种）；线上宿主已重启并核对版本/设置读写，但未做真实麦克风录音。
 
 ## 9. 证据位置
 
