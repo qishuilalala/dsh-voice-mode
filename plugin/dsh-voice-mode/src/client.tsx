@@ -2439,6 +2439,8 @@ interface VoiceBootConfig {
   composerShortcut: string
   /** 唤醒词（空 = 关；asr.ts 检测入口，当前宿主侧保留接口）。 */
   wakeWord: string
+  /** Issue #88：流式识别模型；en 时启用英文 backchannel 词（客户端只读，设置本身由宿主执行）。 */
+  streamingAsrModel?: 'zh' | 'en'
   /** 工具调用提示音（默认关）。 */
   toolBeep: boolean
   /** 批 3：字幕字号档位（0=12/1=14/2=18/3=24 px；默认 0）。 */
@@ -2840,8 +2842,9 @@ export function MicButton({
       bargeInMode: 'detect',
       echoGateDb: 6,
       shortcut: 'Ctrl+Shift+V',
-    composerShortcut: 'Alt+Enter',
+        composerShortcut: 'Alt+Enter',
       wakeWord: '',
+      streamingAsrModel: 'zh',
       toolBeep: false,
       captionFontSize: 0,
       captionMaxWidth: 1,
@@ -2920,6 +2923,7 @@ export function MicButton({
         shortcut: typeof c.shortcut === 'string' ? c.shortcut : cur.shortcut,
         composerShortcut: typeof c.composerShortcut === 'string' ? c.composerShortcut : cur.composerShortcut,
         wakeWord: typeof c.wakeWord === 'string' ? c.wakeWord : cur.wakeWord,
+        streamingAsrModel: c.streamingAsrModel === 'en' ? 'en' : 'zh',
         toolBeep: c.toolBeep === true,
         // 批 3：fetchConfig 是白名单拼接（plan §5.2 措辞「通用透传」与此处源码不符——见 commit message）
         captionFontSize: c.captionFontSize === 1 || c.captionFontSize === 2 || c.captionFontSize === 3 ? c.captionFontSize : 0,
@@ -3605,6 +3609,8 @@ export function MicButton({
           // once 的采音/断句/唤醒词与 toggle 完全一致，区别只在定稿后的收尾（见 onSegment）
           mode: cfg.mode === 'hold' ? 'hold' : 'toggle',
           wakeWord: cfg.wakeWord,
+          // 实时读取最新 boot：设置页保存后 fetchConfig 会刷新 bus.ui.boot。
+          streamingAsrModel: () => (bus.ui.boot?.streamingAsrModel === 'en' ? 'en' : 'zh'),
           echoGateDb: cfg.echoGateDb,
           // 批 7N（ADR-0006）：打断方式透传——manual 时 handleAudio 仅在 holdActive 期间入流。
           bargeInMode: cfg.bargeInMode,

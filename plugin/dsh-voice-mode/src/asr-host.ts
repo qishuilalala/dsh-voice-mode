@@ -263,13 +263,16 @@ const CONFIRM_MIN_MS = 200
  * 疑问/终止收尾无需处理：默认端点路径（VAD 段完成即端点）已是最快，
  * 语义提示只在「要更慢」的方向上生效（连词/长句）。 */
 export const CONJUNCTION_TAIL = /(然后|还有|以及|并且|而且|此外|再说|接着|然后呢|比方说|比如说|比如|例如|等等|或者|或是|还有呢)$/
+/** 英文连词/延续词（仅 en 段启用；大小写不敏感、词边界，防 sand/command 误命中）。 */
+const EN_CONJUNCTION_TAIL = /\b(?:and|but|or|so|because|then|also|plus)$/i
 
 /** P2-2/P2-3：VAD 段完成后的确认窗口（毫秒）；短句也保底 CONFIRM_MIN_MS（200ms）。
  * 导出供单测（语义判定）：连词结尾升档多等；长句给缓冲防句内小停顿误切；
  * 短句防「自然换气停顿 ≥silenceMs」即切段（B5 主因候选 1）。 */
-export function endpointConfirmMs(text: string, spokenMs: number): number {
+export function endpointConfirmMs(text: string, spokenMs: number, english = false): number {
   const tail = text.trimEnd()
   if (CONJUNCTION_TAIL.test(tail)) return CONFIRM_CONJUNCTION_MS
+  if (english && EN_CONJUNCTION_TAIL.test(tail.replace(/[.,!?;:]+$/, ''))) return CONFIRM_CONJUNCTION_MS
   if (spokenMs > CONFIRM_LONG_SENTENCE_S * 1000) return CONFIRM_LONG_SENTENCE_MS
   return CONFIRM_MIN_MS
 }
@@ -300,6 +303,8 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   interface Segment {
     stream: SherpaStream
     fed: number
+    /** 本段创建时的流式模型（决定终段尾垫与英文连词端点提示；切模型后旧段仍沿用旧值）。 */
+    model: StreamingAsrModel
     /** 本段创建时所用流式模型的定稿尾垫（秒）；切模型后旧段仍用旧值。 */
     padSec: number
     vad: SherpaVad | null
@@ -385,8 +390,12 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   const failUntil = new Map<StreamingAsrModel, number>()
   /** 串行化模型下载，避免并发 ensure 重复下载/进度混淆。 */
   let modelLoadChain: Promise<void> = Promise.resolve()
+  /** 同模型的并发 ensure 复用同一 promise（否则每个 100ms partial 都会向 loadChain 塞一次空转）。 */
+  const ensureInFlight = new Map<StreamingAsrModel, Promise<boolean>>()
 
   const ensureModels = (model: StreamingAsrModel): Promise<boolean> => {
+    const inflight = ensureInFlight.get(model)
+    if (inflight) return inflight
     const run = modelLoadChain.then(async (): Promise<boolean> => {
       if (readyModels.has(model)) return true
       if (Date.now() < (failUntil.get(model) ?? 0)) return false
@@ -406,8 +415,27 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       return true
     })
     modelLoadChain = run.then(() => undefined, () => undefined)
-    return run.finally(() => {
+    const result = run.finally(() => {
       lastProgress = null // I-13：成功/失败都清，否则设置面板永久显示「下载中 x%」遮蔽失败态
+    })
+    ensureInFlight.set(model, result)
+    const clear = (): void => {
+      if (ensureInFlight.get(model) === result) ensureInFlight.delete(model)
+    }
+    result.then(clear, clear)
+    return result
+  }
+  /** 新模型文件是否已全部落盘（用于区分「已缓存→可立即切换」与「需下载→后台准备、旧模型继续服务」）。 */
+  const modelFilesPresent = (model: StreamingAsrModel): boolean => {
+    const spec = STREAMING_MODELS[model]
+    const dir = modelDir(spec)
+    return spec.files.every((f) => {
+      try {
+        const st = statSync(join(dir, f.file))
+        return st.isFile() && st.size > 0
+      } catch {
+        return false
+      }
     })
   }
 
@@ -430,10 +458,17 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         recognizerRefs++
         return recognizer
       }
-      // 先确保新模型就绪，再释放旧 recognizer；新模型失败时保留旧模型继续服务
-      // （英文下载失败不应让已有中文识别一起失效）。
       const old = recognizer
-      if (!(await ensureModels(wanted))) {
+      const alreadyReady = readyModels.has(wanted)
+      // 目标模型尚需下载时，不阻塞已有 recognizer：后台开始准备，当前继续用旧模型服务；
+      // 下载完成后下一次空闲切换。否则切 en 的慢下载/失败会一并冻结仍在工作的中文识别。
+      if (old && !alreadyReady && !modelFilesPresent(wanted)) {
+        void ensureModels(wanted).catch(() => undefined)
+        recognizerRefs++
+        return old
+      }
+      // 文件已缓存时等待 SHA 校验（很快）；首次无旧模型时也等待加载/下载。
+      if (!alreadyReady && !(await ensureModels(wanted))) {
         if (recognizerDisposed) return null
         if (old) {
           recognizerRefs++
@@ -443,15 +478,6 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       }
       // M-2：await 期间 dispose 可能已到达（首用下载窗口以秒计）——此时绝不新建。
       if (recognizerDisposed) return null
-      if (old) {
-        try {
-          old.free()
-        } catch {
-          // ignore
-        }
-        recognizer = null
-        recognizerModel = null
-      }
       const spec = STREAMING_MODELS[wanted]
       const dir = modelDir(spec)
       const created = createOnlineRecognizer({
@@ -467,6 +493,16 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
           debug: 0,
         },
       })
+      // 新 recognizer 创建成功后才释放旧实例；创建抛错时旧实例与 recognizerModel 都保持不变。
+      if (old) {
+        try {
+          old.free()
+        } catch {
+          // ignore
+        }
+        recognizer = null
+        recognizerModel = null
+      }
       recognizer = created
       recognizerModel = wanted
       recognizerRefs++
@@ -729,7 +765,8 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
           if (sessSegs.size === 0) segments.delete(sessionId)
           return { text: '' }
         }
-        seg = { stream: rec.createStream(), fed: 0, padSec: STREAMING_MODELS[recognizerModel ?? 'zh'].finalizePadSec, vad: null, pendingEndpoint: null, lastText: '', allSamples: [], lastActivity: Date.now(), freed: false }
+        const segModel = recognizerModel ?? 'zh'
+        seg = { stream: rec.createStream(), fed: 0, model: segModel, padSec: STREAMING_MODELS[segModel].finalizePadSec, vad: null, pendingEndpoint: null, lastText: '', allSamples: [], lastActivity: Date.now(), freed: false }
         sessSegs.set(epoch, seg)
       }
       seg.lastActivity = Date.now()
@@ -791,7 +828,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
                 spokenMs = (sp.samples.length / 16000) * 1000
                 vad.pop()
               }
-              const confirmMs = endpointConfirmMs(seg.lastText, spokenMs)
+              const confirmMs = endpointConfirmMs(seg.lastText, spokenMs, seg.model === 'en')
               if (confirmMs <= 0) {
                 endpoint = true
               } else {

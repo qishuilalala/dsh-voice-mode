@@ -37,14 +37,16 @@ export type AsrState = 'idle' | 'listening' | 'wake' | 'speech' | 'transcribing'
  *   - wakeWord：前缀匹配（候选以唤醒词开头）
  *   - backchannel：**整段**匹配（候选归一化后必须等于词表某一元素）
  *
- * 边界（plan §10 R4b）：≤4 归一化字符；不复用 normalizeWake（其会剥前置语气词，
- *   把「嗯」剥成空串，与本场景语义相反）；独立归一化只去空白/标点/小写。
+ * 边界（plan §10 R4b）：中文路径 ≤4 归一化字符；en 路径允许 5（right）。不复用 normalizeWake
+ *   （其会剥前置语气词，把「嗯」剥成空串，与本场景语义相反）；独立归一化只去空白/标点/小写。
  */
 const BACKCHANNEL_WORDS: ReadonlySet<string> = new Set([
   '嗯', '哎', '呃', '哦', '噢', '对', '好', '行', '是',
   '嗯嗯', '好好',
   'so', 'um', 'uh', 'yeah', 'right', 'ok',
 ])
+/** 英文额外词：只在流式模型设为 en 时启用（"okay" 4 字符；"right" 5 字符靠 en 放宽上限）。 */
+const EN_BACKCHANNEL_WORDS: ReadonlySet<string> = new Set([...BACKCHANNEL_WORDS, 'okay'])
 
 /** Backchannel 独立归一化：去空白/标点/小写（不剥前置语气词——词表本身就是语气词）。 */
 function normalizeBackchannel(text: string): string {
@@ -57,12 +59,14 @@ function normalizeBackchannel(text: string): string {
 /**
  * 整段匹配 backchannel 词表。
  * @param partial host 返回的段内累计识别文本
- * @returns 是否命中词表且长度 ≤4 归一化字符
+ * @param english 流式模型是否为 en（缺省 false，保持默认中文路径零行为变化）：
+ *   en 追加 `okay` 并允许 5 字符（`right` 才能命中；中文路径仍 ≤4）。
+ * @returns 是否命中词表且在长度上限内
  */
-export function matchBackchannel(partial: string): boolean {
+export function matchBackchannel(partial: string, english = false): boolean {
   const p = normalizeBackchannel(partial)
-  if (!p || p.length > 4) return false
-  return BACKCHANNEL_WORDS.has(p)
+  if (!p || p.length > (english ? 5 : 4)) return false
+  return (english ? EN_BACKCHANNEL_WORDS : BACKCHANNEL_WORDS).has(p)
 }
 
 /**
@@ -113,6 +117,9 @@ export interface AsrConfig {
   backchannelYield?: boolean
   /** 唤醒词（空 = 关）：进入后先在 wake 待机态，说出唤醒词才正式开口。 */
   wakeWord?: string
+  /** Issue #88：流式识别模型 getter（默认 zh）；en 时启用英文 backchannel 额外词（okay/right）。
+   *  用 getter 而不是快照：设置页保存后 fetchConfig 立即刷新，已打开的语音会话无需重进即可跟随。 */
+  streamingAsrModel?: () => 'zh' | 'en'
   /** 批 7N（ADR-0006）：打断方式。manual = 仅在 holdActive 期间才处理音频（外放不自打断）。
    *  缺省视为 'auto'——保持原行为不变（向后兼容，未传此字段的旧调用方不被影响）。
    *  批 7O（ADR-0006）：detect = 第一级自动探测（getUserMedia 后读 echoCancellation），
@@ -613,7 +620,7 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
         config.backchannelYield !== false &&  // 默认 true（I10 豁免）；显式 false 时跳过
         speechActive &&
         (config.isPlaying?.() ?? false) &&
-        matchBackchannel(out.text ?? '')
+        matchBackchannel(out.text ?? '', config.streamingAsrModel?.() === 'en')
       ) {
         // I4：让位段打标——让位后残留段靠 isPlaying 守卫丢弃而不清段，speechActive 常驻，
         // 该段最终定稿时若整段仍是 backchannel（「嗯」），须与抢救段同口径**引擎侧弃段**：

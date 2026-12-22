@@ -101,6 +101,10 @@ export function matchWakeWord(partial: string, wakeWord: string): boolean {
   if (p.startsWith(w)) return true
   // 候选比唤醒词短（正在说但还没说完）→ 不命中（等下一轮 partial）。
   if (w.length < 2) return false // 单字唤醒词不走容错（1 编辑距离 = 全匹配）
+  // 纯拉丁短词（如 "Hey D"）的 1 编辑距离容错会把普通英文句首误判成唤醒：
+  // "The dog…" 的窗口 "thed" 与 "heyd" 仅差一个字母，"They do…" 同理。中文同音容错
+  // 依赖字词相似度，短英文没有这个语义；纯拉丁词仅在 ≥5 字符时保留容错（如 hey dash→hey dsh）。
+  if (!/[\u3400-\u9fff]/.test(w) && w.length < 5) return false
   // 容错慢路径：起点在前 WAKE_LEAD_CHARS 字符内平移（从 0 起——首字被转错时
   // 候选可能与唤醒词等长，起点从 1 起会切不出等长窗口），窗口长度 w±1。
   const maxStart = Math.min(WAKE_LEAD_CHARS, p.length - 1)

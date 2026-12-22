@@ -48,7 +48,7 @@ pnpm run build
 dsh plugin --profile web add .
 ```
 
-组合包插件安装或升级后需**重启 DSH 宿主进程**生效。首次进入语音模式时会自动按需下载本地识别模型（约 160MB 中文流式模型；选英文流式模型时另需约 71MB；可选约 228MB SenseVoice 定稿模型；支持 `.part` 断点续传，状态条实时显示下载进度；中国大陆网络可在设置中将模型镜像填为 `https://hf-mirror.com`，也可提前在包目录执行 `npm run prefetch` 预热缓存）。
+组合包插件安装或升级后需**重启 DSH 宿主进程**生效。首次进入语音模式并开始识别时会自动按需下载本地中文流式模型（约 160MB）；主要说英语时，请在设置「高级 → 识别与口语」把「流式识别语言」设为 English，首次英文识别会再下载约 71MB 英文模型（Kroko）；可选约 228MB SenseVoice 定稿模型；支持 `.part` 断点续传，状态条实时显示下载进度；中国大陆网络可在设置中将模型镜像填为 `https://hf-mirror.com`，也可提前在包目录执行 `npm run prefetch` 预热缓存（会同时预取中英文流式模型）。
 
 ---
 
@@ -103,7 +103,7 @@ dsh plugin --profile web add .
 | `spokenFormat` | `true` | 仅为当前活跃语音会话注入「口语化短句、不输出 Markdown 排版符号」提示词；**即时生效** |
 | `senseVoice` | `true` | 定稿是否使用 SenseVoice 重译补标点与逆文本归一化（关闭可省约 228MB 模型下载，仅跑流式识别） |
 | `senseITN` | `true` | SenseVoice 逆文本归一化开关（将口语数字、日期、金额转为规范书面格式） |
-| `streamingAsrModel` | `zh` | 流式识别模型（实时字幕、唤醒词与让位判断用，也用于关闭 SenseVoice 后的回退定稿）：`zh` 中文（默认，当前 zipformer2 中文模型）/ `en` 英文（Kroko 英文模型，约 71MB，字幕约每 1.3 秒刷新一次）。不影响 SenseVoice 定稿（仍自动识别语言）；中英混说请选主要语言；**下次识别生效** |
+| `streamingAsrModel` | `zh` | 流式识别语言（实时字幕、唤醒词与短应答让位用，也用于关闭 SenseVoice 后的回退定稿）：`zh` 中文（默认）/ `en` English（约 71MB；未下载时首次英文识别自动下载；字幕约每 1.3 秒刷新一次）。不影响 SenseVoice 定稿（仍自动识别语言）；中英混说请选主要语言；**英文模型就绪后的下次识别生效** |
 | `openaiPreset` | 空（手动） | 在线 TTS 预设：`siliconflow-cosyvoice2` / `siliconflow-fish` / `openrouter-openai` / `openai-official` / `groq-playai` / `selfhosted-kokoro` / `selfhosted-vllm`（或 `custom` 自定义）；**即时生效** |
 | `openaiBaseUrl` | 空（跟随预设/配置） | 在线 TTS 接口地址覆盖（优先级：设置面板 > 内置预设 > 宿主配置文件）；**即时生效** |
 | `openaiModel` | 空（跟随预设/配置） | 在线 TTS 模型名覆盖（优先级同上）；**即时生效** |
@@ -118,7 +118,7 @@ dsh plugin --profile web add .
 | `bargeInSalvage` | `true` | 打断语音抢救：确认打断时将语音起点前 250ms 起的预录音频并入新识别段，防止起音被吞 |
 | `llmCorrect` | `false` | 发送前大模型轻量纠错（复用宿主已配置模型修正同音错字与标点，失败或超时自动回退原文） |
 
-**生效时机分四档**：① 即时生效（快捷键、交互模式、朗读范围、自动发送、字幕与状态条开关、朗读引擎/预设/密钥/音色/语速、纠错词表、口语化提示词、模型镜像）② 下次识别生效（流式识别模型、SenseVoice 定稿重译、逆文本归一化）③ 下一段话生效（静音停顿阈值）④ 下次进入语音模式生效（打断灵敏度/方式、回声门控、自动恢复、唤醒词、工具提示音、字幕字号/宽度、让位与打断抢救、LLM 纠错、空闲超时）。未立即生效的修改会在面板顶部提示其**当前生效值**。
+**生效时机分四档**：① 即时生效（快捷键、交互模式、朗读范围、自动发送、字幕与状态条开关、朗读引擎/预设/密钥/音色/语速、纠错词表、口语化提示词、模型镜像）② 下次识别生效（流式识别语言、SenseVoice 定稿重译、逆文本归一化）③ 下一段话生效（静音停顿阈值）④ 下次进入语音模式生效（打断灵敏度/方式、回声门控、自动恢复、唤醒词、工具提示音、字幕字号/宽度、让位与打断抢救、LLM 纠错、空闲超时）。未立即生效的修改会在面板顶部提示其**当前生效值**。
 
 ### 本地音色与常用 Edge 音色
 
@@ -257,7 +257,7 @@ dsh plugin --profile web add .
 
 - 进入语音模式后，输入框上方状态条的「复制诊断」会复制构建哈希、运行状态、部分设置与可用的阶段耗时。若状态条已隐藏，可在「设置 → 语音模式 → 显示与交互」打开。插件没有遥测上报，诊断快照不含音频或转写。
 - 远程 TTS 密钥只存宿主侧，读取接口仅返回布尔状态；内联第三方依赖版本与许可证清单见 [THIRD_PARTY_NOTICES.md](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/THIRD_PARTY_NOTICES.md)，安全披露政策见 [SECURITY.md](https://github.com/qishuilalala/dsh-voice-mode/blob/main/SECURITY.md)。
-- 本地语音模型由各自上游作者授权（源自 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 生态），本插件的 MIT 许可证不覆盖外部模型权重；运行时下载模型的署名与许可说明见 [NOTICE](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/NOTICE)，商用前请核对所选模型的上游许可证。
+- 本地语音模型由各自上游作者授权（源自 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 生态），本插件的 MIT 许可证不覆盖外部模型权重；运行时下载模型的署名与许可说明见 [NOTICE](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/NOTICE)，商用前请核对所选模型的上游许可证。英文 Kroko 模型上游只标 CC-BY-SA、未写版本（运行时下载未修改权重，署名与链接见 NOTICE）；真实麦克风/口音/噪声仍待真机复核。
 
 ---
 
@@ -267,7 +267,7 @@ dsh plugin --profile web add .
 | --- | --- |
 | 点击麦克风提示权限被拒 | 在浏览器地址栏权限图标（iOS Safari 为系统设置 → Safari → 麦克风）允许麦克风；非本机访问必须使用 `HTTPS` 或 `localhost` 安全上下文 |
 | 模型下载缓慢或中断 | 模型支持断点续传；中国大陆网络在「设置 → 语音模式 → 高级 → 模型镜像」填写 `https://hf-mirror.com` 后重新进入即可续传 |
-| 英文语音的实时字幕显示中文乱码 | 在「设置 → 语音模式 → 高级 → 流式识别模型」选择 `English`（首次下载约 71MB；下次识别生效）；定稿仍由 SenseVoice 自动识别语言，不需要修改它 |
+| 英文语音的实时字幕显示中文乱码 | 在「设置 → 语音模式 → 高级 → 流式识别语言」选择 `English`（未下载时首次英文识别自动下载约 71MB；模型就绪后的下次识别生效）；定稿仍由 SenseVoice 自动识别语言，不需要修改它 |
 | 按住说话不知道按哪个键 | 未开语音模式可直接**长按界面麦克风按钮**说话；用键盘时先进入语音模式，再长按 **`Ctrl`（macOS 为左下角 `⌃ Control`，非 `⌘ Command`）** ≥0.22 秒，待状态条显示「正在收音，松开发送」后说话 |
 | 默认 Edge 朗读无声或连续报错 | Edge 依赖微软在线服务；网络受限或服务波动时可在「设置 → 语音模式 → 朗读」一键切换为本地离线的 `vits` / `kokoro` 或已配密钥的在线预设（注：`0.7.23` 及更早历史版本因上游握手变更已失效，请升级至最新版） |
 | 桌面端选本地 Kokoro 提示需安装 Node.js | 在系统安装 Node.js `>=18`（或设置环境变量 `DSHVM_NODE` 指向 `node` 可执行文件）后重启桌面端，或改用免外部运行时的 `vits` / `edge` |

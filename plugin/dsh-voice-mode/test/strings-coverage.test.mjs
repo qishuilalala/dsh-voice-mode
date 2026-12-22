@@ -68,11 +68,11 @@ t('en 值无中文（英文界面不得出现中文）；无空值', () => {
   assert.deepEqual(Object.keys(zh).filter((k) => !zh[k].trim()), [])
 })
 t('zh 值含中文（疑似漏译白名单：纯数据/语言名）', () => {
-  const allow = new Set(['modelsDownloading', 'accentEnglish'])
+  const allow = new Set(['modelsDownloading', 'accentEnglish', 'streamingAsrEn'])
   assert.deepEqual(Object.keys(zh).filter((k) => !CJK.test(zh[k]) && !allow.has(k)), [])
 })
 t('en 不得与 zh 相同（短缩写白名单），也不得是过短的临时 stub', () => {
-  const sameOk = new Set(['modelsDownloading', 'accentEnglish'])
+  const sameOk = new Set(['modelsDownloading', 'accentEnglish', 'streamingAsrEn'])
   const shortOk = new Set(['captionSizeS', 'captionSizeM', 'captionSizeL', 'captionSizeXL', 'telUtteranceEnd', 'skip', 'exit'])
   assert.deepEqual(Object.keys(en).filter((k) => en[k] === zh[k] && !sameOk.has(k)), [])
   // *Label 键（字段标题）是用户一眼会看到的，不得出现 'ITN' 这类缩写 stub（≥ 5 字符）

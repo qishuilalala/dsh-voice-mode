@@ -59,6 +59,14 @@ t('英文 "so/um/uh/yeah/ok" ✓（right=5 字符超 §10 R4b ≤4 上限——p
   }
   assert.equal(matchBackchannel('right'), false, 'right=5 字符超 ≤4 上限（plan §10 R4b 边界保护）')
 })
+t('英文模式（english=true）：okay/right 可达；默认中文模式仍零变化', () => {
+  for (const w of ['okay', 'Okay.', 'right', 'Right', 'ok']) {
+    assert.equal(matchBackchannel(w, true), true, `"${w}" 在 en 应命中`)
+  }
+  assert.equal(matchBackchannel('okay'), false, '默认（zh）不得新增 okay 行为')
+  assert.equal(matchBackchannel('right'), false, '默认（zh）仍按 ≤4 过滤 right')
+  assert.equal(matchBackchannel('好的没问题', true), false, 'en 放宽长度仍只认词表')
+})
 
 console.log('matchBackchannel 词表负例')
 t('"嗯你好小D" ✗（那是 wake 不是 backchannel；整段匹配非前缀）', () => {

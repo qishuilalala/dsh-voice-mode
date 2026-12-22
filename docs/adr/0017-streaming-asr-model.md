@@ -1,6 +1,6 @@
 # ADR-0017 流式识别模型按语言选择（`streamingAsrModel`）
 
-> 状态：已接受（Issue #88 实现，随 v0.7.56 发布）。流式阶段选项，不改变 SenseVoice 定稿的自动语种判断。
+> 状态：已接受（Issue #88 实现，随 v0.7.56 发布；v0.7.57 追加英文体验/切换可靠性修正）。流式阶段选项，不改变 SenseVoice 定稿的自动语种判断。
 
 ## 背景
 
@@ -20,10 +20,11 @@
 - 新增设置 `streamingAsrModel: 'zh' | 'en'`，默认 `'zh'`；文案/字段名强调它只控制**流式阶段**（实时字幕、唤醒词/让位、SenseVoice 关闭/失败时的回退定稿），**不**恢复旧的 `recognitionLanguage`，SenseVoice 仍固定 `auto`。UI 位于设置「高级 → 识别与口语」，用分段控件呈现中文/English。
 - `en` 固定映射 Kroko 英文流式模型 `csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06`，四个文件均锁 revision `572aaf4e2e0c603c3fc2a574d096e755a178faa1` 与 issue 核对过的 SHA-256；`zh` 清单不变。默认 `zh` 不产生任何新下载。
 - 定稿尾垫按**段创建时的模型**固化：`zh` 0.5s、`en` 1.5s（Kroko 在 0.5s pad 下漏尾词，1.5s 才稳定；`zh` 对 pad 不敏感，避免给中文路径增加解码时间）。
-- 模型切换按「下次识别」生效：设置 getter 实时读值；`getRecognizer` 只在没有引用中的 feed（含 finalize 等待）、没有进行中段时释放旧 recognizer 并创建新 recognizer；否则继续用旧模型，待旧段/定稿结束后的下一次调用再切。引用计数覆盖 `getRecognizer` 返回值到 `feed` 结束（含 `finalizeP` 等待；`reset` 清空 finalizing 登记后仍由引用计数保护）；`getRecognizer` 用串行链避免并发 free/create。新模型先就绪再释放旧 recognizer，下载失败保留旧模型。模型权重按语言分别缓存，不自动清理；`modelStatus`/`retryModel`/`warmup` 跟随当前设置。
+- 模型切换按「下次识别」生效：设置 getter 实时读值；`getRecognizer` 只在没有引用中的 feed（含 finalize 等待）、没有进行中段时切换；否则继续用旧模型，待旧段/定稿结束后的下一次调用再切。引用计数覆盖 `getRecognizer` 返回值到 `feed` 结束（含 `finalizeP` 等待；`reset` 清空 finalizing 登记后仍由引用计数保护）；`getRecognizer` 用串行链避免并发 free/create。**目标模型文件未缓存时在后台准备（不阻塞旧 recognizer 继续服务），模型就绪后的下一次空闲识别切换；新 recognizer 创建成功后才 free 旧实例，创建/下载失败均保留旧模型**。模型权重按语言分别缓存，不自动清理；`modelStatus`/`retryModel`/`warmup` 跟随当前设置。
+- 英文专属体验（v0.7.57，仅 en 生效）：`okay`/`right` 可触发短应答让位（默认中文路径仍 ≤4 且不新增词）；英文连词（and/but/or/so/because/then/also/plus）在英文段的端点确认升到 800ms；纯拉丁短唤醒词（<5 字符，如 `Hey D`）不再走 1 编辑距离容错，避免普通英文句误唤醒（`Hey D` 的精确前缀仍命中）。客户端经 `/config` 获知 `streamingAsrModel`，默认/旧宿主缺字段时按 zh 处理。
 - `scripts/prefetch.mjs` 加英文模型条目并锁 revision；`prefetch-pins` 守卫扩展为同时解析 `EN_MODEL_REPO/EN_MODEL_FILES`。
-- 许可：Kroko 为 Banafo 社区模型，上游只公开标注 CC-BY-SA，模型卡未写版本、`LICENSE` 文件为空；这是**许可版本未确认**的开放项，不隐藏。运行时只下载未修改权重、不随包分发；在 `NOTICE`/README 记录 Banafo 署名、转换仓库、CC-BY-SA 链接与未修改事实。自动生成的第三方包声明文件仍只由生成器管理 npm 内联包，不手改。**最终取舍（2026-12-22）**：在运行时下载、署名与许可链接齐全的前提下保留 Kroko 作为 `en` 默认；上游版本确认保留为发布前项，若维护者/法务要求确定版本，再按上表切到 Apache-2.0 的 en-2023-06-21。
-- 明确不做：自动检测/热切换、双语模型、`senseLanguage`/`recognitionLanguage` 语言锁、默认改英文、按 UI 语言推断、额外的模型选择器或配置层；英文 `okay`/连词词表扩展也不在本轮（避免默认中文行为变化，另立后续）。
+- 许可：Kroko 为 Banafo 社区模型，上游只公开标注 CC-BY-SA，模型卡未写版本、`LICENSE` 文件为空；这是**许可版本未确认**的开放项，不隐藏。运行时只下载未修改权重、不随包分发；在 `NOTICE`/README 记录 Banafo 署名、转换仓库、CC-BY-SA 链接与未修改事实。自动生成的第三方包声明文件仍只由生成器管理 npm 内联包，不手改。**最终取舍（2026-12-22）**：在运行时下载、署名与许可链接齐全的前提下保留 Kroko 作为 `en` 默认；上游版本确认保留为发布后开放项，若维护者/法务要求确定版本，再改用 Apache-2.0 的 en-2023-06-21（修改 `STREAMING_MODELS.en` 的仓库/文件/尾垫表）。
+- 明确不做：自动检测/热切换、双语模型、`senseLanguage`/`recognitionLanguage` 语言锁、默认改英文、按 UI 语言推断、额外的模型选择器或配置层。
 
 ## 后果
 

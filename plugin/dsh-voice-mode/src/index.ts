@@ -1609,6 +1609,8 @@ export function apply(ctx: Context, config: Config): void {
             // 此前探针只能读设置卡快照——0.1.7+ 只有首个订阅者才触发加载，未开过设置的用户
             // 快照恒 loading，探针从未生效（T5 审计 B①）。这里补 openaiPreset 即可闭环。
             senseVoice: vset.senseVoice,
+            // Issue #88：客户端 backchannel 需要知道当前流式模型（en 才启用 okay/right）。
+            streamingAsrModel: vset.streamingAsrModel,
             interruptLevel: currentInterrupt(),
             silenceMs: vset.silenceMs,
             idleTimeoutMinutes: vset.idleTimeoutMinutes,

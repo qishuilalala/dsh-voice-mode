@@ -6,14 +6,18 @@
  *  1) 缺省（不传 streamingAsrModel）仍是 zh：模型路径 + 0.5s 定稿尾垫不变（I10 零回归）；
  *  2) en：使用 Kroko 四文件路径，定稿尾垫 1.5s；
  *  3) 已有段/在途定稿存在时不切模型（不 free 旧 recognizer，I1）；
- *  4) 旧段全部定稿后，下一段才切换并释放旧 recognizer；
- *  5) modelStatus 的 asr.lang/repo 跟随设置。
+ *  4) 模型已缓存时，旧段全部定稿后下一段切换并释放旧 recognizer；
+ *  5) 目标模型未下载时后台准备，旧 recognizer 不被阻塞；下载失败仍保留旧 recognizer；
+ *  6) 新 recognizer 创建抛错时保留旧 recognizer；
+ *  7) 在途 finalize + reset 引用计数守卫；
+ *  8) modelStatus 的 asr.lang/repo 跟随设置。
+ *  9) 设置值下发与英文 backchannel/端点门控的接线存在。
  *
  * 实现：esbuild 编译 asr-host.ts，stub 掉 sherpa-onnx 与 models.ts，避免真实模型/网络。
  */
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -26,6 +30,9 @@ writeFileSync(
   sherpaStub,
   `
 export function createOnlineRecognizer(config) {
+  if (globalThis.__failCreateRepo && config.modelConfig.transducer.encoder.includes(globalThis.__failCreateRepo)) {
+    throw new Error('stub create failed')
+  }
   const rec = {
     freeCalls: 0,
     freed: false,
@@ -79,7 +86,10 @@ writeFileSync(
   `
 export const HOST_PRIMARY = 'https://huggingface.co'
 export function validateModelHost(h) { return h || HOST_PRIMARY }
-export async function ensureModelFile(opts) { return globalThis.__failRepo !== opts.repo }
+export async function ensureModelFile(opts) {
+  if (globalThis.__ensureGate && globalThis.__gateRepo === opts.repo) await globalThis.__ensureGate
+  return globalThis.__failRepo !== opts.repo
+}
 `,
 )
 
@@ -112,12 +122,30 @@ const t = async (name, fn) => {
   console.log(`  ✓ ${name}`)
 }
 const resetGlobals = () => {
+  rmSync(join(tmp, 'csukuangfj'), { recursive: true, force: true })
   globalThis.__recs = []
   globalThis.__recStreams = []
   globalThis.__readyCalls = 0
   globalThis.__failRepo = null
   globalThis.__finalStarted = false
+  globalThis.__gateRepo = null
+  globalThis.__ensureGate = null
+  globalThis.__failCreateRepo = null
 }
+const materializeEn = () => {
+  const dir = join(tmp, EN_MODEL_REPO)
+  mkdirSync(dir, { recursive: true })
+  for (const f of ['encoder.onnx', 'decoder.onnx', 'joiner.onnx', 'tokens.txt']) writeFileSync(join(dir, f), 'stub')
+}
+const tick = () => new Promise((resolve) => setImmediate(resolve))
+const withTimeout = (p, ms = 300) =>
+  Promise.race([
+    p,
+    new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error(`blocked > ${ms}ms`)), ms)
+      timer.unref?.()
+    }),
+  ])
 const makeRuntime = (getModel) => {
   const options = {
     cacheDir: tmp,
@@ -171,6 +199,7 @@ await t('en：使用 Kroko 路径 + 1.5s 尾垫', async () => {
 
 await t('旧段/在途定稿存在时不切模型；旧段完成后下一段才切并释放旧 recognizer', async () => {
   resetGlobals()
+  materializeEn() // 模型已缓存：不涉及下载，空闲后下一段直接切
   let lang = 'zh'
   const rt = makeRuntime(() => lang)
   await feed(rt, 's', false, 0)
@@ -197,6 +226,7 @@ await t('旧段/在途定稿存在时不切模型；旧段完成后下一段才�
 
 await t('新模型就绪失败时保留旧 recognizer（不先 free，继续用旧模型）', async () => {
   resetGlobals()
+  materializeEn()
   let lang = 'zh'
   const rt = makeRuntime(() => lang)
   await feed(rt, 's', false, 0)
@@ -214,6 +244,7 @@ await t('新模型就绪失败时保留旧 recognizer（不先 free，继续用�
 
 await t('在途 finalize 期间 reset + 切语言仍不 free 旧 recognizer（引用计数守卫）', async () => {
   resetGlobals()
+  materializeEn()
   let lang = 'zh'
   const rt = makeRuntime(() => lang)
   await feed(rt, 's', false, 0)
@@ -238,6 +269,58 @@ await t('在途 finalize 期间 reset + 切语言仍不 free 旧 recognizer（�
   rt.dispose()
 })
 
+await t('目标模型未下载时后台准备，旧 recognizer 不被阻塞；下载失败仍继续服务', async () => {
+  resetGlobals()
+  let lang = 'zh'
+  const rt = makeRuntime(() => lang)
+  await feed(rt, 's', false, 0)
+  await feed(rt, 's', true, 0, new Float32Array(0))
+  lang = 'en'
+  let releaseGate
+  globalThis.__gateRepo = EN_MODEL_REPO
+  globalThis.__ensureGate = new Promise((resolve) => { releaseGate = resolve })
+  // 下载挂起期间，旧 zh 必须立即可用（不能等 ensure）。
+  const r1 = await withTimeout(feed(rt, 's', false, 1))
+  assert.ok(r1 && typeof r1.text === 'string')
+  assert.equal(globalThis.__recs.length, 1, '下载挂起期间不得切模型/重建 recognizer')
+  assert.equal(globalThis.__recs[0].rec.freeCalls, 0)
+  assert.ok(
+    globalThis.__recs[0].config.modelConfig.transducer.encoder.endsWith(`${MODEL_REPO}/encoder.int8.onnx`),
+    '下载挂起期间仍在用旧中文模型',
+  )
+  releaseGate(false)
+  await tick(); await tick()
+  // 后台 ensure 失败后（failUntil 命中）再次识别也不得阻塞或切走旧模型。
+  const r2 = await withTimeout(feed(rt, 's', false, 2))
+  assert.ok(r2 && typeof r2.text === 'string')
+  assert.equal(globalThis.__recs.length, 1)
+  assert.equal(globalThis.__recs[0].rec.freeCalls, 0)
+  rt.dispose()
+})
+
+await t('新 recognizer 创建抛错时保留旧 recognizer（先建后 free）', async () => {
+  resetGlobals()
+  materializeEn()
+  let lang = 'zh'
+  const rt = makeRuntime(() => lang)
+  await feed(rt, 's', false, 0)
+  await feed(rt, 's', true, 0, new Float32Array(0))
+  lang = 'en'
+  globalThis.__failCreateRepo = EN_MODEL_REPO
+  await assert.rejects(feed(rt, 's', false, 1), /stub create failed/)
+  assert.equal(globalThis.__recs.length, 1, '创建失败不得留下半成品 recognizer')
+  assert.equal(globalThis.__recs[0].rec.freeCalls, 0, '创建失败不得释放旧 recognizer')
+  assert.ok(
+    globalThis.__recs[0].config.modelConfig.transducer.encoder.endsWith(`${MODEL_REPO}/encoder.int8.onnx`),
+    '创建失败后旧模型仍应保留',
+  )
+  globalThis.__failCreateRepo = null
+  await feed(rt, 's', false, 1)
+  assert.equal(globalThis.__recs.length, 2, '恢复后下一次识别应切到 en')
+  assert.equal(globalThis.__recs[0].rec.freeCalls, 1, '旧 recognizer 只在新实例创建成功后 free 一次')
+  rt.dispose()
+})
+
 await t('modelStatus.asr.lang/repo 跟随当前流式模型', async () => {
   resetGlobals()
   let lang = 'zh'
@@ -251,6 +334,19 @@ await t('modelStatus.asr.lang/repo 跟随当前流式模型', async () => {
   assert.equal(en.repo, EN_MODEL_REPO)
   assert.deepEqual(en.files.map((f) => f.name), ['encoder.onnx', 'decoder.onnx', 'joiner.onnx', 'tokens.txt'])
   rt.dispose()
+})
+
+await t('配置/客户端/引擎接线：streamingAsrModel 下发并门控英文 backchannel 与端点', async () => {
+  const src = (f) => readFileSync(join(here, '..', 'src', f), 'utf8')
+  const indexSrc = src('index.ts')
+  const clientSrc = src('client.tsx')
+  const asrSrc = src('asr.ts')
+  const hostSrc = src('asr-host.ts')
+  assert.match(indexSrc, /streamingAsrModel: vset\.streamingAsrModel/, '/config 未下发 streamingAsrModel')
+  assert.match(clientSrc, /streamingAsrModel: c\.streamingAsrModel === 'en' \? 'en' : 'zh'/, 'fetchConfig 未透传')
+  assert.match(clientSrc, /streamingAsrModel: \(\) => \(bus\.ui\.boot\?\.streamingAsrModel === 'en' \? 'en' : 'zh'\)/, 'ASR 配置未透传')
+  assert.match(asrSrc, /matchBackchannel\(out\.text \?\? '', config\.streamingAsrModel\?\.\(\) === 'en'\)/, '英文 backchannel 未按模型门控')
+  assert.match(hostSrc, /endpointConfirmMs\(seg\.lastText, spokenMs, seg\.model === 'en'\)/, '英文端点连词未按段模型门控')
 })
 
 console.log(`\n${passed} passed`)

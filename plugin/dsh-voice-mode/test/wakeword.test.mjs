@@ -159,6 +159,13 @@ t('单字唤醒词不走慢路径（1 编辑距离 = 全匹配，保持精确匹
 t('英文唤醒词同音近形（hey dash）', () => {
   assert.equal(matchWakeWord('hey dash', 'hey dsh'), true) // 1 插入编辑
 })
+t('英文短唤醒词（<5 字符）不走容错：普通英文句不得误唤醒', () => {
+  for (const cand of ['The dog barks', 'They do something', 'Hey there']) {
+    assert.equal(matchWakeWord(cand, 'Hey D'), false, `"${cand}" 不应唤醒 "Hey D"`)
+  }
+  assert.equal(matchWakeWord('hey d', 'Hey D'), true) // 精确仍命中
+  assert.equal(matchWakeWord('Hey D, check logs', 'Hey D'), true)
+})
 
 console.log('stripWakePrefix / wakePrefixLength（定稿剥词头，保内容优先）')
 t('精确词头被剥掉', () => {

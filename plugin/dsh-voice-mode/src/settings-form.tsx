@@ -2603,7 +2603,7 @@ function ModelStatusView(): React.ReactElement {
         )}
       </div>
       {mkRow(
-        tr('modelStreamingAsr') + (st?.asr?.lang ? ` · ${tr(st.asr.lang === 'en' ? 'accentEnglish' : 'accentMandarin')}` : ''),
+        tr('modelStreamingAsr') + (st?.asr?.lang ? ` · ${tr(st.asr.lang === 'en' ? 'streamingAsrEn' : 'streamingAsrZh')}` : ''),
         { ready: !!st?.asr?.ready, size: st?.asr?.files?.reduce((a, f) => a + f.size, 0) ?? 0, failLatchMs: st?.asr?.failLatchMs ?? 0 },
         'asr',
         anyDownloading ? st.progress : null,
@@ -3199,8 +3199,8 @@ export function VoiceSettingsCard({
                     field="streamingAsrModel"
                     value={value.streamingAsrModel === 'en' ? 'en' : 'zh'}
                     options={[
-                      { v: 'zh', label: tr('accentMandarin') },
-                      { v: 'en', label: tr('accentEnglish') },
+                      { v: 'zh', label: tr('streamingAsrZh') },
+                      { v: 'en', label: tr('streamingAsrEn') },
                     ]}
                   />
                 </Row>

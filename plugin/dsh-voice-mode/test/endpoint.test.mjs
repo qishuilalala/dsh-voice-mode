@@ -44,4 +44,16 @@ t('CONJUNCTION_TAIL 正则集生效（尾部带空格容错）', () => {
   assert.ok(!CONJUNCTION_TAIL.test('目前'))
 })
 
+console.log('英文连词（仅 english=true 启用，默认中文路径零行为变化）')
+t('英文连词/延续词结尾（大小写不敏感、允许尾随 ASCII 标点）→ 800ms', () => {
+  for (const s of ['We should check the logs and', 'we should check the logs AND,', 'but the server is down so', 'I will finish this because', 'first then', 'also', 'plus']) {
+    assert.equal(endpointConfirmMs(s, 3000, true), 800, `"${s}" 应升档`)
+  }
+  for (const s of ['sand', 'command', 'also known as', '今天天气不错。']) {
+    assert.equal(endpointConfirmMs(s, 3000, true), 200, `"${s}" 不应升档`)
+  }
+  // 默认参数（中文/未传 english）不启用英文规则
+  assert.equal(endpointConfirmMs('We should check the logs and', 3000), 200)
+})
+
 console.log(`\nendpoint：${passed} 项通过`)
