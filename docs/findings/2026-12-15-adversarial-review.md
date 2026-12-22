@@ -15,7 +15,7 @@
 | 5 | **配置层密钥被标成「已保存/已配（面板）」并给无效「清除」**（实机确认 `keysFromConfig.mimoApiKey=true` 时 UI 显示「已保存」） | 仅配置层有 key 时显示「已配（配置文件）」且隐藏无效果清除；若用户在本面板刚保存覆盖仍保留清除入口；密钥输入框按字段标签命名，行内说明按钮无障碍名称带字段名 | 实机：MiMo 密钥一栏显示「已配（配置文件）」、清除按钮数量 0；`GET /settings` 同时给出 `keys` 与 `keysFromConfig` 佐证 |
 | 6 | **设置卡头部描述被截断**且把生效时机说成「即时」 | 摘要缩短为「本地识别、逐句朗读、开口即可打断；四段设置，改完自动保存。」 | 实机：设置对话框头部完整显示新描述（旧文案在对话框宽度下截断到「显示与交…」） |
 | 7 | **测试成本/保真度**：`host-fixes` 两条 sweep 行为用例真实等待 29s+29.2s；`slot-resilience` 把 `shell.overlay` 错当 `single`、延迟声明从未覆盖 | 测试侧仅将 30000ms 的 sweep interval 缩为 100ms（生产代码与其它定时器不变）；slot fake 按 0.3.0 真相改为 `list`，新增「更低 priority 抢占」「晚于 apply 声明」2 个行为用例；增加临时目录兜底清理 | `host-fixes` 单文件 3.73s（21 项全过；移除 finalizing 判据时守卫测试红）；slot-resilience 7 项通过；全量 123 文件通过（129.9s） |
-| 8 | **文档/状态漂移**：兼容契约顶部仍写 `0.3.0-rc.1`、32/29；根 README 上界旧；STATE 把发布提交与 tag 指向混写；`check-dsh-version.sh` 留有失效 awk 回退与过期计数 | 顶部矩阵同步 `0.3.0-rc.2` / 11/33/30；新增 `test/compat-contract-doc.test.mjs` 从 `verify-dual.sh` 复算顶部/README/STATE；修正 release 提交/tag 关系；清理本地脚本回退（该脚本不入库） | 新测试 3 项；`check:doc-anchors` DRIFT 0/0、无法判定 110/110；`check:release-sync`/`check:engines`/`check:root-manifest` 均 exit 0 |
+| 8 | **文档/状态漂移**：兼容契约顶部仍写 `0.3.0-rc.1`、32/29；根 README 上界旧；STATE 把发布提交与 tag 指向混写；`check-dsh-version.sh` 留有失效 awk 回退与过期计数 | 顶部矩阵同步 `0.3.0-rc.2` / 11/33/30；新增 `test/compat-contract-doc.test.mjs` 从 `verify-dual.sh` 复算顶部/README/STATE；修正 release 提交/tag 关系；清理本地脚本回退（该脚本不入库） | 新测试 3 项；`check:release-sync`/`check:engines`/`check:root-manifest` 均 exit 0 |
 
 ## 二、未修 / 需决策
 
@@ -45,7 +45,7 @@
 ## 三、验证记录
 
 - 全量：`npm test` → **123/123 文件通过**（129.9s；`host-fixes` 3.73s）。
-- 门禁：`typecheck`、`check:build-tag`、`check:lib-drift`、`check:doc-anchors`（DRIFT 0/0、无法判定 110/110）、`check:release-sync`、`check:engines`、`check:root-manifest` 全部 exit 0。
+- 门禁：`typecheck`、`check:build-tag`、`check:lib-drift`、`check:release-sync`、`check:engines`、`check:root-manifest` 全部 exit 0。
 - 发布（v0.7.55）：tag 推送触发 Release 工作流 2m15s 成功（全部门禁 + `pnpm test` + `check:lib-drift` + OIDC publish + Release）；npm `0.7.55` 的 `gitHead=705d5f7`、`_npmUser=GitHub Actions`（OIDC）、tarball sha512 与 `dist.integrity` 一致、23 文件、两份产物 BUILD_TAG 均为 `705d5f7`；CI 4/4 与 Plugin Security Scan success；`gh release view v0.7.55` 正文与 CHANGELOG 0.7.55 段一致。
 - 实机（Chromium，1280×720）：待生效提示/快捷键/自动发送/交互模式/工具提示音对照、配置层密钥显示与清除按钮数量、设置卡头部摘要；测试后设置恢复原值（`autoSend=true`、`mode=hold`、`shortcut=Ctrl+Shift+V`、`toolBeep=false`）。
 - 未做：真机麦克风/扬声器听感、Electron 桌面实际安装、浅色主题、L4 真实 LLM 闭环、跨平台。

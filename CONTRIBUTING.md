@@ -27,7 +27,6 @@ pnpm run build
 pnpm run check:lib-drift
 pnpm run typecheck
 pnpm test
-pnpm run check:doc-anchors
 pnpm run check:root-manifest
 node scripts/check-notices-versions.mjs
 ```

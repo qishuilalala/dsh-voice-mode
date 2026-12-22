@@ -1,5 +1,5 @@
 // 文档 × 矩阵真源一致性：兼容契约顶部、根 README、STATE 不得与 verify-dual.sh 漂移。
-// 起因：0.3.0-rc.2 轮次曾只追加 §38 而漏改顶部（上界/默认集/历史计数全停在 rc.1），
+// 起因：新增版本线时曾只追加历史记录而漏改顶部（上界/默认集/历史计数停在旧值），
 // 现有门禁都不读这份文档，导致发布版首页给出过期上界（2026-12-15 审查 I-3）。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -36,7 +36,7 @@ const t = (name, fn) => {
   console.log('  ✓ ' + name)
 }
 
-t('兼容契约顶部：上界 = 历史全集最大值，且与 §38 的「已验证至」一致', () => {
+t('兼容契约顶部：上界 = 历史全集最大值，且与「已验证至」一致', () => {
   const m = /已验证上界为 `([^`]+)`/.exec(top)
   assert.ok(m, '顶部缺「已验证上界为 `…`」')
   assert.equal(m[1], latest)

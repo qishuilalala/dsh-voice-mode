@@ -5,7 +5,7 @@
  * 用法：DSH_HOME=<隔离 home> node scripts/smoke-settings.mjs <dsh-url>
  *   由 smoke-runtime.sh 在 mic/console 冒烟之后调用（同一隔离实例）。
  *
- * 按宿主形态自适应两条路径（卡片入口不同，见 compat-contract §13）：
+ * 按宿主形态自适应两条路径（卡片入口不同，见 compat-contract）：
  *   - 0.1.7+：Plugins → 点开已安装的 dsh-voice-mode → 详情页内的卡片；
  *     数据面 = 插件自己的 /voice-mode/settings，另校验覆盖层文件、非法值/未知键/跨源写入被拒。
  *   - ≤0.1.6：Settings → Plugins → 卡片；数据面 = 官方 settingsScope（不校验覆盖层文件）。

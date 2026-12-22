@@ -684,7 +684,7 @@ export function apply(ctx: any): void {
     ),
   )
 
-  // 设置卡片。槽位与数据面是两个独立维度（各版本实测，见 compat-contract §13）：
+  // 设置卡片。槽位与数据面是两个独立维度（各版本实测，见 compat-contract）：
   //  - 槽位：≤0.1.5 只有 settings.plugin.item（Settings → Plugins）；≥0.1.6-alpha 起只有
   //    plugins.bundle.config（插件详情页，key = 本包名）。宿主上不存在的槽位注册是惰性的，故两个都注册。
   //  - 数据面：有 settingsScope（≤0.1.6）走官方设置存储；0.1.7+ 无该服务、官方存储拒写本插件条目

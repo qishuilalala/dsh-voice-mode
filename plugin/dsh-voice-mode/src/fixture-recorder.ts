@@ -3,7 +3,7 @@
  *
  * 目的：把真机上的 mic / TTS 参考 / AEC 残差三条时间线录下来，供离线重放与标定。
  * 首要待测量的问题：**AEC 后残差是否保留语音包络（crest factor）**——它决定
- * docs/findings/2026-09-02-echo-gate-ratchet.md 里哪个分支成立。
+ * ADR-0005/0006 中的声学边界是否成立。
  *
  * ── 开关（localStorage，改完刷新页面）──
  *   localStorage.setItem('dsh-voice-mode.record', 'meta')  // 只录逐帧统计（几十 KB）

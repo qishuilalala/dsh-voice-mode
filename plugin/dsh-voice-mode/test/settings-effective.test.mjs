@@ -30,7 +30,7 @@ const t = (name, fn) => {
 
 const stringsSrc = read('src/strings.ts')
 const formSrc = read('src/settings-form.tsx')
-const readmeSrc = readFileSync(join(repoRoot, 'README.md'), 'utf8')
+const readmeSrc = readFileSync(join(repoRoot, 'plugin/dsh-voice-mode/README.md'), 'utf8')
 
 t('文案诚实：四档分组，白名单字段归「下次进入」不再声称即时', () => {
   const m = /settingsEffectiveNote: '([^']*)'/.exec(stringsSrc)
@@ -99,7 +99,7 @@ t('settings-form：字段清单在模块、展示映射在 UI、提示块已渲�
   assert.ok(formSrc.includes('useSyncExternalStore(subscribeRuntimeBoot, getRuntimeBoot, getRuntimeBoot)'), '待生效镜像未订阅（fetchConfig 后卡片不重算）')
 })
 
-t('README：设置入口引导 + 四档生效时机', () => {
+t('插件 README：设置入口引导 + 四档生效时机', () => {
   assert.ok(readmeSrc.includes('设置（Settings）→ 语音模式（Voice Mode）'), '缺全版本通用入口引导')
   assert.ok(readmeSrc.includes('生效时机分四档'), '缺四档生效时机说明')
   assert.ok(readmeSrc.includes('当前生效值'), '缺当前生效值指引')

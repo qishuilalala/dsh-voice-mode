@@ -137,7 +137,7 @@ Issue 方向正确；v0.7.56 范围收敛为**流式模型选项**，v0.7.57 追
 - 聚焦单测：`test/asr-streaming-model.test.mjs`（9 项：默认 zh/0.5s pad、en/1.5s pad、已缓存时旧段/空 final 后切换、下载中/失败不阻塞旧 recognizer、新模型失败保留旧模型、创建抛错保留旧模型、在途 finalize+reset 引用守卫、modelStatus 跟随、/config 与英文门控接线）、`test/wakeword.test.mjs`（39 项，含英文短词误唤醒负例）、`test/backchannel.test.mjs`（32 项，含 en 门控）、`test/endpoint.test.mjs`（8 项，含英文连词）、`test/prefetch-pins.test.mjs`（7 项，含 revision 挂载/逐文件锁版本）、`test/strings-coverage.test.mjs`（21 项）、`test/settings-doc-consistency.test.mjs`、`test/settings-effective.test.mjs`、`test/asr-host-rebuild.test.mjs` 等均通过；`pnpm test` **124/124 文件**通过（L4 真实 LLM 首跑因 MiMo 合成 32.8s 超 30s 预算失败，复跑 8.75s 通过，属外部延迟波动）。
 - 真实模型端到端（`createAsrRuntime`，WASM，senseVoice=false）：英文 Edge 音频经 en-kroko 输出 `Can you check the logs for the desktop app and tell me why the build failed?`；切 zh 后中文音频输出完整中文；`modelStatus` 跟随为 zh。日志中 `asr-ready` 按模型到达；无 CJK 英文残留。
 - 真实模型全链路（临时宿主加载真实 `apply`/设置存储，挂真实 zh/en/VAD/SenseVoice 模型，`senseVoice` 关/开分别跑）：`/settings` 默认 zh、写 en 返回 200、非法 `fr` 返回 400 且不覆盖、重启后仍为 en；`/config` 返回 `streamingAsrModel`；`/toggle` + `/asr` 在默认 zh 下英文 partial 为中文、SenseVoice final 为英文；切 en 后 partial/final 为英文；切 zh 后中文；`/models/status` 随设置为 en/zh 且 ready=true。**尚未覆盖真实麦克风/口音/噪声**；线上宿主已重启并核对 v0.7.57（见上）。
-- 已运行并通过：`pnpm run build`、`pnpm run check:lib-drift`（6 产物一致）、`pnpm run typecheck`、`pnpm test`（**124/124 文件**）、`pnpm run check:doc-anchors`（与基线精确一致）、`pnpm run check:root-manifest`、`node scripts/check-notices-versions.mjs`。
+- 已运行并通过：`pnpm run build`、`pnpm run check:lib-drift`（6 产物一致）、`pnpm run typecheck`、`pnpm test`（当时 124/124 文件）、`pnpm run check:root-manifest`、`node scripts/check-notices-versions.mjs`。
 - 待补：真实麦克风/口音验收、Kroko 许可版本确认、真机体验（1.3s cadence、混合语种）；线上宿主已重启并核对版本/设置读写，但未做真实麦克风录音。
 
 ## 9. 证据位置

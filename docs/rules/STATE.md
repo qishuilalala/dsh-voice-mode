@@ -1,46 +1,23 @@
 # 当前恢复点（2026-12-22）
 
-> 本文件是唯一任务恢复点，按状态重写，保持 ≤120 行，不追加流水账。早期批次记录见[旧账本档案](archive/STATE-until-2026-11-12.md)，阶段性计划与审查记录见[历史归档](../archive/README.md)。
+> 只记录现在有效的事实和下一步；历史、过程与证据留在 Git 历史。任务完成后重写本文件，不追加流水账。
 
-## 当前版本与发布状态
+## 版本与运行态
 
-- 最新正式版为 `v0.7.57`（2026-12-22；发布主提交 `7222e8a`，tag `v0.7.57` 指向 lib 提交 `74f6874`；npm `latest=0.7.57`（gitHead `74f6874`）、GitHub Release 已生成）。该版为**修复 + 体验**：Issue #88 英文流式识别后续修正（未缓存时后台准备不阻塞旧模型、新 recognizer 创建失败保留旧模型、英文短唤醒词禁模糊容错、英文 `okay/right` 让位与英文连词端点仅 en；设置「流式识别语言」与 SenseVoice 交叉说明/README 修正）。上一正式版为 `v0.7.56`（英文流式识别选项，发布主提交 `e504b8e` / tag `v0.7.56` 指向 `b520cbe`）。
-- 兼容上界推进到 dsh **`0.3.0-rc.4`**：现行矩阵 11/35/32（默认 11 版＝各线最新含 0.3 线 `rc.4`；历史全集 35 版、核心冒烟 32；2026-12-19 `latest` 由 rc.3 升到 rc.4 后从 12 版回收，见[兼容契约 §41](../compat-contract.md)）；rc.4 四层实证见[兼容契约 §40](../compat-contract.md)（§39 为 0.3.0-rc.3、§38 为 0.3.0-rc.2）。
-- 构建使用 [vendor](../../plugin/dsh-voice-mode/vendor) 内锁定的 `@voice-mode/core@0.1.0` 压缩包，`lib/` 产物与源码分提交。
-- 依赖维护（2026-12-16，Dependabot 合并，无版本发布）：`sherpa-onnx` / `sherpa-onnx-node` 2.0.4（真实模型离线闸 10/10）、`@deepseek-ai/cordis` 4.2.0、`@deepseek-ai/schemastery` 3.20.0、`playwright-core` 1.66.0、`@types/node` 26.6.12；`lib/` 随内联依赖重建（main `b10c0e0`）。
-
-## 本机运行态与部署边界
-
-- **安装与构建**：正式包用 `dsh plugin --profile web add dsh-voice-mode` 安装，`web` 按实际 profile 替换。源码安装、重建与提交产物见[贡献指南](../../CONTRIBUTING.md#本地开发)。
-- **生效方式与升级**：浏览器侧 bundle 按请求读盘（刷新页面即生效）；宿主入口产物在进程启动时加载（**需重启宿主**）。只刷新不重启会形成「界面新、宿主旧」的混合版本，宿主侧修复静默不生效；插件自 0.7.49 起会在版本不一致时提示刷新/重启。
-- **当前线上运行态（2026-12-22 17:13:39 重启复核）**：dsh.service 启动于 17:13:39；线上 `/config` 的 buildTag 为 `7222e8a`（v0.7.57），`streamingAsrModel=zh`；`/settings` 默认 zh、`/models/status` 的 asr 为 zh 且 ready=true；线上 API 切 en 后 config/models 变 en，再切回 zh 恢复。真实麦克风仍未验证。
-- **发布时已知未闭环**：真实麦克风/口音/噪声/回声验收与 Kroko CC-BY-SA 版本确认在 v0.7.56/v0.7.57 发布时仍未完成（按维护者明确指令推进），保留为后续复核项；不得写成已完成验收。
+- **最新正式版**：`v0.7.57`（发布提交 `7222e8a`，tag `v0.7.57` 指向 lib 提交 `74f6874`；npm `latest=0.7.57`、`gitHead=74f6874`，GitHub Release 已生成）。内容为 Issue #88 英文流式识别后续修正 + 中英文体验/文档修正；上一版为 `v0.7.56`。
+- **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.3.0-rc.4`（矩阵 11/35/32）；细节见 [兼容契约](../compat-contract.md)。构建使用 `vendor` 内锁定的 `@voice-mode/core@0.1.0`；`lib/` 与源码分提交。
+- **线上运行态**：2026-12-22 17:13:39 重启 dsh.service 后加载 v0.7.57，`/config` 的 `buildTag=7222e8a`、`streamingAsrModel=zh`；设置默认 zh，ASR 模型 zh 且 ready；线上 API 切 en 再切回 zh 已验证。真实麦克风仍未验证。
 - **回滚锚点**：上一正式版本 `v0.7.56`，当前正式版本 `v0.7.57`。
 
-## 后续工作重点
+## 开放风险
 
-- **Issue #88 后续（已随 v0.7.56/v0.7.57 发布）**：真实麦克风/口音/噪声验收仍需复核；Kroko 上游只标 CC-BY-SA（版本未写、LICENSE 为空）已按运行时下载未修改权重+NOTICE 署名/链接处理，版本确认保留为后续项；英文 partial 约 1.25s 更新的体验、SenseVoice 语言锁另立后续。证据见 [ADR-0017](../adr/0017-streaming-asr-model.md) 与 [核实报告](../findings/2026-12-22-issue-88-english-streaming-asr.md)。
-- **真机验收仍是最大缺口**：近几个版本（v0.7.46 起的运行时栈、v0.7.47+ 的尾句与重播修复）行为证据来自自动化与真实模型离线闸；[四项必过清单](../qa/must-verify-manually.md)与真实麦克风启动/退出、`0.2.3` 线上的真实语音往返均待维护者复核，失败即开补丁 PR。
-- **L4（真实 LLM 回复→朗读闭环）自动化子集已闭环**（2026-11-27）：`npm run verify:l4` 用真实 LLM 通道取回复 → 交 MiMo 引擎合成 → 断言音频字节/容器格式/延迟并做密钥外泄自检；无凭据时跳过（非通过）。**仍非真机验收**：不覆盖收音、播放与听感，详见 [L4 回归说明](../qa/l4-real-llm.md)。
-- **[11 月实施规划](../plan/plan-2026-11.md) 窗口已续期至 12-22**（2026-12-08 续期，用户授权自主规划）：优先 MiniMax 配额/模型路由治理（M4 与 M3.1-Flash 分层、Go 兜底策略、配额告警）；并行推进四项真机必过清单、上游兼容巡检与 Issue #15 未闭环项。
-- 持续跟进 `@deepseek-ai/dsh` 上游（每日巡检工作流 + `npm run check:engines` 双保险）；`0.1.3` 线为已登记未验证，若要收编按脚本注释路径补验。
-- **DSH Store 上架状态长期跟进**（`npm run check:store`）：商店 8 小时自动复检我们的默认分支，我们会比对状态与原因清单；已修掉 `LICENSE` 被识别为 NOASSERTION 的问题（GitHub 现为 MIT），其余「运行依赖供应链 / 权限信号 / 动态加载」属高权限项目的人工评审档。机制与判据见 [上架跟进说明](../qa/dsh-store-submission.md)。
-- 观察线上反馈：重点是 **2.0.4 运行时栈**下的识别延迟、60s 长段定稿完整度、manual 外放自打断，以及 Issue #78 尾句问题在真实外放回声环境下的复测。
-- **12-15 对抗复核遗留**（[发现](../findings/2026-12-15-adversarial-review.md)）：Important 3 项（同机反代回环判定安全边界、`X-Forwarded-For` 首段可伪造致限流分桶可轮换、`/focus` 首次加载竞态）与待复现 2 项（tap 提前结束未带 `finish` 时尾部 flush、切会话/隐藏标签页定稿收尾）尚未闭环；本轮无代码改动，待维护者决策或真机复现，见报告「二、未修 / 需决策」。
+- **真机验收未完成**：真实麦克风、多口音、噪声、回声与听感尚未复核；自动化、真实模型离线链路与 TTS 样本不能替代。步骤见 [must-verify-manually](../qa/must-verify-manually.md)。
+- **Kroko 许可版本未确认**：英文流式模型上游只标 CC-BY-SA、未写版本；当前按运行时下载未修改权重 + NOTICE 署名/链接处理，商用前需确认。
+- **2026-12-15 对抗复核遗留**：同机反代回环判定、`X-Forwarded-For` 分桶、`/focus` 首次加载竞态三项 Important，以及两项待复现项仍未闭环；见 [报告](../findings/2026-12-15-adversarial-review.md)。
+- **体验观察**：英文 partial 约 1.25s 更新；SenseVoice 语言锁、混合语种体验仍是后续议题。
 
-## 维护者职责边界
+## 入口
 
-- **真机声学验收**：发布前按 [四项必过清单](../qa/must-verify-manually.md) 与 [完整真机清单](../qa/real-machine-acceptance-checklist.md) 复核麦克风收音、回声打断与实际听感；自动化测试与隔离浏览器冒烟不替代真实音频硬件体验。
-- **仓库与发布管理**：正式版打标签发布及私有环境凭据管理由维护者执行；公开仓库文档不记录私有主机路径、进程信息或密钥内容。
-- **分支保护（2026-11-26 实测，已配置）**：`main` 的必需检查为 `test` / `install (18)` / `install (22)` / `audit` / `scan`，禁强推与删分支；`enforce_admins=false`，因此维护者仍可用 `--admin` 绕过（历史做法），如需强制约束需单独决定。
-
-## 关键参考入口
-
-| 入口 | 说明 |
-| --- | --- |
-| [兼容契约](../compat-contract.md) | 各目标 `dsh` 版本验证矩阵、跨平台运行时支持表与未覆盖边界 |
-| [变更日志](../../CHANGELOG.md) | 各已发布版本与 `Unreleased` 的功能、修复与兼容说明 |
-| [根 CONTEXT](../../CONTEXT.md) / [文档速查](../CONTEXT.md) | 核心不变量、设置实现和模块职责索引 |
-| [依赖政策](../dependency-policy.md) | 依赖升级与 `engines` 准入承诺的判据（R1–R7） |
-| [离线门禁记录](../qa/offline-gates.md) | 本地真实模型合成与识别闭环的延迟、打断与准确率基线 |
-| [历史归档目录](../archive/README.md) | 2026 年 8–11 月阶段性实施计划与专项代码审查档案 |
+- 用户：根 [README](../../README.md)、[插件说明](../../plugin/dsh-voice-mode/README.md) / [English](../../plugin/dsh-voice-mode/README.en.md)
+- 开发：根 [CONTEXT](../../CONTEXT.md)、[贡献指南](../../CONTRIBUTING.md)、[文档索引](../README.md)
+- 测试：`cd plugin/dsh-voice-mode && pnpm run typecheck && pnpm test`；真机与离线门禁分别见 [must-verify-manually](../qa/must-verify-manually.md)、[offline-gates](../qa/offline-gates.md)。

@@ -1,5 +1,5 @@
 /**
- * /preview 错误归类单测（docs/competitive/backlog.md 缺口 #3）。
+ * /preview 错误归类单测。
  * 运行：node test/preview-error.test.mjs（npm test 串联）
  *
  * 背景：src/index.ts 的 classifyPreviewError(msg)（模块私有，未导出）把引擎/网络/合成

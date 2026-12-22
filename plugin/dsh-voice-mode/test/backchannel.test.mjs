@@ -53,11 +53,11 @@ t('"好" ✓', () => assert.equal(matchBackchannel('好'), true))
 t('"行" ✓', () => assert.equal(matchBackchannel('行'), true))
 t('"是" ✓', () => assert.equal(matchBackchannel('是'), true))
 t('"好好" ✓（双字）', () => assert.equal(matchBackchannel('好好'), true))
-t('英文 "so/um/uh/yeah/ok" ✓（right=5 字符超 §10 R4b ≤4 上限——plan §7.2/§10 内部冲突，按 §10 严格执行，right 被滤）', () => {
+t('英文 "so/um/uh/yeah/ok" ✓（right=5 字符超默认 ≤4 上限，默认路径被滤）', () => {
   for (const w of ['so', 'um', 'uh', 'yeah', 'ok']) {
     assert.equal(matchBackchannel(w), true, `"${w}" 应命中`)
   }
-  assert.equal(matchBackchannel('right'), false, 'right=5 字符超 ≤4 上限（plan §10 R4b 边界保护）')
+  assert.equal(matchBackchannel('right'), false, 'right=5 字符超默认 ≤4 上限（边界保护）')
 })
 t('英文模式（english=true）：okay/right 可达；默认中文模式仍零变化', () => {
   for (const w of ['okay', 'Okay.', 'right', 'Right', 'ok']) {

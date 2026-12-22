@@ -1,7 +1,7 @@
 /**
  * 埋点链 final-ready 边界（2026-11-03）：「宿主定稿耗时」必须能被单独量出来。
  *
- * 背景（第一性原理复核，见 docs/findings/2026-11-02-voice-engines-first-principles.md §11 P2/P6）：
+ * 背景（第一性原理复核）：
  * 既有 7 段链里 `submitted → first-llm-token` 把两件量级可差一个数量级的事并在一段——
  *   · 宿主定稿：zipformer 尾垫定稿与 SenseVoice 整段重译并行计算，但关键路径
  *     `await senseP`（src/asr-host.ts）会等 SenseVoice（上限 20s；既有审计实测 60s 段

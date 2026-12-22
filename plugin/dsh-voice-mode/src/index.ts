@@ -1013,7 +1013,7 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
-  // --- 设置命名空间（双路径兼容，docs/compat-contract.md §10）---
+  // --- 设置命名空间（双路径兼容，见 docs/compat-contract.md）---
   // 路径 A（dsh ≤ 0.1.6 全版本）：ctx.settings.register(ns, schema, {base}) 存在，
   //   走官方分层「schema 平台常量默认 ⊕ config base ⊕ 用户文档」，提供 get() + watch()。
   // 路径 B（dsh 0.1.7+）：官方移除 register（SettingsForms 只余 configure/describe/
@@ -2713,8 +2713,8 @@ async function* tapActiveStream(
 
 /**
  * 尾句丢失排查（默认关，零行为影响）：`DSHVM_TTS_DEBUG=1` 时按时间序打「每句帧」与「idle」。
- * 用途：判定尾句音频是没离开宿主、还是离开后客户端没起播——配方见 docs/qa/tts-tail-diagnosis.md。
- * 放在文件末尾是刻意的：函数声明提升可用，同时不加/不移任何已有行，避免 doc-anchors 行号漂移。
+ * 用途：判定尾句音频是没离开宿主、还是离开后客户端没起播。
+ * 放在文件末尾是刻意的：函数声明提升可用，且不打断主路径阅读。
  */
 function ttsDebug(line: string): void {
   const on = process.env.DSHVM_TTS_DEBUG

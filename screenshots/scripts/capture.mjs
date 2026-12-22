@@ -62,7 +62,7 @@ const SHOTS = [
   { id: 'S12', file: 'S12-autoresume-hint.png',         status: 'ready',  desc: 'autoResume 引导 notice（人工切会话后截屏）' },
 ];
 
-// S01 校验的 4 个字段（真源：docs/qa/real-machine-acceptance-checklist.md 阶段 7.4）
+// S01 校验的 4 个字段（设置面板字段的采集时点快照）
 const CONFIG_FIELDS = [
   { key: 'senseITN',           type: 'boolean' },
   { key: 'captionFontSize',    type: 'number' },

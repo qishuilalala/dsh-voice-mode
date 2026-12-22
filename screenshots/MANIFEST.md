@@ -2,7 +2,7 @@
 
 > 素材与录制指引保留采集时点；录制前按目标版本核对界面和设置。演示只展示所录流程，不代替真实设备、跨平台或当前发布验收。
 
-> 10 张截图覆盖核心 UI 流程（截图源对应 `docs/qa/real-machine-acceptance-checklist.md` 21 项真机验收清单）。
+> 10 张截图覆盖核心 UI 流程（截图源对应 [真机最小清单](../docs/qa/must-verify-manually.md)；采集时点为历史快照）。
 > 状态列说明：`✅ 已实测落盘` = 已用真机跑通并产出 PNG；`模板 + 待真机` = 需要麦克风/屏录等真实语音交互，待人工补拍。
 > 两个脚本：`capture-live.mjs`（**推荐**，真实驱动 UI 并裁到设置对话框）/ `capture.mjs`（旧模板，只 `goto()` 后截整页，无法把界面带到目标状态，且整页会带上左侧会话列表）。
 > 截图文件命名：`S<ID>-<slug>.png`（slug 见 `capture.mjs` 内 SHOTS 定义），统一落在 `screenshots/` 下，不覆盖 `assets/` 现有 5 张 PNG。

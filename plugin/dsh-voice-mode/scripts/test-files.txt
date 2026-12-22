@@ -3,7 +3,6 @@ test/check-lib-drift.test.mjs
 test/check-build-tag.test.mjs
 test/runtime-boot.test.mjs
 test/compat-contract-doc.test.mjs
-test/check-doc-anchors.test.mjs
 test/segmenter.test.mjs
 test/aec.test.mjs
 test/download.test.mjs
@@ -94,7 +93,6 @@ test/engine-rebuild.test.mjs
 test/engine-kind.test.mjs
 test/effective-pending.test.mjs
 test/voice-resolution.test.mjs
-test/doc-current-anchors.test.mjs
 test/prefetch-pins.test.mjs
 test/redact.test.mjs
 test/tts-mimo.test.mjs

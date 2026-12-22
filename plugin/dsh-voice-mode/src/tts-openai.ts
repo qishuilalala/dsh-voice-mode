@@ -410,7 +410,7 @@ export const OPENAI_PRESETS: Record<string, OpenAiPreset> = {
 
 /**
  * 按预设解析远端地址与模型：未知/空预设返回 null（调用方回落 Config 文件值）。
- * 纯函数（便于单测；网络形状见 docs/plan/tts-expansion-2026-11-18.md 一手表）。
+ * 纯函数（便于单测）。
  */
 /**
  * 解析该预设应使用的 key：`apiKeys[presetId]` 优先，其次 `apiKey`。

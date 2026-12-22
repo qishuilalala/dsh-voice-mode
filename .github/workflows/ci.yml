@@ -45,10 +45,6 @@ jobs:
       # 升级 dsh 前先红一步，避免升级后客户端静默挂不上。
       - name: Anchor health check
         run: npm run check:anchors
-      # 文档 file:line 锚点守卫（Issue #15 R15）：代码批每次改动 src 都会批量作废文档锚点，
-      # 该缺陷已复发两轮，故加机械守卫——新增锚点债务即红（exit 2），历史债务记在基线文件里。
-      - name: Doc anchor health check
-        run: npm run check:doc-anchors
       # E-2：notices 表里的内联包版本必须与 pnpm-lock.yaml 一致（follow-redirects 1.16.0 vs 1.16.1 漂移的守卫）
       - name: Third-party notices version check
         run: node scripts/check-notices-versions.mjs

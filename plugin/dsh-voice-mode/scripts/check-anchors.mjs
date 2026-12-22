@@ -49,7 +49,7 @@ const targets = process.argv.slice(2).length ? process.argv.slice(2) : DEFAULT_T
 /**
  * 已登记的「锚点包在该版本线不再发布」例外。
  * 条目保留 inject 是为了旧宿主（≤0.1.5 的 settings.plugin.item 由该包声明）；新宿主缺包时
- * 客户端按 system.ts 的 graphRows 静默跳过，实测不报错（见 compat-contract §32）。
+ * 客户端按 system.ts 的 graphRows 静默跳过，实测不报错（见 compat-contract）。
  */
 const KNOWN_ABSENT = [
   { anchor: '@deepseek-ai/dsh-client-ui-settings-plugins', from: '0.2.3-alpha.0', note: '0.2.3 线起停发；设置卡槽位改由 dsh-client-ui-plugin-manager 声明' },

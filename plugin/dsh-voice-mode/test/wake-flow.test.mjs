@@ -263,7 +263,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (p.get('vadOnly') === '1') {
     hostLog.detects++
     // Issue #15 批 1：vadOnly 响应可编程 + detect 延迟 dial。忠实真机 fixture 语义：
-    // Silero 检测 VAD 不被纯回声触发（0/937 帧，CONTEXT.md:59），故纯回声段（>0.2）回
+    // Silero 检测 VAD 不被纯回声触发（历史真机 0/937 帧，见 CONTEXT/ADR-0006），故纯回声段（>0.2）回
     // false；用户语音段回 true。**子窗帧级近似**（任一 100ms 子窗均值落语音频段即 true）：
     // 整窗均值判会把「回声尾+语音」混合体误判为回声（RTT 劣化下混合体常见），帧级判才
     // 忠实「VAD 在窗内某处见到语音」。onset 由引擎锚请求体起点（不受本延迟影响）。
@@ -274,7 +274,7 @@ globalThis.fetch = async (url, init = {}) => {
     const sub = Math.round(SR * 0.1)
     for (let off = 0; off + sub <= raw.length && !isSpeech; off += sub) {
       const a = meanAbs(raw.subarray(off, off + sub))
-      // 语音频段 [0.03,0.2)（回声频段 >0.2 不触发：Silero 不被纯回声触发，CONTEXT.md:59）
+      // 语音频段 [0.03,0.2)（回声频段 >0.2 不触发：Silero 不被纯回声触发，见 CONTEXT/ADR-0006）
       // ∪ 洪亮语音频段（>LOUD_AMP_MIN，用户声音盖过回声地板时的真实形态）。
       if ((a >= 0.03 && a < 0.2) || a >= LOUD_AMP_MIN) isSpeech = true
     }
