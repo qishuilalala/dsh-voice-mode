@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "116c47c";
+globalThis.__DSHVM_BUILD_TAG__ = "17fdcac";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -1740,6 +1740,37 @@ var MODEL_FILES = [
   { file: "joiner.int8.onnx", sha256: "b34584dc6f561089e1d747fedebb3765f2caa72c927ef54d7ca55e5ae40a814b" },
   { file: "tokens.txt", sha256: "6193c7ea1c96d0d9a1e9652789b40d13a8a913b434a5451e93158f5a09fd6652" }
 ];
+var EN_MODEL_REPO = "csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06";
+var EN_MODEL_REVISION = "572aaf4e2e0c603c3fc2a574d096e755a178faa1";
+var EN_MODEL_FILES = [
+  { file: "encoder.onnx", revision: EN_MODEL_REVISION, sha256: "d4881c57449d581e0770fd53fa66c2fdc6cd167d92ece7c715e603defc96d9d4" },
+  { file: "decoder.onnx", revision: EN_MODEL_REVISION, sha256: "455ba38466fce8d5a57e7db68a323b684079ca4d9e1dd93a740d9b2429aae3b1" },
+  { file: "joiner.onnx", revision: EN_MODEL_REVISION, sha256: "d406f616736350e2a7df3e39398b78eb2fc1a2ca6973a19d3853fa3227e25b52" },
+  { file: "tokens.txt", revision: EN_MODEL_REVISION, sha256: "396dbeb5f4858875690716084f54e90d339679d0ba3e6b5b584f3d7589254d2d" }
+];
+var STREAMING_MODELS = {
+  zh: {
+    repo: MODEL_REPO,
+    files: MODEL_FILES,
+    encoder: "encoder.int8.onnx",
+    decoder: "decoder.onnx",
+    joiner: "joiner.int8.onnx",
+    tokens: "tokens.txt",
+    finalizePadSec: 0.5
+  },
+  en: {
+    repo: EN_MODEL_REPO,
+    files: EN_MODEL_FILES,
+    encoder: "encoder.onnx",
+    decoder: "decoder.onnx",
+    joiner: "joiner.onnx",
+    tokens: "tokens.txt",
+    finalizePadSec: 1.5
+  }
+};
+function resolveStreamingAsrModel(raw) {
+  return raw === "en" ? "en" : "zh";
+}
 var VAD_REPO = "csukuangfj/vad";
 var VAD_FILES = [
   { file: "silero_vad.onnx", sha256: "a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28" }
@@ -1792,16 +1823,17 @@ function rmsOf(samples) {
   return Math.sqrt(sum / samples.length);
 }
 function createAsrRuntime(options) {
-  const { cacheDir, modelHost, broadcast, senseVoice, silenceMs, senseITN, allowCustomHost, bargeInMode } = options;
+  const { cacheDir, modelHost, streamingAsrModel, broadcast, senseVoice, silenceMs, senseITN, allowCustomHost, bargeInMode } = options;
   let lastProgress = null;
   const localBroadcast = (event, payload) => {
     if (event === "asr-progress") lastProgress = payload;
     broadcast(event, payload);
   };
-  const repoDir = join2(cacheDir, MODEL_REPO);
   const vadDir = join2(cacheDir, VAD_REPO);
   const senseDir = join2(cacheDir, SENSE_REPO);
   const normalizedModelHost = () => validateModelHost(modelHost(), allowCustomHost) ?? HOST_PRIMARY;
+  const desiredStreamingModel = () => resolveStreamingAsrModel(streamingAsrModel?.() ?? "zh");
+  const modelDir = (spec) => join2(cacheDir, spec.repo);
   const freeSegment = (s) => {
     if (s.freed) return;
     s.freed = true;
@@ -1838,51 +1870,89 @@ function createAsrRuntime(options) {
   const resetGen = /* @__PURE__ */ new Map();
   let recognizer = null;
   let recognizerDisposed = false;
-  let modelsReady = false;
-  let modelsLoading = null;
-  let asrFailAt = 0;
-  const ensureModels = async () => {
-    if (modelsReady) return true;
-    if (Date.now() < asrFailAt) return false;
-    if (!modelsLoading) {
-      modelsLoading = (async () => {
-        for (const f of MODEL_FILES) {
-          if (!await ensureModelFile({ repo: MODEL_REPO, repoDir, spec: f, primaryHost: normalizedModelHost(), allowCustomHost, broadcast: localBroadcast, signal: dlAbort.signal })) {
-            asrFailAt = Date.now() + 6e4;
-            broadcast("asr-error", { file: f.file });
-            return false;
-          }
+  let recognizerModel = null;
+  let recognizerRefs = 0;
+  let recognizerChain = Promise.resolve();
+  const readyModels = /* @__PURE__ */ new Set();
+  const failUntil = /* @__PURE__ */ new Map();
+  let modelLoadChain = Promise.resolve();
+  const ensureModels = (model) => {
+    const run = modelLoadChain.then(async () => {
+      if (readyModels.has(model)) return true;
+      if (Date.now() < (failUntil.get(model) ?? 0)) return false;
+      const spec = STREAMING_MODELS[model];
+      const specDir = modelDir(spec);
+      for (const f of spec.files) {
+        if (!await ensureModelFile({ repo: spec.repo, repoDir: specDir, spec: f, primaryHost: normalizedModelHost(), allowCustomHost, broadcast: localBroadcast, signal: dlAbort.signal })) {
+          failUntil.set(model, Date.now() + 6e4);
+          broadcast("asr-error", { file: f.file });
+          return false;
         }
-        modelsReady = true;
-        broadcast("asr-ready", {});
-        return true;
-      })().finally(() => {
-        modelsLoading = null;
-        lastProgress = null;
-      });
-    }
-    return modelsLoading;
-  };
-  const getRecognizer = async () => {
-    if (recognizerDisposed) return null;
-    if (!await ensureModels()) return null;
-    if (recognizerDisposed) return null;
-    if (recognizer) return recognizer;
-    const t = (f) => join2(repoDir, f);
-    recognizer = createOnlineRecognizer({
-      modelConfig: {
-        transducer: {
-          encoder: t("encoder.int8.onnx"),
-          decoder: t("decoder.onnx"),
-          joiner: t("joiner.int8.onnx")
-        },
-        tokens: t("tokens.txt"),
-        numThreads: 4,
-        provider: "cpu",
-        debug: 0
       }
+      readyModels.add(model);
+      broadcast("asr-ready", { model });
+      return true;
     });
-    return recognizer;
+    modelLoadChain = run.then(() => void 0, () => void 0);
+    return run.finally(() => {
+      lastProgress = null;
+    });
+  };
+  const getRecognizer = () => {
+    const run = recognizerChain.then(async () => {
+      if (recognizerDisposed) return null;
+      const wanted = desiredStreamingModel();
+      if (recognizer && recognizerModel === wanted) {
+        recognizerRefs++;
+        return recognizer;
+      }
+      if (recognizer && (recognizerRefs > 0 || segments.size > 0)) {
+        recognizerRefs++;
+        return recognizer;
+      }
+      const old = recognizer;
+      if (!await ensureModels(wanted)) {
+        if (recognizerDisposed) return null;
+        if (old) {
+          recognizerRefs++;
+          return old;
+        }
+        return null;
+      }
+      if (recognizerDisposed) return null;
+      if (old) {
+        try {
+          old.free();
+        } catch {
+        }
+        recognizer = null;
+        recognizerModel = null;
+      }
+      const spec = STREAMING_MODELS[wanted];
+      const dir = modelDir(spec);
+      const created = createOnlineRecognizer({
+        modelConfig: {
+          transducer: {
+            encoder: join2(dir, spec.encoder),
+            decoder: join2(dir, spec.decoder),
+            joiner: join2(dir, spec.joiner)
+          },
+          tokens: join2(dir, spec.tokens),
+          numThreads: 4,
+          provider: "cpu",
+          debug: 0
+        }
+      });
+      recognizer = created;
+      recognizerModel = wanted;
+      recognizerRefs++;
+      return created;
+    });
+    recognizerChain = run.then(() => void 0, () => void 0);
+    return run;
+  };
+  const releaseRecognizer = () => {
+    if (recognizerRefs > 0) recognizerRefs--;
   };
   let vadModelReady = false;
   let vadLoading = null;
@@ -2055,166 +2125,173 @@ function createAsrRuntime(options) {
     }
     const rec = await getRecognizer();
     if (!rec) return { text: "", loading: true };
-    if (recognizerDisposed) return { text: "" };
-    if (!final && senseVoice()) {
-      void getSenseWorker().catch(() => {
-      });
-    }
-    return withSegLock(`${sessionId}\0${epoch}`, async () => {
+    try {
       if (recognizerDisposed) return { text: "" };
-      const finMap = finalized.get(sessionId);
-      const myGen = resetGen.get(sessionId) ?? 0;
-      const cached2 = finMap?.get(epoch);
-      if (cached2 !== void 0) return { text: cached2 };
-      const existingInflight = finalizing.get(sessionId)?.get(epoch);
-      if (final && existingInflight) return { text: await existingInflight };
-      let sessSegs = segments.get(sessionId);
-      if (!sessSegs) {
-        sessSegs = /* @__PURE__ */ new Map();
-        segments.set(sessionId, sessSegs);
+      if (!final && senseVoice()) {
+        void getSenseWorker().catch(() => {
+        });
       }
-      let seg = sessSegs.get(epoch);
-      if (!seg) {
-        if (samples.length === 0 && final) return { text: "" };
-        seg = { stream: rec.createStream(), fed: 0, vad: null, pendingEndpoint: null, lastText: "", allSamples: [], lastActivity: Date.now(), freed: false };
-        sessSegs.set(epoch, seg);
-      }
-      seg.lastActivity = Date.now();
-      let endpoint = false;
-      let text = "";
-      let isSpeech;
-      if (offset + samples.length > seg.fed) {
-        const skip = Math.max(seg.fed - offset, 0);
-        const inc = samples.subarray(skip);
-        if (seg.freed || recognizerDisposed) return { text: "" };
-        seg.stream.acceptWaveform(rec.config.featConfig.sampleRate, inc);
-        seg.fed = offset + samples.length;
-        if (seg.fed <= rec.config.featConfig.sampleRate * 60) seg.allSamples.push(inc);
-        {
-          let n = 0;
-          while (!seg.freed && !recognizerDisposed && rec.isReady(seg.stream)) {
-            rec.decode(seg.stream);
-            if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop();
-          }
+      return await withSegLock(`${sessionId}\0${epoch}`, async () => {
+        if (recognizerDisposed) return { text: "" };
+        const finMap = finalized.get(sessionId);
+        const myGen = resetGen.get(sessionId) ?? 0;
+        const cached2 = finMap?.get(epoch);
+        if (cached2 !== void 0) return { text: cached2 };
+        const existingInflight = finalizing.get(sessionId)?.get(epoch);
+        if (final && existingInflight) return { text: await existingInflight };
+        let sessSegs = segments.get(sessionId);
+        if (!sessSegs) {
+          sessSegs = /* @__PURE__ */ new Map();
+          segments.set(sessionId, sessSegs);
         }
-        if (seg.freed || recognizerDisposed) return { text: "" };
-        text = rec.getResult(seg.stream).text;
-        seg.lastText = text;
-        if (!final) {
-          const vad = await ensureSessionVad(seg);
+        let seg = sessSegs.get(epoch);
+        if (!seg) {
+          if (samples.length === 0 && final) {
+            if (sessSegs.size === 0) segments.delete(sessionId);
+            return { text: "" };
+          }
+          seg = { stream: rec.createStream(), fed: 0, padSec: STREAMING_MODELS[recognizerModel ?? "zh"].finalizePadSec, vad: null, pendingEndpoint: null, lastText: "", allSamples: [], lastActivity: Date.now(), freed: false };
+          sessSegs.set(epoch, seg);
+        }
+        seg.lastActivity = Date.now();
+        let endpoint = false;
+        let text = "";
+        let isSpeech;
+        if (offset + samples.length > seg.fed) {
+          const skip = Math.max(seg.fed - offset, 0);
+          const inc = samples.subarray(skip);
           if (seg.freed || recognizerDisposed) return { text: "" };
-          if (vad) {
-            if (seg.pendingEndpoint) {
-              const now = Date.now();
-              const rms = rmsOf(inc);
-              if (rms > VAD_CONTINUE_RMS) {
-                seg.pendingEndpoint = null;
-              } else if (now - seg.pendingEndpoint.at >= seg.pendingEndpoint.confirmMs) {
-                seg.pendingEndpoint = null;
-                endpoint = true;
-              }
-            }
-            vad.acceptWaveform(inc);
-            isSpeech = vad.isDetected();
-            if (!vad.isEmpty()) {
-              let spokenMs = 0;
-              while (!vad.isEmpty()) {
-                const sp = vad.front();
-                spokenMs = sp.samples.length / 16e3 * 1e3;
-                vad.pop();
-              }
-              const confirmMs = endpointConfirmMs(seg.lastText, spokenMs);
-              if (confirmMs <= 0) {
-                endpoint = true;
-              } else {
-                seg.pendingEndpoint = { at: Date.now(), confirmMs, textAtPending: seg.lastText };
-              }
-            }
-          }
-        }
-      }
-      if (!final) return { text, endpoint, isSpeech };
-      if (seg.freed || recognizerDisposed) return { text: "" };
-      const inflightMap = finalizing.get(sessionId);
-      const inflightP = inflightMap?.get(epoch);
-      if (inflightP) return { text: await inflightP };
-      sessSegs.delete(epoch);
-      if (sessSegs.size === 0) segments.delete(sessionId);
-      const evictWedgedSenseWorker = () => {
-        const wedged = senseWorker;
-        if (wedged) {
-          senseWorker = null;
-          senseWorkerSyncing = null;
-          void wedged.terminate().catch(() => void 0);
-        }
-      };
-      const finalizeP = (async () => {
-        const all = seg.allSamples;
-        let senseTimer = null;
-        const senseP = all.length > 0 ? Promise.race([
-          senseTranscribe(all),
-          new Promise((resolve) => {
-            senseTimer = setTimeout(() => {
-              evictWedgedSenseWorker();
-              resolve(null);
-            }, 2e4);
-          })
-        ]).finally(() => {
-          if (senseTimer) clearTimeout(senseTimer);
-        }) : Promise.resolve(null);
-        let settled = seg.lastText;
-        try {
-          if (!seg.freed && !recognizerDisposed) {
-            const pad = new Float32Array(rec.config.featConfig.sampleRate / 2);
-            seg.stream.acceptWaveform(rec.config.featConfig.sampleRate, pad);
+          seg.stream.acceptWaveform(rec.config.featConfig.sampleRate, inc);
+          seg.fed = offset + samples.length;
+          if (seg.fed <= rec.config.featConfig.sampleRate * 60) seg.allSamples.push(inc);
+          {
             let n = 0;
             while (!seg.freed && !recognizerDisposed && rec.isReady(seg.stream)) {
               rec.decode(seg.stream);
               if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop();
             }
-            if (!seg.freed && !recognizerDisposed) {
-              settled = rec.getResult(seg.stream).text;
+          }
+          if (seg.freed || recognizerDisposed) return { text: "" };
+          text = rec.getResult(seg.stream).text;
+          seg.lastText = text;
+          if (!final) {
+            const vad = await ensureSessionVad(seg);
+            if (seg.freed || recognizerDisposed) return { text: "" };
+            if (vad) {
+              if (seg.pendingEndpoint) {
+                const now = Date.now();
+                const rms = rmsOf(inc);
+                if (rms > VAD_CONTINUE_RMS) {
+                  seg.pendingEndpoint = null;
+                } else if (now - seg.pendingEndpoint.at >= seg.pendingEndpoint.confirmMs) {
+                  seg.pendingEndpoint = null;
+                  endpoint = true;
+                }
+              }
+              vad.acceptWaveform(inc);
+              isSpeech = vad.isDetected();
+              if (!vad.isEmpty()) {
+                let spokenMs = 0;
+                while (!vad.isEmpty()) {
+                  const sp = vad.front();
+                  spokenMs = sp.samples.length / 16e3 * 1e3;
+                  vad.pop();
+                }
+                const confirmMs = endpointConfirmMs(seg.lastText, spokenMs);
+                if (confirmMs <= 0) {
+                  endpoint = true;
+                } else {
+                  seg.pendingEndpoint = { at: Date.now(), confirmMs, textAtPending: seg.lastText };
+                }
+              }
             }
           }
-        } finally {
-          freeSegment(seg);
         }
-        const sense = await senseP;
-        return (sense && sense.trim() ? sense : settled) || "";
-      })().then((finalText) => {
-        if ((resetGen.get(sessionId) ?? 0) !== myGen) return finalText;
-        let fm = finalized.get(sessionId);
-        if (!fm) {
-          fm = /* @__PURE__ */ new Map();
-          finalized.set(sessionId, fm);
-        }
-        fm.set(epoch, finalText);
-        if (fm.size > 32) {
-          const busy = finalizing.get(sessionId);
-          for (const [k] of fm) {
-            if (busy?.has(k)) continue;
-            fm.delete(k);
-            break;
+        if (!final) return { text, endpoint, isSpeech };
+        if (seg.freed || recognizerDisposed) return { text: "" };
+        const inflightMap = finalizing.get(sessionId);
+        const inflightP = inflightMap?.get(epoch);
+        if (inflightP) return { text: await inflightP };
+        sessSegs.delete(epoch);
+        if (sessSegs.size === 0) segments.delete(sessionId);
+        const evictWedgedSenseWorker = () => {
+          const wedged = senseWorker;
+          if (wedged) {
+            senseWorker = null;
+            senseWorkerSyncing = null;
+            void wedged.terminate().catch(() => void 0);
           }
+        };
+        const finalizeP = (async () => {
+          const all = seg.allSamples;
+          let senseTimer = null;
+          const senseP = all.length > 0 ? Promise.race([
+            senseTranscribe(all),
+            new Promise((resolve) => {
+              senseTimer = setTimeout(() => {
+                evictWedgedSenseWorker();
+                resolve(null);
+              }, 2e4);
+            })
+          ]).finally(() => {
+            if (senseTimer) clearTimeout(senseTimer);
+          }) : Promise.resolve(null);
+          let settled = seg.lastText;
+          try {
+            if (!seg.freed && !recognizerDisposed) {
+              const pad = new Float32Array(Math.round(rec.config.featConfig.sampleRate * seg.padSec));
+              seg.stream.acceptWaveform(rec.config.featConfig.sampleRate, pad);
+              let n = 0;
+              while (!seg.freed && !recognizerDisposed && rec.isReady(seg.stream)) {
+                rec.decode(seg.stream);
+                if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop();
+              }
+              if (!seg.freed && !recognizerDisposed) {
+                settled = rec.getResult(seg.stream).text;
+              }
+            }
+          } finally {
+            freeSegment(seg);
+          }
+          const sense = await senseP;
+          return (sense && sense.trim() ? sense : settled) || "";
+        })().then((finalText) => {
+          if ((resetGen.get(sessionId) ?? 0) !== myGen) return finalText;
+          let fm = finalized.get(sessionId);
+          if (!fm) {
+            fm = /* @__PURE__ */ new Map();
+            finalized.set(sessionId, fm);
+          }
+          fm.set(epoch, finalText);
+          if (fm.size > 32) {
+            const busy = finalizing.get(sessionId);
+            for (const [k] of fm) {
+              if (busy?.has(k)) continue;
+              fm.delete(k);
+              break;
+            }
+          }
+          const ff = finalizing.get(sessionId);
+          ff?.delete(epoch);
+          if (ff && ff.size === 0) finalizing.delete(sessionId);
+          return finalText;
+        }).catch((e) => {
+          if ((resetGen.get(sessionId) ?? 0) !== myGen) return "";
+          const ff = finalizing.get(sessionId);
+          ff?.delete(epoch);
+          if (ff && ff.size === 0) finalizing.delete(sessionId);
+          console.warn("[dsh-voice-mode] finalize failed: " + redactSecrets(e));
+          return "";
+        });
+        if (!inflightMap) {
+          finalizing.set(sessionId, /* @__PURE__ */ new Map());
         }
-        const ff = finalizing.get(sessionId);
-        ff?.delete(epoch);
-        if (ff && ff.size === 0) finalizing.delete(sessionId);
-        return finalText;
-      }).catch((e) => {
-        if ((resetGen.get(sessionId) ?? 0) !== myGen) return "";
-        const ff = finalizing.get(sessionId);
-        ff?.delete(epoch);
-        if (ff && ff.size === 0) finalizing.delete(sessionId);
-        console.warn("[dsh-voice-mode] finalize failed: " + redactSecrets(e));
-        return "";
+        finalizing.get(sessionId).set(epoch, finalizeP);
+        return { text: await finalizeP };
       });
-      if (!inflightMap) {
-        finalizing.set(sessionId, /* @__PURE__ */ new Map());
-      }
-      finalizing.get(sessionId).set(epoch, finalizeP);
-      return { text: await finalizeP };
-    });
+    } finally {
+      releaseRecognizer();
+    }
   };
   const sweep = () => {
     const now = Date.now();
@@ -2306,6 +2383,7 @@ function createAsrRuntime(options) {
       } catch {
       }
       recognizer = null;
+      recognizerModel = null;
       for (const [, dv] of detectVads) {
         try {
           dv.free?.();
@@ -2316,7 +2394,9 @@ function createAsrRuntime(options) {
       detectVadLastUse.clear();
     },
     warmup: () => {
-      void getRecognizer().catch(() => void 0);
+      void getRecognizer().then((rec) => {
+        if (rec) releaseRecognizer();
+      }).catch(() => void 0);
       void ensureVadModel().catch(() => void 0);
       if (senseVoice()) void getSenseWorker().catch(() => void 0);
     },
@@ -2342,18 +2422,21 @@ function createAsrRuntime(options) {
       senseWorkerFailAt = 0;
     },
     modelStatus: () => {
-      const asrFiles = MODEL_FILES.map((n) => ({
+      const lang = desiredStreamingModel();
+      const spec = STREAMING_MODELS[lang];
+      const specDir = modelDir(spec);
+      const asrFiles = spec.files.map((n) => ({
         name: n.file,
         exists: (() => {
           try {
-            return statSync(join2(repoDir, n.file)).isFile();
+            return statSync(join2(specDir, n.file)).isFile();
           } catch {
             return false;
           }
         })(),
         size: (() => {
           try {
-            return statSync(join2(repoDir, n.file)).size;
+            return statSync(join2(specDir, n.file)).size;
           } catch {
             return 0;
           }
@@ -2385,10 +2468,11 @@ function createAsrRuntime(options) {
         // ready 语义 = 文件可用（exists），而非进程内是否已实例化——
         // 重启后文件齐全却显示「未下载」会误导用户（体验修复）。
         asr: {
-          repo: MODEL_REPO,
+          repo: spec.repo,
+          lang,
           ready: asrFiles.every((f) => f.exists),
           files: asrFiles,
-          failLatchMs: Math.max(0, asrFailAt - Date.now())
+          failLatchMs: Math.max(0, (failUntil.get(lang) ?? 0) - Date.now())
         },
         vad: {
           repo: VAD_REPO,
@@ -2417,9 +2501,9 @@ function createAsrRuntime(options) {
         senseWorkerFailAt = 0;
         return !!await ensureSenseModel();
       }
-      if (modelsReady) return true;
-      asrFailAt = 0;
-      return await ensureModels();
+      const model = desiredStreamingModel();
+      failUntil.delete(model);
+      return await ensureModels(model);
     }
   };
 }
@@ -3847,6 +3931,7 @@ var en = {
   descAutoResume: "Auto-resume voice mode when switching back to the last voice session (default off; takes effect on next session entry \u2014 auto-enters voice mode and restores the last session; when disabled, you must press Ctrl+Shift+V to re-enter)",
   descSpokenFormat: "Inject spoken-format prompt into voice replies (colloquial, short sentences, no Markdown; default on, live)",
   descSenseVoice: "Recognition mode: on = accurate mode (SenseVoice finalization with punctuation + ITN; long utterances may take seconds on CPU); off = fast mode (streaming result finalized directly, skips the 228 MB re-transcription model, slightly less accurate)",
+  descStreamingAsrModel: "Streaming recognition model (used for live captions, wake word, and backchannel yielding): Chinese (default, current zipformer2 Chinese model) / English (Kroko English model, ~71 MB; captions update about every 1.3 s). Streaming stage only; final text is still produced by SenseVoice with automatic language detection (if SenseVoice is off, the final also uses this model). For mixed Chinese/English speech, choose your primary language; applies on next recognition (switches after the current utterance/finalize finishes).",
   recognizingSec: "Recognizing\u2026 {sec}s",
   descToolBeep: "Tool-call beep (default off): beep when the agent is thinking/calling tools; keep off if it annoys you",
   descSenseITN: "SenseVoice number/date/format normalization (default on; turn off to keep raw spoken form)",
@@ -3906,7 +3991,7 @@ var en = {
   descWakeWord: 'Wake word (default off; e.g. "Hey D"): recognition starts only after you say it, to avoid accidental triggers. You may say it together with your command ("Hey D, check the weather" \u2014 the wake word is stripped and never sent); it must be repeated after each utterance split or barge-in; inactive in hold-to-talk mode (in manual barge-in or when detect falls back to manual, the wake word still works when idle while playback requires holding mic/Ctrl to interrupt). Fault-tolerant matching (homophones / leading fillers); 3-4 characters recommended; not a dedicated KWS engine \u2014 noisy environments may delay or falsely trigger',
   wakePlaceholder: "e.g. Hey D",
   settingsCardDesc: "Local recognition, sentence-by-sentence read-aloud, and barge-in; four settings sections, saved automatically.",
-  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt); \u2461 next recognition \u2014 finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
+  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt); \u2461 next recognition \u2014 streaming recognition model / finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
   effectivePending: "{count} change(s) will apply next time you enter voice mode: {items}",
   valueOn: "On",
   valueOff: "Off",
@@ -3991,6 +4076,7 @@ var en = {
   autoSendLabel: "Auto-send",
   autoResumeLabel: "Auto-resume",
   senseVoiceLabel: "Re-transcribe on finalize",
+  streamingAsrModelLabel: "Streaming recognition model",
   spokenFormatLabel: "Spoken-style prompt",
   silenceMsLabel: "Silence pause",
   idleTimeoutMinutesLabel: "Idle timeout",
@@ -5026,6 +5112,7 @@ var VOICE_SETTINGS_DEFAULTS = {
   shortcut: "Ctrl+Shift+V",
   composerShortcut: "Alt+Enter",
   spokenFormat: true,
+  streamingAsrModel: "zh",
   senseVoice: true,
   wakeWord: "",
   toolBeep: false,
@@ -5073,6 +5160,7 @@ var DESC = {
   echoGateDb: en.descEchoGate,
   shortcut: en.descShortcut,
   spokenFormat: en.descSpokenFormat,
+  streamingAsrModel: en.descStreamingAsrModel,
   senseVoice: en.descSenseVoice,
   wakeWord: en.descWakeWord,
   toolBeep: en.descToolBeep,
@@ -5124,6 +5212,7 @@ function createVoiceSettingsSchema(defs) {
     ),
     shortcut: z2.string().default(d.shortcut).description(DESC.shortcut),
     spokenFormat: z2.boolean().default(d.spokenFormat).description(DESC.spokenFormat),
+    streamingAsrModel: z2.union([z2.const("zh"), z2.const("en")]).default(d.streamingAsrModel).description(DESC.streamingAsrModel),
     senseVoice: z2.boolean().default(d.senseVoice).description(DESC.senseVoice),
     wakeWord: z2.string().default(d.wakeWord).description(DESC.wakeWord),
     toolBeep: z2.boolean().default(d.toolBeep).description(DESC.toolBeep),
@@ -5230,6 +5319,7 @@ var Config = z2.object({
   shortcut: z2.string().default("Ctrl+Shift+V"),
   composerShortcut: z2.string().default("Alt+Enter"),
   spokenFormat: z2.boolean().default(true),
+  streamingAsrModel: z2.union([z2.const("zh"), z2.const("en")]).default("zh"),
   senseVoice: z2.boolean().default(true),
   wakeWord: z2.string().default(""),
   toolBeep: z2.boolean().default(false),
@@ -5268,6 +5358,7 @@ function voiceSettingsFromConfig(config) {
     shortcut,
     composerShortcut,
     spokenFormat,
+    streamingAsrModel,
     senseVoice,
     wakeWord,
     toolBeep,
@@ -5300,6 +5391,7 @@ function voiceSettingsFromConfig(config) {
     shortcut,
     composerShortcut,
     spokenFormat,
+    streamingAsrModel,
     senseVoice,
     wakeWord,
     toolBeep,
@@ -5498,6 +5590,8 @@ function apply(ctx, config) {
   const asr = createAsrRuntime({
     cacheDir: config.cacheDir,
     modelHost: () => vset.modelHost,
+    // Issue #88：流式识别模型（getter 实时读取；新段只在旧段/在途定稿结束后切换，见 asr-host.ts）。
+    streamingAsrModel: () => vset.streamingAsrModel,
     // P4：SenseVoice 定稿重译开关（实时读取，关闭则不下载/不创建模型）。
     senseVoice: () => vset.senseVoice,
     // 断句静音阈值（实时读取）：端点 VAD minSilenceDuration 跟随设置。
