@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "e504b8e";
+globalThis.__DSHVM_BUILD_TAG__ = "5cf2e3f";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -1810,9 +1810,11 @@ var CONFIRM_LONG_SENTENCE_MS = 350;
 var CONFIRM_LONG_SENTENCE_S = 8;
 var CONFIRM_MIN_MS = 200;
 var CONJUNCTION_TAIL = /(然后|还有|以及|并且|而且|此外|再说|接着|然后呢|比方说|比如说|比如|例如|等等|或者|或是|还有呢)$/;
-function endpointConfirmMs(text, spokenMs) {
+var EN_CONJUNCTION_TAIL = /\b(?:and|but|or|so|because|then|also|plus)$/i;
+function endpointConfirmMs(text, spokenMs, english = false) {
   const tail = text.trimEnd();
   if (CONJUNCTION_TAIL.test(tail)) return CONFIRM_CONJUNCTION_MS;
+  if (english && EN_CONJUNCTION_TAIL.test(tail.replace(/[.,!?;:]+$/, ""))) return CONFIRM_CONJUNCTION_MS;
   if (spokenMs > CONFIRM_LONG_SENTENCE_S * 1e3) return CONFIRM_LONG_SENTENCE_MS;
   return CONFIRM_MIN_MS;
 }
@@ -1876,7 +1878,10 @@ function createAsrRuntime(options) {
   const readyModels = /* @__PURE__ */ new Set();
   const failUntil = /* @__PURE__ */ new Map();
   let modelLoadChain = Promise.resolve();
+  const ensureInFlight = /* @__PURE__ */ new Map();
   const ensureModels = (model) => {
+    const inflight = ensureInFlight.get(model);
+    if (inflight) return inflight;
     const run = modelLoadChain.then(async () => {
       if (readyModels.has(model)) return true;
       if (Date.now() < (failUntil.get(model) ?? 0)) return false;
@@ -1894,8 +1899,26 @@ function createAsrRuntime(options) {
       return true;
     });
     modelLoadChain = run.then(() => void 0, () => void 0);
-    return run.finally(() => {
+    const result = run.finally(() => {
       lastProgress = null;
+    });
+    ensureInFlight.set(model, result);
+    const clear = () => {
+      if (ensureInFlight.get(model) === result) ensureInFlight.delete(model);
+    };
+    result.then(clear, clear);
+    return result;
+  };
+  const modelFilesPresent = (model) => {
+    const spec = STREAMING_MODELS[model];
+    const dir = modelDir(spec);
+    return spec.files.every((f) => {
+      try {
+        const st = statSync(join2(dir, f.file));
+        return st.isFile() && st.size > 0;
+      } catch {
+        return false;
+      }
     });
   };
   const getRecognizer = () => {
@@ -1911,7 +1934,13 @@ function createAsrRuntime(options) {
         return recognizer;
       }
       const old = recognizer;
-      if (!await ensureModels(wanted)) {
+      const alreadyReady = readyModels.has(wanted);
+      if (old && !alreadyReady && !modelFilesPresent(wanted)) {
+        void ensureModels(wanted).catch(() => void 0);
+        recognizerRefs++;
+        return old;
+      }
+      if (!alreadyReady && !await ensureModels(wanted)) {
         if (recognizerDisposed) return null;
         if (old) {
           recognizerRefs++;
@@ -1920,14 +1949,6 @@ function createAsrRuntime(options) {
         return null;
       }
       if (recognizerDisposed) return null;
-      if (old) {
-        try {
-          old.free();
-        } catch {
-        }
-        recognizer = null;
-        recognizerModel = null;
-      }
       const spec = STREAMING_MODELS[wanted];
       const dir = modelDir(spec);
       const created = createOnlineRecognizer({
@@ -1943,6 +1964,14 @@ function createAsrRuntime(options) {
           debug: 0
         }
       });
+      if (old) {
+        try {
+          old.free();
+        } catch {
+        }
+        recognizer = null;
+        recognizerModel = null;
+      }
       recognizer = created;
       recognizerModel = wanted;
       recognizerRefs++;
@@ -2150,7 +2179,8 @@ function createAsrRuntime(options) {
             if (sessSegs.size === 0) segments.delete(sessionId);
             return { text: "" };
           }
-          seg = { stream: rec.createStream(), fed: 0, padSec: STREAMING_MODELS[recognizerModel ?? "zh"].finalizePadSec, vad: null, pendingEndpoint: null, lastText: "", allSamples: [], lastActivity: Date.now(), freed: false };
+          const segModel = recognizerModel ?? "zh";
+          seg = { stream: rec.createStream(), fed: 0, model: segModel, padSec: STREAMING_MODELS[segModel].finalizePadSec, vad: null, pendingEndpoint: null, lastText: "", allSamples: [], lastActivity: Date.now(), freed: false };
           sessSegs.set(epoch, seg);
         }
         seg.lastActivity = Date.now();
@@ -2197,7 +2227,7 @@ function createAsrRuntime(options) {
                   spokenMs = sp.samples.length / 16e3 * 1e3;
                   vad.pop();
                 }
-                const confirmMs = endpointConfirmMs(seg.lastText, spokenMs);
+                const confirmMs = endpointConfirmMs(seg.lastText, spokenMs, seg.model === "en");
                 if (confirmMs <= 0) {
                   endpoint = true;
                 } else {
@@ -3930,8 +3960,8 @@ var en = {
   // 批 7N 重做 5/5：clarify that toggling takes effect on next session entry (not the current one).
   descAutoResume: "Auto-resume voice mode when switching back to the last voice session (default off; takes effect on next session entry \u2014 auto-enters voice mode and restores the last session; when disabled, you must press Ctrl+Shift+V to re-enter)",
   descSpokenFormat: "Inject spoken-format prompt into voice replies (colloquial, short sentences, no Markdown; default on, live)",
-  descSenseVoice: "Recognition mode: on = accurate mode (SenseVoice finalization with punctuation + ITN; long utterances may take seconds on CPU); off = fast mode (streaming result finalized directly, skips the 228 MB re-transcription model, slightly less accurate)",
-  descStreamingAsrModel: "Streaming recognition model (used for live captions, wake word, and backchannel yielding): Chinese (default, current zipformer2 Chinese model) / English (Kroko English model, ~71 MB; captions update about every 1.3 s). Streaming stage only; final text is still produced by SenseVoice with automatic language detection (if SenseVoice is off, the final also uses this model). For mixed Chinese/English speech, choose your primary language; applies on next recognition (switches after the current utterance/finalize finishes).",
+  descSenseVoice: "Recognition mode: on = accurate mode (SenseVoice finalization with punctuation + ITN; long utterances may take seconds on CPU); off = fast mode (streaming result finalized directly, skips the 228 MB re-transcription model, slightly less accurate). If you turn this off and speak English, set Streaming recognition language to English first; otherwise English speech is finalized by the Chinese streaming model",
+  descStreamingAsrModel: "Recognition language for live captions, wake word and short-reply yielding. Chinese (default) / English (~71 MB; downloads automatically on the first English recognition if missing; captions refresh about every 1.3 s). Streaming stage only: SenseVoice finalization still auto-detects language; with SenseVoice off, the final also uses this model. For mixed Chinese/English speech, choose your main language; applies on the next recognition after the English model is ready (switches after the current utterance finishes).",
   recognizingSec: "Recognizing\u2026 {sec}s",
   descToolBeep: "Tool-call beep (default off): beep when the agent is thinking/calling tools; keep off if it annoys you",
   descSenseITN: "SenseVoice number/date/format normalization (default on; turn off to keep raw spoken form)",
@@ -3991,7 +4021,7 @@ var en = {
   descWakeWord: 'Wake word (default off; e.g. "Hey D"): recognition starts only after you say it, to avoid accidental triggers. You may say it together with your command ("Hey D, check the weather" \u2014 the wake word is stripped and never sent); it must be repeated after each utterance split or barge-in; inactive in hold-to-talk mode (in manual barge-in or when detect falls back to manual, the wake word still works when idle while playback requires holding mic/Ctrl to interrupt). Fault-tolerant matching (homophones / leading fillers); 3-4 characters recommended; not a dedicated KWS engine \u2014 noisy environments may delay or falsely trigger',
   wakePlaceholder: "e.g. Hey D",
   settingsCardDesc: "Local recognition, sentence-by-sentence read-aloud, and barge-in; four settings sections, saved automatically.",
-  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt); \u2461 next recognition \u2014 streaming recognition model / finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
+  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt); \u2461 next recognition \u2014 streaming recognition language / finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
   effectivePending: "{count} change(s) will apply next time you enter voice mode: {items}",
   valueOn: "On",
   valueOff: "Off",
@@ -4016,9 +4046,9 @@ var en = {
   modelsDownloading: "{file} {percent}%",
   modelsFail: "Download failed (auto-retry in {sec}s)",
   modelsMissing: "not downloaded",
-  modelsRetry: "Retry",
+  modelsRetry: "Download / Retry",
   modelsRetrying: "Retrying\u2026",
-  modelsRetryHint: "Click to retry now after switching mirror or a failure",
+  modelsRetryHint: "Click to download when missing, or retry after switching mirror or a failure",
   modelsHint: "Live download state; failures auto-backoff 60s. After switching the mirror, click Retry to take effect immediately; npm run prefetch pre-downloads.",
   modelActionFailed: "Action did not take effect: the host rejected it (retry later or check host logs)",
   engineLoading: "loading\u2026",
@@ -4076,7 +4106,9 @@ var en = {
   autoSendLabel: "Auto-send",
   autoResumeLabel: "Auto-resume",
   senseVoiceLabel: "Re-transcribe on finalize",
-  streamingAsrModelLabel: "Streaming recognition model",
+  streamingAsrModelLabel: "Streaming recognition language",
+  streamingAsrZh: "Chinese",
+  streamingAsrEn: "English",
   spokenFormatLabel: "Spoken-style prompt",
   silenceMsLabel: "Silence pause",
   idleTimeoutMinutesLabel: "Idle timeout",
@@ -5919,6 +5951,8 @@ function apply(ctx, config) {
           // 此前探针只能读设置卡快照——0.1.7+ 只有首个订阅者才触发加载，未开过设置的用户
           // 快照恒 loading，探针从未生效（T5 审计 B①）。这里补 openaiPreset 即可闭环。
           senseVoice: vset.senseVoice,
+          // Issue #88：客户端 backchannel 需要知道当前流式模型（en 才启用 okay/right）。
+          streamingAsrModel: vset.streamingAsrModel,
           interruptLevel: currentInterrupt(),
           silenceMs: vset.silenceMs,
           idleTimeoutMinutes: vset.idleTimeoutMinutes,
