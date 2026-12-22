@@ -1,5 +1,7 @@
 # Issue #88 英文流式识别选项：第一性原理核实、对抗性审查与实测
 
+> 状态：已随 `v0.7.56` 发布（2026-12-22）。真实麦克风/口音/噪声验收与 Kroko 许可版本确认在发布时仍未完成，保留为后续复核项。
+>
 > 日期：2026-12-22。范围：issue #88 的模型、数据、许可与接入方案；不改默认中文路径。
 > 方法：5 个只读子角色（产品第一性原理 / ASR 运行时架构 / 设置-UI-i18n / 模型实测 / 许可与供应链）+ 主会话源码核对与真实模型端到端复核。实测仅用 TTS 与官方小样本，**未做真实麦克风/口音/回声验收**；未复现 issue 的原 80 条语料。
 
@@ -7,7 +9,7 @@
 
 - Issue 描述的**故障链成立**：流式模型固定中文 → 英文语音的 partial/实时字幕是中文乱码；SenseVoice 定稿成功时最终草稿被纠正，但唤醒词、backchannel、端点提示读 partial；SenseVoice 关闭/失败/超时时错误文本会成为最终文本。
 - 最小正确范围是**流式阶段的语种/模型选择**，默认中文、英文显式开启；不是恢复旧的 `recognitionLanguage`，不是默认改英文，不是双语单模型或自动检测。
-- 推荐并已采用的英文模型是 **Kroko**（固定 revision + SHA-256）；TTS 数据下准确率/体积/速度均优于 Apache-2.0 的 en-2023-06-21。但真实人声小样本两者互有胜负，**不能断言 Kroko 对真实口音必然最好**；上线前必须真机复测。
+- 推荐并已采用的英文模型是 **Kroko**（固定 revision + SHA-256）；TTS 数据下准确率/体积/速度均优于 Apache-2.0 的 en-2023-06-21。但真实人声小样本两者互有胜负，**不能断言 Kroko 对真实口音必然最好**；发布时未完成真机复测，仍需后续真机复核。
 - 风险已登记：Kroko 上游只写 CC-BY-SA、未标版本、`LICENSE` 为空；当前仅在运行时下载未修改权重并加署名；若要消除版本不确定性，可改选 Apache-2.0 的 en-2023-06-21（代价：190MB、TTS WER 约 2 倍、cadence 约 0.32s）。
 - 默认中文行为零变化；英文选项下 1.5s 尾垫、约 1.25s partial cadence（实时字幕滞后感）是显性代价。
 
@@ -62,7 +64,7 @@
 
 ## 5. 许可与供应链
 
-- Kroko 为 `csukuangfj` 转换的 Banafo/Kroko 社区模型；Banafo 卡称 CC-BY-SA、未写版本，LICENSE 为空。**若按 CC-BY-SA 4.0 文义**（版本未确认），未修改权重的运行时下载不触发 ShareAlike 到代码/输出；仍需署名与许可链接。已写入 `NOTICE`（含 Banafo 模型卡与 CC-BY-SA 4.0 链接；README 指向 NOTICE），明确 MIT 不覆盖权重、未修改、Banafo 与转换仓库来源。**版本未确认是发布前待办**。
+- Kroko 为 `csukuangfj` 转换的 Banafo/Kroko 社区模型；Banafo 卡称 CC-BY-SA、未写版本，LICENSE 为空。**若按 CC-BY-SA 4.0 文义**（版本未确认），未修改权重的运行时下载不触发 ShareAlike 到代码/输出；仍需署名与许可链接。已写入 `NOTICE`（含 Banafo 模型卡与 CC-BY-SA 4.0 链接；README 指向 NOTICE），明确 MIT 不覆盖权重、未修改、Banafo 与转换仓库来源。**版本未确认是发布时保留的开放项，保留为后续复核**。
 - 补充核查（2026-12-22）：Kroko 的引擎代码仓库 `kroko-ai/kroko-onnx` 为 Apache-2.0，但该许可不覆盖模型权重；若干独立社区文档（如 Red Panda Transcribe、AetherSDR）把 Kroko 社区模型标为 CC BY-SA 4.0，上游模型卡本身仍未写版本。**最终决策**：保留 Kroko 作为 `en` 默认（运行时下载、署名/链接齐全），把上游版本确认保留为发布前项；若要求确定许可，切到 Apache-2.0 的 en-2023-06-21（代价见上）。
 - en-2023-06-21 / en-2023-06-26 为 Apache-2.0；前者准确率/体积/cadence 实测见上；若许可必须确定，切换仅改 `config` 中的模型表。
 - 四文件固定 revision `572aaf4e…`；`models.ts` 的 `ensureModelFile` URL 构造支持 revision；`prefetch` 同步锁 revision 并加入 `prefetch-pins` 守卫；hf-mirror 对同一 revision 返回 206。
