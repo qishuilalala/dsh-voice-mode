@@ -11943,9 +11943,9 @@ var require_follow_redirects = __commonJS({
   }
 });
 
-// node_modules/.pnpm/axios@1.20.0_debug@4.4.3/node_modules/axios/dist/node/axios.cjs
+// node_modules/.pnpm/axios@1.22.0_debug@4.4.3/node_modules/axios/dist/node/axios.cjs
 var require_axios = __commonJS({
-  "node_modules/.pnpm/axios@1.20.0_debug@4.4.3/node_modules/axios/dist/node/axios.cjs"(exports2, module2) {
+  "node_modules/.pnpm/axios@1.22.0_debug@4.4.3/node_modules/axios/dist/node/axios.cjs"(exports2, module2) {
     "use strict";
     var FormData$1 = require_form_data();
     var crypto2 = require("node:crypto");
@@ -11975,7 +11975,7 @@ var require_axios = __commonJS({
       iterator,
       toStringTag
     } = Symbol;
-    var hasOwnProperty = (({
+    var hasOwnProperty$1 = (({
       hasOwnProperty: hasOwnProperty2
     }) => (obj, prop) => hasOwnProperty2.call(obj, prop))(Object.prototype);
     var isUnsafeObjectKey = (prop) => typeof prop === "string" && (prop === "__proto__" || prop === "constructor" || prop === "prototype");
@@ -12008,7 +12008,7 @@ var require_axios = __commonJS({
         if (isPrototypeBoundary(obj, prototype2, obj === thing)) {
           return false;
         }
-        if (hasOwnProperty(obj, prop)) {
+        if (hasOwnProperty$1(obj, prop)) {
           return true;
         }
         obj = prototype2;
@@ -12045,7 +12045,7 @@ var require_axios = __commonJS({
           if (isUnsafeObjectKey(prop)) {
             continue;
           }
-          if (!hasOwnProperty(merged, prop)) {
+          if (!hasOwnProperty$1(merged, prop)) {
             result[prop] = thing[prop];
             merged[prop] = true;
           }
@@ -12090,10 +12090,16 @@ var require_axios = __commonJS({
         return false;
       }
       const prototype2 = getPrototypeOf(val);
-      return (prototype2 === null || prototype2 === Object.prototype || getPrototypeOf(prototype2) === null) && // Treat safe own/inherited Symbol.toStringTag or Symbol.iterator members as
-      // evidence the value is tagged/iterable, while ignoring members reachable
-      // only through shared or terminal prototype boundaries.
-      !hasOwnInPrototypeChain(val, toStringTag) && !hasOwnInPrototypeChain(val, iterator);
+      return (prototype2 === null || prototype2 === Object.prototype || getPrototypeOf(prototype2) === null) && // Treat own Symbol.toStringTag or Symbol.iterator members as evidence the
+      // value is tagged/iterable, ignoring members reachable only through shared
+      // or terminal prototype boundaries. This is exactly what
+      // hasOwnInPrototypeChain(val, prop) computes here: every prototype admitted
+      // above (null, Object.prototype, or a terminal null-prototype template) is
+      // a boundary, so the walk never inspects anything but `val`'s own members,
+      // and stops before even those when `val` is itself the boundary
+      // Object.prototype. Checking that inline avoids allocating the walker's
+      // `seen` list twice per call on the mergeConfig / merge hot path.
+      (isPrototypeBoundary(val, prototype2, true) || !hasOwnProperty$1(val, toStringTag) && !hasOwnProperty$1(val, iterator));
     };
     var isEmptyObject = (val) => {
       if (!isObject(val) || isBuffer(val)) {
@@ -12194,12 +12200,22 @@ var require_axios = __commonJS({
         skipUndefined
       } = isContextDefined(this) && this || {};
       const result = {};
+      const lowerCaseKeys = caseless ? /* @__PURE__ */ Object.create(null) : null;
       const assignValue = (val, key) => {
         if (key === "__proto__" || key === "constructor" || key === "prototype") {
           return;
         }
-        const targetKey = caseless && typeof key === "string" && findKey(result, key) || key;
-        const existing = hasOwnProperty(result, targetKey) ? result[targetKey] : void 0;
+        let targetKey = key;
+        if (lowerCaseKeys && typeof key === "string") {
+          const lowerKey = key.toLowerCase();
+          const knownKey = lowerCaseKeys[lowerKey];
+          if (knownKey !== void 0 && hasOwnProperty$1(result, knownKey)) {
+            targetKey = knownKey;
+          } else {
+            lowerCaseKeys[lowerKey] = key;
+          }
+        }
+        const existing = hasOwnProperty$1(result, targetKey) ? result[targetKey] : void 0;
         if (isPlainObject(existing) && isPlainObject(val)) {
           result[targetKey] = merge(existing, val);
         } else if (isPlainObject(val)) {
@@ -12216,7 +12232,7 @@ var require_axios = __commonJS({
           continue;
         }
         forEach(source, assignValue);
-        if (typeof source !== "object" || isArray(source)) {
+        if (typeof source !== "object" || isArray(source) || !Object.getOwnPropertySymbols) {
           continue;
         }
         const symbols = Object.getOwnPropertySymbols(source);
@@ -12312,7 +12328,24 @@ var require_axios = __commonJS({
       if (!thing) return null;
       if (isArray(thing)) return thing;
       let i = thing.length;
-      if (!isNumber(i)) return null;
+      if (!Number.isSafeInteger(i) || i < 0 || i > 4294967295) return null;
+      const indexes = /* @__PURE__ */ new Set();
+      const seen = /* @__PURE__ */ new Set();
+      let source = thing;
+      while (source != null && indexes.size < i) {
+        if (seen.has(source)) return null;
+        seen.add(source);
+        const prototype2 = getPrototypeOf(source);
+        if (isPrototypeBoundary(source, prototype2, source === thing)) break;
+        Object.getOwnPropertyNames(source).forEach((key) => {
+          const index = +key;
+          if (Number.isInteger(index) && index >= 0 && index < i && String(index) === key && hasOwnProperty$1(source, key)) {
+            indexes.add(index);
+          }
+        });
+        source = prototype2;
+      }
+      if (indexes.size !== i) return null;
       const arr = new Array(i);
       while (i-- > 0) {
         arr[i] = thing[i];
@@ -12499,8 +12532,8 @@ var require_axios = __commonJS({
       forEachEntry,
       matchAll,
       isHTMLForm,
-      hasOwnProperty,
-      hasOwnProp: hasOwnProperty,
+      hasOwnProperty: hasOwnProperty$1,
+      hasOwnProp: hasOwnProperty$1,
       // an alias to avoid ESLint no-prototype-builtins detection
       hasOwnInPrototypeChain,
       getSafeProp,
@@ -12525,7 +12558,7 @@ var require_axios = __commonJS({
     };
     var ignoreDuplicateOf = utils$1.toObjectSet(["age", "authorization", "content-length", "content-type", "etag", "expires", "from", "host", "if-modified-since", "if-unmodified-since", "last-modified", "location", "max-forwards", "proxy-authorization", "referer", "retry-after", "user-agent"]);
     var parseHeaders = (rawHeaders) => {
-      const parsed = {};
+      const parsed = /* @__PURE__ */ Object.create(null);
       let key;
       let val;
       let i;
@@ -12689,9 +12722,11 @@ var require_axios = __commonJS({
       return parameters;
     }
     var isValidHeaderName = (str) => /^[-_a-zA-Z0-9^`|~,!#$%&'*+.]+$/.test(str.trim());
+    var PROTO_HEADER_SLOT = "__Proto__";
+    var headerSlot = (name) => name === "__proto__" ? PROTO_HEADER_SLOT : name;
     function matchHeaderValue(context, value, header, filter, isHeaderNameFilter) {
       if (utils$1.isFunction(filter)) {
-        return filter.call(this, value, header);
+        return filter.call(context, value, header);
       }
       if (isHeaderNameFilter) {
         value = header;
@@ -12736,7 +12771,7 @@ var require_axios = __commonJS({
           }
           const key = utils$1.findKey(self2, lHeader);
           if (!key || self2[key] === void 0 || _rewrite === true || _rewrite === void 0 && self2[key] !== false) {
-            self2[key || _header] = normalizeValue(_value);
+            self2[headerSlot(key || _header)] = normalizeValue(_value);
           }
         }
         const setHeaders = (headers, _rewrite) => utils$1.forEach(headers, (_value, _header) => setHeader(_value, _header, _rewrite));
@@ -12829,7 +12864,7 @@ var require_axios = __commonJS({
       }
       normalize(format) {
         const self2 = this;
-        const headers = {};
+        const headers = /* @__PURE__ */ Object.create(null);
         utils$1.forEach(this, (value, header) => {
           const key = utils$1.findKey(headers, header);
           if (key) {
@@ -12837,7 +12872,7 @@ var require_axios = __commonJS({
             delete self2[header];
             return;
           }
-          const normalized = format ? formatHeader(header) : String(header).trim();
+          const normalized = headerSlot(format ? formatHeader(header) : String(header).trim());
           if (normalized !== header) {
             delete self2[header];
           }
@@ -12897,7 +12932,7 @@ var require_axios = __commonJS({
         return this;
       }
     };
-    AxiosHeaders.accessor(["Content-Type", "Content-Length", "Accept", "Accept-Encoding", "User-Agent", "Authorization"]);
+    AxiosHeaders.accessor(["Content-Type", "Content-Length", "Content-Encoding", "Accept", "Accept-Encoding", "User-Agent", "Authorization"]);
     utils$1.reduceDescriptors(AxiosHeaders.prototype, ({
       value
     }, key) => {
@@ -12979,6 +13014,31 @@ var require_axios = __commonJS({
       }).filter(Boolean).join("; ");
       return message || error.name || "AggregateError";
     }
+    var CAUSED_BY_SEPARATOR = "\nCaused by: ";
+    var $causeStack = /* @__PURE__ */ Symbol("causeStack");
+    function getCauseStackIndex(error, stack) {
+      const causeStack = utils$1.hasOwnProp(error, $causeStack) && error[$causeStack];
+      return causeStack && stack.endsWith(causeStack) ? stack.length - causeStack.length : -1;
+    }
+    function appendCauseStack(target, source) {
+      try {
+        const sourceStack = source && source.stack;
+        if (typeof sourceStack !== "string" || !sourceStack) {
+          return;
+        }
+        const targetStack = target.stack;
+        if (typeof targetStack !== "string" || !targetStack) {
+          return;
+        }
+        const causeStack = CAUSED_BY_SEPARATOR + sourceStack;
+        target.stack = targetStack + causeStack;
+        Object.defineProperty(target, $causeStack, {
+          __proto__: null,
+          value: causeStack
+        });
+      } catch (e) {
+      }
+    }
     var AxiosError = class _AxiosError extends Error {
       static from(error, code, config, request, response, customProps) {
         let message = error.message;
@@ -12994,6 +13054,7 @@ var require_axios = __commonJS({
           configurable: true
         });
         axiosError.name = error.name;
+        appendCauseStack(axiosError, error);
         if (error.status != null && axiosError.status == null) {
           axiosError.status = error.status;
         }
@@ -13282,6 +13343,12 @@ var require_axios = __commonJS({
         handlers.pop();
       }
     }
+    function normalizeHandlerId(id) {
+      if (typeof id === "string" && id !== "" && String(Number(id)) === id) {
+        return Number(id);
+      }
+      return id;
+    }
     function syncHandlerEntries(manager, internals) {
       const handlers = manager.handlers;
       const length = countHandlers(handlers);
@@ -13325,8 +13392,10 @@ var require_axios = __commonJS({
         const handler = {
           fulfilled,
           rejected,
-          synchronous: options ? options.synchronous : false,
-          runWhen: options ? options.runWhen : null
+          // Options from a class or template object are read as usual; a value
+          // only inherited from Object.prototype is ignored.
+          synchronous: options && utils$1.hasOwnInPrototypeChain(options, "synchronous") ? options.synchronous : false,
+          runWhen: options && utils$1.hasOwnInPrototypeChain(options, "runWhen") ? options.runWhen : null
         };
         const internals = this[$internals];
         if (this.handlers == null) {
@@ -13352,9 +13421,10 @@ var require_axios = __commonJS({
       eject(id) {
         const internals = this[$internals];
         syncHandlerEntries(this, internals);
-        const entry = internals.handlerEntries.get(id);
+        const handlerId = normalizeHandlerId(id);
+        const entry = internals.handlerEntries.get(handlerId);
         if (entry) {
-          internals.handlerEntries.delete(id);
+          internals.handlerEntries.delete(handlerId);
           if (this.handlers[entry.index] !== entry.handler) {
             return;
           }
@@ -13411,7 +13481,8 @@ var require_axios = __commonJS({
       clarifyTimeoutError: false,
       legacyInterceptorReqResOrdering: true,
       advertiseZstdAcceptEncoding: false,
-      validateStatusUndefinedResolves: true
+      validateStatusUndefinedResolves: true,
+      encodeBasicAuthUsername: false
     };
     var URLSearchParams = url.URLSearchParams;
     var ALPHA = "abcdefghijklmnopqrstuvwxyz";
@@ -13504,6 +13575,24 @@ var require_axios = __commonJS({
       }
       return obj;
     }
+    function normalizeArray(value) {
+      if (!utils$1.isArray(value)) return value;
+      const keys = Object.keys(value);
+      return keys.length !== value.length || keys.some((key, index) => key !== String(index)) ? arrayToObject(value) : value;
+    }
+    function normalizeArrays(obj) {
+      const pending = [obj];
+      while (pending.length) {
+        const target = pending.pop();
+        Object.keys(target).forEach((key) => {
+          const value = target[key] = normalizeArray(target[key]);
+          if (utils$1.isArray(value) || utils$1.isPlainObject(value)) {
+            pending.push(value);
+          }
+        });
+      }
+      return obj;
+    }
     function formDataToJSON(formData) {
       function buildPath(path2, value, target, index) {
         throwIfDepthExceeded(index);
@@ -13514,6 +13603,7 @@ var require_axios = __commonJS({
         name = !name && utils$1.isArray(target) ? target.length : name;
         if (isLast) {
           if (utils$1.hasOwnProp(target, name)) {
+            target[name] = normalizeArray(target[name]);
             target[name] = utils$1.isArray(target[name]) ? target[name].concat(value) : [target[name], value];
           } else {
             target[name] = value;
@@ -13534,7 +13624,7 @@ var require_axios = __commonJS({
         utils$1.forEachEntry(formData, (name, value) => {
           buildPath(parsePropPath(name), value, obj, 0);
         });
-        return obj;
+        return normalizeArrays(obj);
       }
       return null;
     }
@@ -13699,6 +13789,9 @@ var require_axios = __commonJS({
       while (end > 0 && baseURL.charCodeAt(end - 1) === 47) {
         end--;
       }
+      if (end === 0) {
+        return "/" + relativeURL.replace(/^[/\\\t\n\r]+/, "");
+      }
       return baseURL.slice(0, end) + "/" + relativeURL.replace(/^\/+/, "");
     }
     var urlParserControlCharacters = /[\t\n\r]/g;
@@ -13748,6 +13841,7 @@ var require_axios = __commonJS({
       }
       return requestedURL;
     }
+    var hasOwnProperty = Object.prototype.hasOwnProperty;
     var DEFAULT_PORTS$1 = {
       ftp: 21,
       gopher: 70,
@@ -13759,66 +13853,73 @@ var require_axios = __commonJS({
     function parseUrl(urlString) {
       try {
         return new URL(urlString);
-      } catch {
+      } catch (err) {
         return null;
       }
     }
+    function readEnv(name) {
+      const env = process.env;
+      if (name in Object.prototype && !hasOwnProperty.call(env, name)) {
+        return void 0;
+      }
+      return env[name];
+    }
+    function getEnv(key) {
+      return readEnv(key.toLowerCase()) || readEnv(key.toUpperCase()) || "";
+    }
+    function shouldProxy(hostname, port) {
+      const noProxy = getEnv("no_proxy").toLowerCase();
+      if (!noProxy) {
+        return true;
+      }
+      if (noProxy === "*") {
+        return false;
+      }
+      return noProxy.split(/[,\s]/).every((entry) => {
+        if (!entry) {
+          return true;
+        }
+        const parsedEntry = entry.match(/^(.+):(\d+)$/);
+        let entryHostname = parsedEntry ? parsedEntry[1] : entry;
+        const entryPort = parsedEntry ? parseInt(parsedEntry[2], 10) : 0;
+        if (entryPort && entryPort !== port) {
+          return true;
+        }
+        if (!/^[.*]/.test(entryHostname)) {
+          return hostname !== entryHostname;
+        }
+        if (entryHostname.charAt(0) === "*") {
+          entryHostname = entryHostname.slice(1);
+        }
+        return !hostname.endsWith(entryHostname);
+      });
+    }
     function getProxyForUrl(url2) {
-      var parsedUrl = (typeof url2 === "string" ? parseUrl(url2) : url2) || {};
-      var proto = parsedUrl.protocol;
-      var hostname = parsedUrl.host;
-      var port = parsedUrl.port;
+      const parsedUrl = (typeof url2 === "string" ? parseUrl(url2) : url2) || {};
+      let proto = parsedUrl.protocol;
+      let hostname = parsedUrl.host;
+      let port = parsedUrl.port;
       if (typeof hostname !== "string" || !hostname || typeof proto !== "string") {
         return "";
       }
       proto = proto.split(":", 1)[0];
       hostname = hostname.replace(/:\d*$/, "");
-      port = parseInt(port) || DEFAULT_PORTS$1[proto] || 0;
+      port = parseInt(port, 10) || DEFAULT_PORTS$1[proto] || 0;
       if (!shouldProxy(hostname, port)) {
         return "";
       }
-      var proxy = getEnv(proto + "_proxy") || getEnv("all_proxy");
+      let proxy = getEnv(proto + "_proxy") || getEnv("all_proxy");
       if (proxy && proxy.indexOf("://") === -1) {
         proxy = proto + "://" + proxy;
       }
       return proxy;
     }
-    function shouldProxy(hostname, port) {
-      var NO_PROXY = getEnv("no_proxy").toLowerCase();
-      if (!NO_PROXY) {
-        return true;
-      }
-      if (NO_PROXY === "*") {
-        return false;
-      }
-      return NO_PROXY.split(/[,\s]/).every(function(proxy) {
-        if (!proxy) {
-          return true;
-        }
-        var parsedProxy = proxy.match(/^(.+):(\d+)$/);
-        var parsedProxyHostname = parsedProxy ? parsedProxy[1] : proxy;
-        var parsedProxyPort = parsedProxy ? parseInt(parsedProxy[2]) : 0;
-        if (parsedProxyPort && parsedProxyPort !== port) {
-          return true;
-        }
-        if (!/^[.*]/.test(parsedProxyHostname)) {
-          return hostname !== parsedProxyHostname;
-        }
-        if (parsedProxyHostname.charAt(0) === "*") {
-          parsedProxyHostname = parsedProxyHostname.slice(1);
-        }
-        return !hostname.endsWith(parsedProxyHostname);
-      });
-    }
-    function getEnv(key) {
-      return process.env[key.toLowerCase()] || process.env[key.toUpperCase()] || "";
-    }
-    var VERSION = "1.20.0";
+    var VERSION = "1.22.0";
     function parseProtocol(url2) {
       const match = /^([-+\w]{1,25}):(?:\/\/)?/.exec(url2);
-      return match && match[1] || "";
+      return match && match[1].toLowerCase() || "";
     }
-    var DATA_URL_PATTERN = /^([^,;/]+\/[^,;/]+)?((?:;[^,;=]+=[^,;]+)*)(;base64)?,([\s\S]*)$/;
+    var DATA_URL_PATTERN = /^([^,;/]+\/[^,;/]+)?((?:;[^,;=]+=[^,;]+)*)(;base64)?,([\s\S]*)$/i;
     function fromDataURI(uri, asBlob, options) {
       const _Blob = options && options.Blob || platform.classes.Blob;
       const protocol = parseProtocol(uri);
@@ -13841,7 +13942,7 @@ var require_axios = __commonJS({
         } else if (params) {
           mime = "text/plain" + params;
         }
-        const buffer = encoding === "base64" ? Buffer.from(body, "base64") : Buffer.from(decodeURIComponent(body), encoding);
+        const buffer = encoding === "base64" ? Buffer.from(body.replace(/%([\da-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))), "base64") : Buffer.from(decodeURIComponent(body), encoding);
         if (asBlob) {
           if (!_Blob) {
             throw new AxiosError("Blob is not supported", AxiosError.ERR_NOT_SUPPORT);
@@ -13916,7 +14017,10 @@ var require_axios = __commonJS({
         const timeWindow = internals.timeWindow;
         const divider = 1e3 / timeWindow;
         const bytesThreshold = maxRate / divider;
-        const minChunkSize = internals.minChunkSize !== false ? Math.max(internals.minChunkSize, bytesThreshold * 0.01) : 0;
+        let minChunkSize = internals.minChunkSize !== false ? Math.max(internals.minChunkSize, bytesThreshold * 0.01) : 0;
+        if (maxRate) {
+          minChunkSize = Math.min(bytesThreshold, minChunkSize);
+        }
         const pushChunk = (_chunk, _callback) => {
           const bytes = Buffer.byteLength(_chunk);
           internals.bytesSeen += bytes;
@@ -13932,6 +14036,9 @@ var require_axios = __commonJS({
           }
         };
         const transformChunk = (_chunk, _callback) => {
+          if (this.destroyed) {
+            return _callback();
+          }
           const chunkSize = Buffer.byteLength(_chunk);
           let chunkRemainder = null;
           let maxChunkSize = readableHighWaterMark;
@@ -13954,7 +14061,7 @@ var require_axios = __commonJS({
               }, timeWindow - passed);
             }
             if (bytesLeft < maxChunkSize) {
-              maxChunkSize = bytesLeft;
+              maxChunkSize = Math.max(1, Math.floor(bytesLeft));
             }
           }
           if (maxChunkSize && chunkSize > maxChunkSize && chunkSize - maxChunkSize > minChunkSize) {
@@ -13993,23 +14100,23 @@ var require_axios = __commonJS({
     };
     var BOUNDARY_ALPHABET = platform.ALPHABET.ALPHA_DIGIT + "-_";
     var textEncoder = typeof TextEncoder === "function" ? new TextEncoder() : new util.TextEncoder();
-    var CRLF = "\r\n";
-    var CRLF_BYTES = textEncoder.encode(CRLF);
+    var CRLF$1 = "\r\n";
+    var CRLF_BYTES = textEncoder.encode(CRLF$1);
     var CRLF_BYTES_COUNT = 2;
     var FormDataPart = class {
       constructor(name, value) {
         const {
-          escapeName
+          escapeName: escapeName2
         } = this.constructor;
         const isStringValue = utils$1.isString(value);
-        let headers = `Content-Disposition: form-data; name="${escapeName(name)}"${!isStringValue && value.name ? `; filename="${escapeName(value.name)}"` : ""}${CRLF}`;
+        let headers = `Content-Disposition: form-data; name="${escapeName2(name)}"${!isStringValue && value.name ? `; filename="${escapeName2(value.name)}"` : ""}${CRLF$1}`;
         if (isStringValue) {
-          value = textEncoder.encode(String(value).replace(/\r?\n|\r\n?/g, CRLF));
+          value = textEncoder.encode(String(value).replace(/\r?\n|\r\n?/g, CRLF$1));
         } else {
           const safeType = String(value.type || "application/octet-stream").replace(/[\r\n]/g, "");
-          headers += `Content-Type: ${safeType}${CRLF}`;
+          headers += `Content-Type: ${safeType}${CRLF$1}`;
         }
-        this.headers = textEncoder.encode(headers + CRLF);
+        this.headers = textEncoder.encode(headers + CRLF$1);
         this.contentLength = isStringValue ? value.byteLength : value.size;
         this.size = this.headers.byteLength + this.contentLength + CRLF_BYTES_COUNT;
         this.name = name;
@@ -14047,8 +14154,8 @@ var require_axios = __commonJS({
       if (boundary.length < 1 || boundary.length > 70) {
         throw new Error("boundary must be 1-70 characters long");
       }
-      const boundaryBytes = textEncoder.encode("--" + boundary + CRLF);
-      const footerBytes = textEncoder.encode("--" + boundary + "--" + CRLF);
+      const boundaryBytes = textEncoder.encode("--" + boundary + CRLF$1);
+      const footerBytes = textEncoder.encode("--" + boundary + "--" + CRLF$1);
       let contentLength = footerBytes.byteLength;
       const parts = Array.from(form.entries()).map(([name, value]) => {
         const part = new FormDataPart(name, value);
@@ -14149,7 +14256,7 @@ var require_axios = __commonJS({
               timer = null;
             }
             stream2.once("close", () => {
-              if (!--streamsCount) {
+              if (!--streamsCount && !removed) {
                 timer = setTimeout(() => {
                   timer = null;
                   removeSession();
@@ -14161,6 +14268,7 @@ var require_axios = __commonJS({
         }
         session.once("close", removeSession);
         session.once("error", removeSession);
+        session.once("goaway", removeSession);
         let entry = [session, options];
         authoritySessions ? authoritySessions.push(entry) : authoritySessions = this.sessions[authority] = [entry];
         return session;
@@ -14371,7 +14479,20 @@ var require_axios = __commonJS({
       if (hostname.charAt(0) === "[" && hostname.charAt(hostname.length - 1) === "]") {
         hostname = hostname.slice(1, -1);
       }
-      const trimmed = trimTrailingDots(hostname);
+      let trimmed = trimTrailingDots(hostname);
+      if (trimmed.indexOf(":") !== -1) {
+        try {
+          trimmed = new URL("http://[" + trimmed + "]/").hostname.slice(1, -1);
+        } catch (_err) {
+          return trimmed;
+        }
+      } else if (/[\u0080-\uffff]/.test(trimmed)) {
+        const prefix = /^[*.]+/.exec(trimmed);
+        const start = prefix ? prefix[0] : "";
+        const ascii = url.domainToASCII(trimmed.slice(start.length));
+        if (!ascii) return "";
+        trimmed = start + trimTrailingDots(ascii);
+      }
       const ipv4 = normalizeIPAddress(trimmed);
       if (ipv4 !== trimmed) {
         return ipv4;
@@ -14471,7 +14592,7 @@ var require_axios = __commonJS({
       } catch (_err) {
         return false;
       }
-      const noProxy = (process.env.no_proxy || process.env.NO_PROXY || "").toLowerCase();
+      const noProxy = getEnv("no_proxy").toLowerCase();
       if (!noProxy) {
         return false;
       }
@@ -14638,6 +14759,26 @@ var require_axios = __commonJS({
       }
       return Math.floor((len - padding) * 3 / 4);
     };
+    var estimatePercentDecodedBase64BufferAllocation = (body) => {
+      if (body.indexOf("%") === -1) {
+        return estimateBase64BufferAllocation(body);
+      }
+      let length = 0;
+      let previous = 0;
+      let last = 0;
+      for (let i = 0, len = body.length; i < len; i++) {
+        let code = body.charCodeAt(i);
+        if (code === 37 && isPercentEncodedByte(body, i, len)) {
+          code = hexValue(body.charCodeAt(i + 1)) * 16 + hexValue(body.charCodeAt(i + 2));
+          i += 2;
+        }
+        length++;
+        previous = last;
+        last = code;
+      }
+      const padding = last === 61 ? previous === 61 ? 2 : 1 : 0;
+      return Math.floor((length - padding) * 3 / 4);
+    };
     var estimatePercentDecodedBase64Bytes = (body) => {
       const len = body.length;
       let significant = 0;
@@ -14667,14 +14808,14 @@ var require_axios = __commonJS({
       }
       return base64Bytes(significant);
     };
-    var estimateDataURLBytes = (url2, estimateBase64) => {
+    var estimateDataURLBytes = (url2, estimateBase64, base64Pattern) => {
       if (!url2 || typeof url2 !== "string") return 0;
-      if (!url2.startsWith("data:")) return 0;
+      if (!/^data:/i.test(url2)) return 0;
       const comma = url2.indexOf(",");
       if (comma < 0) return 0;
       const meta = url2.slice(5, comma);
       const body = url2.slice(comma + 1);
-      const isBase64 = /;base64/i.test(meta);
+      const isBase64 = base64Pattern.test(meta);
       if (isBase64) {
         return estimateBase64(body);
       }
@@ -14704,10 +14845,10 @@ var require_axios = __commonJS({
     };
     function estimateDataURLDecodedBytes(url2) {
       const fragmentIndex = typeof url2 === "string" ? url2.indexOf("#") : -1;
-      return estimateDataURLBytes(fragmentIndex === -1 ? url2 : url2.slice(0, fragmentIndex), estimatePercentDecodedBase64Bytes);
+      return estimateDataURLBytes(fragmentIndex === -1 ? url2 : url2.slice(0, fragmentIndex), estimatePercentDecodedBase64Bytes, /; *base64[\t\n\f\r ]*$/i);
     }
     function estimateDataURLBufferAllocation(url2) {
-      return estimateDataURLBytes(url2, estimateBase64BufferAllocation);
+      return estimateDataURLBytes(url2, estimatePercentDecodedBase64BufferAllocation, /;base64$/i);
     }
     var zlibOptions = {
       flush: zlib.constants.Z_SYNC_FLUSH,
@@ -14742,6 +14883,9 @@ var require_axios = __commonJS({
     var kAxiosInstalledTunnel = /* @__PURE__ */ Symbol("axios.http.installedTunnel");
     var tunnelingAgentCache = /* @__PURE__ */ new Map();
     var tunnelingAgentCacheUser = /* @__PURE__ */ new WeakMap();
+    var directAgents = /* @__PURE__ */ new WeakMap();
+    var directAgentHooks = ["createConnection", "getName"];
+    var nativeAgentPoolHooks = ["addRequest", "createSocket", "removeSocket", "keepSocketAlive", "reuseSocket", "_getSession", "_cacheSession", "_evictSession"];
     var NODE_NATIVE_ENV_PROXY_SUPPORT = {
       22: 21,
       24: 5
@@ -14769,6 +14913,67 @@ var require_axios = __commonJS({
     function getProxyEnvAgent(options, configHttpAgent, configHttpsAgent) {
       return isHttps.test(options.protocol) ? configHttpsAgent || https.globalAgent : configHttpAgent || http.globalAgent;
     }
+    function getDirectAgent(configuredAgent, transport) {
+      if (!process.allowedNodeEnvironmentFlags || !process.allowedNodeEnvironmentFlags.has("--use-env-proxy")) {
+        return configuredAgent;
+      }
+      const agent = configuredAgent || transport.globalAgent;
+      const options = agent && agent.options;
+      if (!(agent instanceof transport.Agent) || agent.protocol !== transport.globalAgent.protocol || !options || !utils$1.hasOwnProp(options, "proxyEnv") || typeof options.proxyEnv !== "object" || options.proxyEnv === null) {
+        return configuredAgent;
+      }
+      for (const hook of nativeAgentPoolHooks) {
+        if (utils$1.isFunction(transport.Agent.prototype[hook]) && agent[hook] !== transport.Agent.prototype[hook]) {
+          throw new AxiosError("proxy: false cannot adapt an agent overriding " + hook + "; use an agent constructed without proxyEnv", AxiosError.ERR_BAD_OPTION_VALUE);
+        }
+      }
+      let direct = directAgents.get(agent);
+      if (!direct) {
+        direct = new transport.Agent({
+          ...options,
+          proxyEnv: void 0
+        });
+        const destroy = agent.destroy;
+        agent.destroy = function destroyWithDirectAgent() {
+          try {
+            return destroy.apply(this, arguments);
+          } finally {
+            direct.destroy();
+          }
+        };
+        directAgents.set(agent, direct);
+      }
+      for (const hook of directAgentHooks) {
+        direct[hook] = agent[hook] === transport.Agent.prototype[hook] ? transport.Agent.prototype[hook] : bind(agent[hook], agent);
+      }
+      return direct;
+    }
+    function isNonFileSocketPath(socketPath) {
+      return /^\\\\[.?]\\pipe\\/i.test(socketPath) || socketPath.charAt(0) === "\0";
+    }
+    function normalizeSocketPath(socketPath) {
+      return isNonFileSocketPath(socketPath) ? socketPath : path.resolve(socketPath);
+    }
+    var MAX_SOCKET_PATH_BYTES = 103;
+    function getConnectSocketPath(socketPath) {
+      if (isNonFileSocketPath(socketPath)) {
+        return socketPath;
+      }
+      const resolved = path.resolve(socketPath);
+      if (path.isAbsolute(socketPath) || Buffer.byteLength(resolved) <= MAX_SOCKET_PATH_BYTES) {
+        return resolved;
+      }
+      const relative = path.relative(process.cwd(), resolved) || ".";
+      return Buffer.byteLength(relative) < Buffer.byteLength(resolved) ? relative : resolved;
+    }
+    function setDirectAgent(options, configHttpAgent, configHttpsAgent) {
+      const secure = isHttps.test(options.protocol);
+      const agent = getDirectAgent(secure ? configHttpsAgent : configHttpAgent, secure ? https : http);
+      options.agent = agent;
+      if (options.agents) {
+        options.agents[secure ? "https" : "http"] = agent;
+      }
+    }
     function getTunnelingAgent(agentOptions, userHttpsAgent) {
       const key = agentOptions.protocol + "//" + agentOptions.hostname + ":" + (agentOptions.port || "") + "#" + (agentOptions.auth || "");
       const cache = userHttpsAgent ? tunnelingAgentCacheUser.get(userHttpsAgent) || tunnelingAgentCacheUser.set(userHttpsAgent, /* @__PURE__ */ new Map()).get(userHttpsAgent) : tunnelingAgentCache;
@@ -14779,18 +14984,15 @@ var require_axios = __commonJS({
         ...agentOptions
       } : agentOptions;
       agent = new HttpsProxyAgent(merged);
-      if (userHttpsAgent && userHttpsAgent.options) {
-        const originTLSOptions = {
-          ...userHttpsAgent.options
-        };
-        const callback = agent.callback;
-        agent.callback = function axiosTunnelingAgentCallback(req, opts) {
-          return callback.call(this, req, {
-            ...originTLSOptions,
-            ...opts
-          });
-        };
-      }
+      const callback = agent.callback;
+      agent.callback = function axiosTunnelingAgentCallback(req, opts) {
+        const originTLSAgent = userHttpsAgent || https.globalAgent;
+        const originTLSOptions = originTLSAgent && originTLSAgent.options;
+        return callback.call(this, req, {
+          ...originTLSOptions,
+          ...opts
+        });
+      };
       agent[kAxiosInstalledTunnel] = true;
       cache.set(key, agent);
       return agent;
@@ -14813,7 +15015,24 @@ var require_axios = __commonJS({
       return throttled;
     };
     var http2Sessions = new Http2Sessions();
+    var REDIRECT_OPTION_KEYS = ["host", "hostname", "port", "pathname", "search", "hash", "query", "slashes", "followRedirects", "trackRedirects", "sensitiveHeaders"];
+    var RESPONSE_OPTION_KEYS = /* @__PURE__ */ new Set(["followRedirects", "trackRedirects"]);
+    function setRedirectDefaults(options) {
+      REDIRECT_OPTION_KEYS.forEach((key) => {
+        if (utils$1.hasOwnProp(options, key)) {
+          return;
+        }
+        if (key in Object.prototype || RESPONSE_OPTION_KEYS.has(key)) {
+          options[key] = void 0;
+        }
+      });
+    }
     function dispatchBeforeRedirect(options, responseDetails, requestDetails) {
+      options.auth = void 0;
+      options.query = void 0;
+      if (!isSameOriginRedirect(options, requestDetails)) {
+        stripMatchingHeaders(options.headers, /* @__PURE__ */ new Set(["authorization", "cookie"]));
+      }
       if (options.beforeRedirects.proxy) {
         options.beforeRedirects.proxy(options);
       }
@@ -14823,9 +15042,17 @@ var require_axios = __commonJS({
       if (options.beforeRedirects.sensitiveHeaders) {
         options.beforeRedirects.sensitiveHeaders(options, requestDetails);
       }
+      if (options.beforeRedirects.direct) {
+        options.beforeRedirects.direct(options);
+      }
       if (options.beforeRedirects.config) {
         options.beforeRedirects.config(options, responseDetails, requestDetails);
       }
+      if (options.host && !options.hostname) {
+        options.hostname = options.host;
+      }
+      options.host = void 0;
+      setRedirectDefaults(options);
     }
     function stripMatchingHeaders(headers, sensitiveSet) {
       if (!headers) {
@@ -14867,6 +15094,9 @@ var require_axios = __commonJS({
       }
       if (isRedirect && options.agent && options.agent[kAxiosInstalledTunnel]) {
         options.agent = void 0;
+      }
+      if (isRedirect && options.agents && options.agents.https && options.agents.https[kAxiosInstalledTunnel]) {
+        options.agents.https = configHttpsAgent;
       }
       if (proxy) {
         const isProxyURL = proxy instanceof URL;
@@ -15052,9 +15282,9 @@ var require_axios = __commonJS({
         if (httpVersion === void 0) httpVersion = 1;
         const rawHttpVersion = httpVersion;
         let http2Options = own2("http2Options");
+        const configProxy = own2("proxy");
         const httpAgent = own2("httpAgent");
         const httpsAgent = own2("httpsAgent");
-        const configProxy = own2("proxy");
         const responseType = own2("responseType");
         const responseEncoding = own2("responseEncoding");
         const socketPath = own2("socketPath");
@@ -15095,8 +15325,7 @@ var require_axios = __commonJS({
             connectPhaseTimer = null;
           }
         }
-        function createTimeoutError() {
-          const configTimeout = own2("timeout");
+        function createTimeoutError(configTimeout = own2("timeout")) {
           let timeoutErrorMessage = configTimeout ? "timeout of " + configTimeout + "ms exceeded" : "timeout exceeded";
           const configTimeoutErrorMessage = own2("timeoutErrorMessage");
           if (configTimeoutErrorMessage) {
@@ -15169,6 +15398,9 @@ var require_axios = __commonJS({
           } catch (err) {
             throw AxiosError.from(err, AxiosError.ERR_BAD_REQUEST, config);
           }
+          if (maxContentLength > -1 && (responseType === "blob" ? convertedData.size : convertedData.length) > maxContentLength) {
+            return reject(new AxiosError("maxContentLength size of " + maxContentLength + " exceeded", AxiosError.ERR_BAD_RESPONSE, config));
+          }
           if (responseType === "text") {
             convertedData = convertedData.toString(responseEncoding);
             if (!responseEncoding || responseEncoding === "utf8") {
@@ -15239,17 +15471,6 @@ var require_axios = __commonJS({
         } else {
           maxUploadRate = maxDownloadRate = maxRate;
         }
-        if (data && (onUploadProgress || maxUploadRate)) {
-          if (!utils$1.isStream(data)) {
-            data = stream.Readable.from(data, {
-              objectMode: false
-            });
-          }
-          data = stream.pipeline([data, new AxiosTransformStream({
-            maxRate: utils$1.toFiniteNumber(maxUploadRate)
-          })], utils$1.noop);
-          onUploadProgress && data.on("progress", flushOnFinish(data, progressEventDecorator(contentLength, progressEventReducer(asyncDecorator(onUploadProgress, scheduleProgress), false, 3))));
-        }
         let auth = void 0;
         const configAuth = own2("auth");
         if (configAuth) {
@@ -15263,9 +15484,9 @@ var require_axios = __commonJS({
           auth = urlUsername + ":" + urlPassword;
         }
         auth && headers.delete("authorization");
-        let path$1;
+        let path2;
         try {
-          path$1 = buildURL(parsed.pathname + parsed.search, own2("params"), own2("paramsSerializer")).replace(/^\?/, "");
+          path2 = buildURL(parsed.pathname + parsed.search, own2("params"), own2("paramsSerializer")).replace(/^\?/, "");
         } catch (err) {
           return reject(AxiosError.from(err, AxiosError.ERR_BAD_REQUEST, config, null, null, {
             url: own2("url"),
@@ -15279,7 +15500,7 @@ var require_axios = __commonJS({
           });
         }
         const options = Object.assign(/* @__PURE__ */ Object.create(null), {
-          path: path$1,
+          path: path2,
           method,
           headers: toByteStringHeaderObject(headers),
           agents: {
@@ -15300,17 +15521,22 @@ var require_axios = __commonJS({
           if (typeof socketPath !== "string") {
             return reject(new AxiosError("socketPath must be a string", AxiosError.ERR_BAD_OPTION_VALUE, config));
           }
+          let connectSocketPath = socketPath;
           const allowedSocketPaths = own2("allowedSocketPaths");
           if (allowedSocketPaths != null) {
             const allowed = Array.isArray(allowedSocketPaths) ? allowedSocketPaths : [allowedSocketPaths];
-            const resolvedSocket = path.resolve(socketPath);
-            const isAllowed = allowed.some((entry) => typeof entry === "string" && path.resolve(entry) === resolvedSocket);
+            connectSocketPath = getConnectSocketPath(socketPath);
+            const normalizedSocket = normalizeSocketPath(connectSocketPath);
+            const isAllowed = allowed.some((entry) => typeof entry === "string" && normalizeSocketPath(entry) === normalizedSocket);
             if (!isAllowed) {
               return reject(new AxiosError(`socketPath "${socketPath}" is not permitted by allowedSocketPaths`, AxiosError.ERR_BAD_OPTION_VALUE, config));
             }
           }
-          options.socketPath = socketPath;
+          options.socketPath = connectSocketPath;
         } else {
+          if ("socketPath" in Object.prototype) {
+            options.socketPath = void 0;
+          }
           options.hostname = parsed.hostname.startsWith("[") ? parsed.hostname.slice(1, -1) : parsed.hostname;
           options.port = parsed.port;
           proxyApplied = setProxy(
@@ -15328,9 +15554,13 @@ var require_axios = __commonJS({
         }
         let transport;
         let isNativeTransport = false;
-        let transportEnforcesMaxBodyLength = false;
         const isHttpsRequest = isHttps.test(options.protocol);
-        if (options.agent == null) {
+        if (!isHttp2 && configProxy === false) {
+          setDirectAgent(options, httpAgent, httpsAgent);
+          options.beforeRedirects.direct = (redirectOptions) => {
+            setDirectAgent(redirectOptions, httpAgent, httpsAgent);
+          };
+        } else if (options.agent == null) {
           options.agent = isHttpsRequest ? httpsAgent : httpAgent;
         }
         if (isHttp2) {
@@ -15341,12 +15571,12 @@ var require_axios = __commonJS({
         } else {
           const configTransport = own2("transport");
           if (configTransport) {
+            setRedirectDefaults(options);
             transport = configTransport;
           } else if (maxRedirects === 0) {
             transport = isHttpsRequest ? https : http;
             isNativeTransport = true;
           } else {
-            transportEnforcesMaxBodyLength = true;
             options.sensitiveHeaders = [];
             if (maxRedirects) {
               options.maxRedirects = maxRedirects;
@@ -15388,6 +15618,7 @@ var require_axios = __commonJS({
                 };
               }
             }
+            setRedirectDefaults(options);
             transport = isHttpsRequest ? httpsFollow : httpFollow;
           }
         }
@@ -15397,6 +15628,27 @@ var require_axios = __commonJS({
           options.maxBodyLength = Infinity;
         }
         options.insecureHTTPParser = Boolean(own2("insecureHTTPParser"));
+        const rawTimeout = own2("timeout");
+        let timeoutString;
+        let parsedTimeout;
+        if (rawTimeout) {
+          timeoutString = `${rawTimeout}`;
+          parsedTimeout = parseInt(timeoutString, 10);
+          if (parseFloat(timeoutString) < 0 || parsedTimeout < 0) {
+            return reject(createTimeoutError(timeoutString));
+          }
+        }
+        if (data && (onUploadProgress || maxUploadRate)) {
+          if (!utils$1.isStream(data)) {
+            data = stream.Readable.from(data, {
+              objectMode: false
+            });
+          }
+          data = stream.pipeline([data, new AxiosTransformStream({
+            maxRate: utils$1.toFiniteNumber(maxUploadRate)
+          })], utils$1.noop);
+          onUploadProgress && data.on("progress", flushOnFinish(data, progressEventDecorator(contentLength, progressEventReducer(asyncDecorator(onUploadProgress, scheduleProgress), false, 3))));
+        }
         req = transport.request(options, function handleResponse(res) {
           clearConnectPhaseTimer();
           if (req.destroyed) return;
@@ -15549,15 +15801,15 @@ var require_axios = __commonJS({
           }
           boundSockets.clear();
         });
-        if (own2("timeout")) {
-          const timeout = parseInt(own2("timeout"), 10);
-          if (Number.isNaN(timeout)) {
+        if (rawTimeout) {
+          const timeout = parsedTimeout;
+          if (!Number.isFinite(timeout)) {
             abort(new AxiosError("error trying to parse `config.timeout` to int", AxiosError.ERR_BAD_OPTION_VALUE, config, req));
             return;
           }
           const handleTimeout = function handleTimeout2() {
             if (isDone) return;
-            abort(createTimeoutError());
+            abort(createTimeoutError(timeoutString));
           };
           if (isNativeTransport && timeout > 0) {
             connectPhaseTimer = setTimeout(handleTimeout, timeout);
@@ -15582,7 +15834,7 @@ var require_axios = __commonJS({
             }
           });
           let uploadStream = data;
-          if (maxBodyLength > -1 && !transportEnforcesMaxBodyLength) {
+          if (maxBodyLength > -1) {
             const limit = maxBodyLength;
             let bytesSent = 0;
             uploadStream = stream.pipeline([data, new stream.Transform({
@@ -15605,10 +15857,13 @@ var require_axios = __commonJS({
         }
       });
     };
-    var isURLSameOrigin = platform.hasStandardBrowserEnv ? /* @__PURE__ */ ((origin2, isMSIE) => (url2) => {
-      url2 = new URL(url2, platform.origin);
-      return origin2.protocol === url2.protocol && origin2.host === url2.host && (isMSIE || origin2.port === url2.port);
-    })(new URL(platform.origin), platform.navigator && /(msie|trident)/i.test(platform.navigator.userAgent)) : () => true;
+    var decodeCookieValue = (value) => {
+      try {
+        return decodeURIComponent(value);
+      } catch (e) {
+        return value;
+      }
+    };
     var cookies = platform.hasStandardBrowserEnv ? (
       // Standard browser envs support document.cookie
       {
@@ -15634,19 +15889,28 @@ var require_axios = __commonJS({
         },
         read(name) {
           if (typeof document === "undefined") return null;
-          const cookies2 = document.cookie.split(";");
+          const cookieString = document.cookie;
+          if (!cookieString) return null;
+          const cookies2 = cookieString.split(";");
           for (let i = 0; i < cookies2.length; i++) {
             const cookie = cookies2[i].replace(/^\s+/, "");
             const eq = cookie.indexOf("=");
             if (eq !== -1 && cookie.slice(0, eq) === name) {
-              try {
-                return decodeURIComponent(cookie.slice(eq + 1));
-              } catch (e) {
-                return cookie.slice(eq + 1);
-              }
+              return decodeCookieValue(cookie.slice(eq + 1));
             }
           }
           return null;
+        },
+        async readAsync(name) {
+          try {
+            const store = typeof window !== "undefined" && window.cookieStore;
+            if (store && utils$1.isFunction(store.get)) {
+              const cookie = await store.get(name);
+              return cookie ? decodeCookieValue(cookie.value) : null;
+            }
+          } catch (e) {
+          }
+          return this.read(name);
         },
         remove(name) {
           this.write(name, "", Date.now() - 864e5, "/");
@@ -15660,131 +15924,240 @@ var require_axios = __commonJS({
         read() {
           return null;
         },
+        async readAsync() {
+          return null;
+        },
         remove() {
         }
       }
     );
+    var isURLSameOrigin = platform.hasStandardBrowserEnv ? /* @__PURE__ */ ((origin2) => (url2) => {
+      url2 = new URL(url2, document.baseURI || platform.origin);
+      return origin2.protocol === url2.protocol && origin2.host === url2.host && origin2.port === url2.port;
+    })(new URL(platform.origin)) : () => true;
+    function assertParamsAcyclic(params) {
+      const pending = [{
+        value: params
+      }];
+      const active = /* @__PURE__ */ new WeakSet();
+      const visited = /* @__PURE__ */ new WeakSet();
+      while (pending.length) {
+        const {
+          value,
+          done
+        } = pending.pop();
+        if (!utils$1.isPlainObject(value) && !utils$1.isArray(value)) continue;
+        if (done) {
+          active.delete(value);
+          continue;
+        }
+        if (active.has(value)) {
+          throw new AxiosError("Circular reference detected in params", AxiosError.ERR_BAD_OPTION_VALUE);
+        }
+        if (visited.has(value)) continue;
+        visited.add(value);
+        active.add(value);
+        pending.push({
+          value,
+          done: true
+        });
+        const keys = Object.keys(value);
+        if (Object.getOwnPropertySymbols && Object.getOwnPropertyDescriptor) {
+          Object.getOwnPropertySymbols(value).forEach((key) => {
+            const descriptor = Object.getOwnPropertyDescriptor(value, key);
+            if (descriptor && descriptor.enumerable) keys.push(key);
+          });
+        }
+        keys.forEach((key) => {
+          if (key === "__proto__" || key === "constructor" || key === "prototype") {
+            const descriptor = Object.getOwnPropertyDescriptor(value, key);
+            if (descriptor && utils$1.hasOwnProp(descriptor, "value")) {
+              pending.push({
+                value: descriptor.value
+              });
+            }
+          } else {
+            pending.push({
+              value: value[key]
+            });
+          }
+        });
+      }
+    }
     var headersToObject = (thing) => thing instanceof AxiosHeaders ? {
       ...thing
     } : thing;
     var ownEnumerableKeys = (thing) => {
       if (Object.getOwnPropertySymbols && Object.getOwnPropertyDescriptor) {
-        return Object.keys(thing).concat(Object.getOwnPropertySymbols(thing).filter((symbol) => Object.getOwnPropertyDescriptor(thing, symbol).enumerable));
+        return Object.keys(thing).concat(Object.getOwnPropertySymbols(thing).filter((symbol) => {
+          const descriptor = Object.getOwnPropertyDescriptor(thing, symbol);
+          return descriptor && descriptor.enumerable;
+        }));
       }
       return Object.keys(thing);
+    };
+    function mergeParams(a, b) {
+      const pending = [];
+      const copies = /* @__PURE__ */ new WeakMap();
+      const empty = {};
+      function copy(target, source) {
+        if (!utils$1.isPlainObject(source)) {
+          return utils$1.isArray(source) ? source.slice() : source;
+        }
+        const base = utils$1.isPlainObject(target) ? target : empty;
+        let bases = copies.get(source);
+        if (!bases) {
+          bases = /* @__PURE__ */ new WeakMap();
+          copies.set(source, bases);
+        }
+        if (bases.has(base)) return bases.get(base);
+        const result2 = {};
+        bases.set(base, result2);
+        pending.push({
+          base,
+          source,
+          result: result2
+        });
+        return result2;
+      }
+      const result = utils$1.isUndefined(b) ? copy(void 0, a) : copy(a, b);
+      while (pending.length) {
+        const {
+          base,
+          source,
+          result: target
+        } = pending.pop();
+        const baseKeys = new Set(ownEnumerableKeys(base));
+        const sourceKeys = new Set(ownEnumerableKeys(source));
+        const keys = /* @__PURE__ */ new Set([...baseKeys, ...sourceKeys]);
+        keys.forEach((key) => {
+          if (key === "__proto__" || key === "constructor" || key === "prototype") return;
+          const hasSource = sourceKeys.has(key);
+          const value = hasSource ? source[key] : void 0;
+          const previous = (!hasSource || utils$1.isPlainObject(value)) && baseKeys.has(key) ? base[key] : void 0;
+          target[key] = hasSource ? copy(previous, value) : copy(void 0, previous);
+        });
+      }
+      assertParamsAcyclic(result);
+      return result;
+    }
+    function getMergedValue(target, source, prop, caseless) {
+      if (utils$1.isPlainObject(target) && utils$1.isPlainObject(source)) {
+        return utils$1.merge.call({
+          caseless
+        }, target, source);
+      } else if (utils$1.isPlainObject(source)) {
+        return utils$1.merge({}, source);
+      } else if (utils$1.isArray(source)) {
+        return source.slice();
+      }
+      return source;
+    }
+    function mergeDeepProperties(a, b, prop, caseless) {
+      if (!utils$1.isUndefined(b)) {
+        return getMergedValue(a, b, prop, caseless);
+      } else if (!utils$1.isUndefined(a)) {
+        return getMergedValue(void 0, a, prop, caseless);
+      }
+    }
+    function valueFromConfig2(a, b) {
+      if (!utils$1.isUndefined(b)) {
+        return getMergedValue(void 0, b);
+      }
+    }
+    function defaultToConfig2(a, b) {
+      if (!utils$1.isUndefined(b)) {
+        return getMergedValue(void 0, b);
+      } else if (!utils$1.isUndefined(a)) {
+        return getMergedValue(void 0, a);
+      }
+    }
+    function getMergedTransitionalOption(config1, config2, prop) {
+      const transitional2 = utils$1.hasOwnProp(config2, "transitional") ? config2.transitional : void 0;
+      if (!utils$1.isUndefined(transitional2)) {
+        if (utils$1.isPlainObject(transitional2)) {
+          if (utils$1.hasOwnProp(transitional2, prop)) {
+            return transitional2[prop];
+          }
+        } else {
+          return void 0;
+        }
+      }
+      const transitional1 = utils$1.hasOwnProp(config1, "transitional") ? config1.transitional : void 0;
+      if (utils$1.isPlainObject(transitional1) && utils$1.hasOwnProp(transitional1, prop)) {
+        return transitional1[prop];
+      }
+      return void 0;
+    }
+    function mergeDirectKeys(a, b, prop, config1, config2) {
+      if (utils$1.hasOwnProp(config2, prop)) {
+        return getMergedValue(a, b);
+      } else if (utils$1.hasOwnProp(config1, prop)) {
+        return getMergedValue(void 0, a);
+      }
+    }
+    function mergeHeaders(a, b, prop) {
+      return mergeDeepProperties(headersToObject(a), headersToObject(b), prop, true);
+    }
+    var hasOwnPropertyDescriptor = Object.freeze({
+      __proto__: null,
+      value: Object.prototype.hasOwnProperty,
+      enumerable: false,
+      writable: true,
+      configurable: true
+    });
+    var mergeMap = {
+      url: valueFromConfig2,
+      method: valueFromConfig2,
+      data: valueFromConfig2,
+      baseURL: defaultToConfig2,
+      transformRequest: defaultToConfig2,
+      transformResponse: defaultToConfig2,
+      params: mergeParams,
+      paramsSerializer: defaultToConfig2,
+      timeout: defaultToConfig2,
+      timeoutErrorMessage: defaultToConfig2,
+      withCredentials: defaultToConfig2,
+      withXSRFToken: defaultToConfig2,
+      adapter: defaultToConfig2,
+      responseType: defaultToConfig2,
+      xsrfCookieName: defaultToConfig2,
+      xsrfHeaderName: defaultToConfig2,
+      onUploadProgress: defaultToConfig2,
+      onDownloadProgress: defaultToConfig2,
+      decompress: defaultToConfig2,
+      maxContentLength: defaultToConfig2,
+      maxBodyLength: defaultToConfig2,
+      beforeRedirect: defaultToConfig2,
+      transport: defaultToConfig2,
+      httpAgent: defaultToConfig2,
+      httpsAgent: defaultToConfig2,
+      cancelToken: defaultToConfig2,
+      socketPath: defaultToConfig2,
+      allowedSocketPaths: defaultToConfig2,
+      responseEncoding: defaultToConfig2,
+      validateStatus: mergeDirectKeys,
+      headers: mergeHeaders
     };
     function mergeConfig(config1, config2) {
       config1 = config1 || {};
       config2 = config2 || {};
       const config = /* @__PURE__ */ Object.create(null);
-      Object.defineProperty(config, "hasOwnProperty", {
-        // Null-proto descriptor so a polluted Object.prototype.get cannot turn
-        // this data descriptor into an accessor descriptor on the way in.
-        __proto__: null,
-        value: Object.prototype.hasOwnProperty,
-        enumerable: false,
-        writable: true,
-        configurable: true
-      });
-      function getMergedValue(target, source, prop, caseless) {
-        if (utils$1.isPlainObject(target) && utils$1.isPlainObject(source)) {
-          return utils$1.merge.call({
-            caseless
-          }, target, source);
-        } else if (utils$1.isPlainObject(source)) {
-          return utils$1.merge({}, source);
-        } else if (utils$1.isArray(source)) {
-          return source.slice();
-        }
-        return source;
-      }
-      function mergeDeepProperties(a, b, prop, caseless) {
-        if (!utils$1.isUndefined(b)) {
-          return getMergedValue(a, b, prop, caseless);
-        } else if (!utils$1.isUndefined(a)) {
-          return getMergedValue(void 0, a, prop, caseless);
-        }
-      }
-      function valueFromConfig2(a, b) {
-        if (!utils$1.isUndefined(b)) {
-          return getMergedValue(void 0, b);
-        }
-      }
-      function defaultToConfig2(a, b) {
-        if (!utils$1.isUndefined(b)) {
-          return getMergedValue(void 0, b);
-        } else if (!utils$1.isUndefined(a)) {
-          return getMergedValue(void 0, a);
-        }
-      }
-      function getMergedTransitionalOption(prop) {
-        const transitional2 = utils$1.hasOwnProp(config2, "transitional") ? config2.transitional : void 0;
-        if (!utils$1.isUndefined(transitional2)) {
-          if (utils$1.isPlainObject(transitional2)) {
-            if (utils$1.hasOwnProp(transitional2, prop)) {
-              return transitional2[prop];
-            }
-          } else {
-            return void 0;
-          }
-        }
-        const transitional1 = utils$1.hasOwnProp(config1, "transitional") ? config1.transitional : void 0;
-        if (utils$1.isPlainObject(transitional1) && utils$1.hasOwnProp(transitional1, prop)) {
-          return transitional1[prop];
-        }
-        return void 0;
-      }
-      function mergeDirectKeys(a, b, prop) {
-        if (utils$1.hasOwnProp(config2, prop)) {
-          return getMergedValue(a, b);
-        } else if (utils$1.hasOwnProp(config1, prop)) {
-          return getMergedValue(void 0, a);
-        }
-      }
-      const mergeMap = {
-        url: valueFromConfig2,
-        method: valueFromConfig2,
-        data: valueFromConfig2,
-        baseURL: defaultToConfig2,
-        transformRequest: defaultToConfig2,
-        transformResponse: defaultToConfig2,
-        paramsSerializer: defaultToConfig2,
-        timeout: defaultToConfig2,
-        timeoutErrorMessage: defaultToConfig2,
-        withCredentials: defaultToConfig2,
-        withXSRFToken: defaultToConfig2,
-        adapter: defaultToConfig2,
-        responseType: defaultToConfig2,
-        xsrfCookieName: defaultToConfig2,
-        xsrfHeaderName: defaultToConfig2,
-        onUploadProgress: defaultToConfig2,
-        onDownloadProgress: defaultToConfig2,
-        decompress: defaultToConfig2,
-        maxContentLength: defaultToConfig2,
-        maxBodyLength: defaultToConfig2,
-        beforeRedirect: defaultToConfig2,
-        transport: defaultToConfig2,
-        httpAgent: defaultToConfig2,
-        httpsAgent: defaultToConfig2,
-        cancelToken: defaultToConfig2,
-        socketPath: defaultToConfig2,
-        allowedSocketPaths: defaultToConfig2,
-        responseEncoding: defaultToConfig2,
-        validateStatus: mergeDirectKeys,
-        headers: (a, b, prop) => mergeDeepProperties(headersToObject(a), headersToObject(b), prop, true)
-      };
-      utils$1.forEach(ownEnumerableKeys({
+      Object.defineProperty(config, "hasOwnProperty", hasOwnPropertyDescriptor);
+      const keys = ownEnumerableKeys({
         ...config1,
         ...config2
-      }), function computeConfigValue(prop) {
-        if (prop === "__proto__" || prop === "constructor" || prop === "prototype") return;
+      });
+      for (let i = 0, len = keys.length; i < len; i++) {
+        const prop = keys[i];
+        if (prop === "__proto__" || prop === "constructor" || prop === "prototype") continue;
         const merge2 = utils$1.hasOwnProp(mergeMap, prop) ? mergeMap[prop] : mergeDeepProperties;
         const a = utils$1.hasOwnProp(config1, prop) ? config1[prop] : void 0;
         const b = utils$1.hasOwnProp(config2, prop) ? config2[prop] : void 0;
-        const configValue = merge2(a, b, prop);
+        const configValue = merge2 === mergeDirectKeys ? merge2(a, b, prop, config1, config2) : merge2(a, b, prop);
         utils$1.isUndefined(configValue) && merge2 !== mergeDirectKeys || (config[prop] = configValue);
-      });
-      if (utils$1.hasOwnProp(config2, "validateStatus") && utils$1.isUndefined(config2.validateStatus) && getMergedTransitionalOption("validateStatusUndefinedResolves") === false) {
+      }
+      if (utils$1.hasOwnProp(config2, "validateStatus") && utils$1.isUndefined(config2.validateStatus) && getMergedTransitionalOption(config1, config2, "validateStatusUndefinedResolves") === false) {
         if (utils$1.hasOwnProp(config1, "validateStatus")) {
           config.validateStatus = getMergedValue(void 0, config1.validateStatus);
         } else {
@@ -15794,7 +16167,8 @@ var require_axios = __commonJS({
       return config;
     }
     var encodeUTF8$1 = (str) => encodeURIComponent(str).replace(/%([0-9A-F]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-    function resolveConfig(config) {
+    var readCookie = (name) => cookies.read(name);
+    function resolveConfig(config, readXsrfCookie = readCookie) {
       const newConfig = mergeConfig({}, config);
       const own2 = (key) => utils$1.hasOwnProp(newConfig, key) ? newConfig[key] : void 0;
       const data = own2("data");
@@ -15811,8 +16185,14 @@ var require_axios = __commonJS({
       if (auth) {
         const username = utils$1.getSafeProp(auth, "username") || "";
         const password = utils$1.getSafeProp(auth, "password") || "";
+        const transitional = own2("transitional");
+        const encodeUsername = transitional && utils$1.hasOwnProp(transitional, "encodeBasicAuthUsername") && transitional.encodeBasicAuthUsername === true;
         try {
-          headers.set("Authorization", "Basic " + btoa(username + ":" + (password ? encodeUTF8$1(password) : "")));
+          headers.set(
+            "Authorization",
+            // Preserve legacy username bytes unless the caller opts in to UTF-8.
+            "Basic " + btoa((encodeUsername ? encodeUTF8$1(username) : username) + ":" + (password ? encodeUTF8$1(password) : ""))
+          );
         } catch (e) {
           throw AxiosError.from(e, AxiosError.ERR_BAD_OPTION_VALUE, config);
         }
@@ -15831,7 +16211,7 @@ var require_axios = __commonJS({
         }
         const shouldSendXSRF = withXSRFToken === true || withXSRFToken == null && isURLSameOrigin(newConfig.url);
         if (shouldSendXSRF) {
-          const xsrfValue = xsrfHeaderName && xsrfCookieName && cookies.read(xsrfCookieName);
+          const xsrfValue = xsrfHeaderName && xsrfCookieName && readXsrfCookie(xsrfCookieName);
           if (xsrfValue) {
             headers.set(xsrfHeaderName, xsrfValue);
           }
@@ -15842,7 +16222,17 @@ var require_axios = __commonJS({
     var isXHRAdapterSupported = typeof XMLHttpRequest !== "undefined";
     var xhrAdapter = isXHRAdapterSupported && function(config) {
       return new Promise(function dispatchXhrRequest(resolve, reject) {
-        const _config = resolveConfig(config);
+        let useAsyncXsrf;
+        try {
+          const store = platform.hasStandardBrowserEnv && typeof window !== "undefined" && window.cookieStore;
+          useAsyncXsrf = store && utils$1.isFunction(store.get);
+        } catch (e) {
+        }
+        let xsrfCookieName;
+        const _config = resolveConfig(config, useAsyncXsrf ? (name) => {
+          xsrfCookieName = name;
+          return null;
+        } : void 0);
         let requestData = _config.data;
         const requestHeaders = AxiosHeaders.from(_config.headers).normalize();
         let {
@@ -15851,11 +16241,32 @@ var require_axios = __commonJS({
           onDownloadProgress
         } = _config;
         let onCanceled;
+        let timeoutId;
         let uploadThrottled, downloadThrottled;
         let flushUpload, flushDownload, flushDownloadWithEvent;
         function done() {
-          flushUpload && flushUpload();
-          flushDownload && flushDownload();
+          clearTimeout(timeoutId);
+          try {
+            flushUpload && flushUpload();
+          } catch (err) {
+            setTimeout(() => {
+              throw err;
+            });
+          }
+          try {
+            flushDownload && flushDownload();
+          } catch (err) {
+            setTimeout(() => {
+              throw err;
+            });
+          }
+          if (request) {
+            downloadThrottled && request.removeEventListener("progress", downloadThrottled);
+            if (request.upload) {
+              uploadThrottled && request.upload.removeEventListener("progress", uploadThrottled);
+              flushUpload && request.upload.removeEventListener("loadend", flushUpload);
+            }
+          }
           _config.cancelToken && _config.cancelToken.unsubscribe(onCanceled);
           _config.signal && _config.signal.removeEventListener("abort", onCanceled);
         }
@@ -15935,6 +16346,7 @@ var require_axios = __commonJS({
           request = null;
         };
         request.ontimeout = function handleTimeout() {
+          if (!request) return;
           let timeoutErrorMessage = _config.timeout ? "timeout of " + _config.timeout + "ms exceeded" : "timeout exceeded";
           const transitional = _config.transitional || transitionalDefaults;
           if (_config.timeoutErrorMessage) {
@@ -15945,11 +16357,6 @@ var require_axios = __commonJS({
           request = null;
         };
         requestData === void 0 && requestHeaders.setContentType(null);
-        if ("setRequestHeader" in request) {
-          utils$1.forEach(toByteStringHeaderObject(requestHeaders), function setRequestHeader(val, key) {
-            request.setRequestHeader(key, val);
-          });
-        }
         if (!utils$1.isUndefined(_config.withCredentials)) {
           request.withCredentials = !!_config.withCredentials;
         }
@@ -15971,22 +16378,73 @@ var require_axios = __commonJS({
               return;
             }
             reject(!cancel || cancel.type ? new CanceledError(null, config, request) : cancel);
-            request.abort();
+            const xhr = request;
             done();
             request = null;
+            xhr.abort();
           };
           _config.cancelToken && _config.cancelToken.subscribe(onCanceled);
+          if (!request) return;
           if (_config.signal) {
             _config.signal.aborted ? onCanceled() : _config.signal.addEventListener("abort", onCanceled);
           }
         }
+        if (!request) return;
         const protocol = parseProtocol(_config.url);
         if (protocol && !platform.protocols.includes(protocol)) {
           reject(new AxiosError("Unsupported protocol " + protocol + ":", AxiosError.ERR_BAD_REQUEST, config));
           done();
           return;
         }
-        request.send(requestData || null);
+        const sendRequest = () => {
+          if (!request) return;
+          if ("setRequestHeader" in request) {
+            utils$1.forEach(toByteStringHeaderObject(requestHeaders), function setRequestHeader(val, key) {
+              request.setRequestHeader(key, val);
+            });
+          }
+          request.send(requestData || null);
+        };
+        if (xsrfCookieName) {
+          const now = typeof performance !== "undefined" && utils$1.isFunction(performance.now) ? () => performance.now() : Date.now;
+          const deadline = request.timeout > 0 ? now() + Number(request.timeout) : void 0;
+          const abortOnTimeout = () => {
+            if (!request) return;
+            const xhr = request;
+            xhr.ontimeout();
+            xhr.abort();
+          };
+          if (deadline !== void 0) {
+            const scheduleTimeout = () => {
+              const remaining = deadline - now();
+              if (remaining > 0) {
+                timeoutId = setTimeout(scheduleTimeout, Math.min(remaining, 2147483647));
+              } else {
+                abortOnTimeout();
+              }
+            };
+            scheduleTimeout();
+          }
+          cookies.readAsync(xsrfCookieName).then((value) => {
+            if (!request) return;
+            if (deadline !== void 0 && now() >= deadline) {
+              abortOnTimeout();
+              return;
+            }
+            if (value) {
+              const headerName = utils$1.hasOwnProp(_config, "xsrfHeaderName") && _config.xsrfHeaderName;
+              requestHeaders.set(headerName, value);
+            }
+            sendRequest();
+          }).catch((error) => {
+            if (!request) return;
+            reject(AxiosError.from(error, null, config, request));
+            done();
+            request = null;
+          });
+        } else {
+          sendRequest();
+        }
       });
     };
     var composeSignals = (signals, timeout) => {
@@ -16015,7 +16473,8 @@ var require_axios = __commonJS({
         timer && clearTimeout(timer);
         timer = null;
         signals.forEach((signal2) => {
-          signal2.unsubscribe ? signal2.unsubscribe(onabort) : signal2.removeEventListener("abort", onabort);
+          const unsubscribeSignal = utils$1.getSafeProp(signal2, "unsubscribe");
+          utils$1.isFunction(unsubscribeSignal) ? unsubscribeSignal.call(signal2, onabort) : signal2.removeEventListener("abort", onabort);
         });
         signals = null;
       };
@@ -16106,6 +16565,8 @@ var require_axios = __commonJS({
             }
             controller.enqueue(new Uint8Array(value));
           } catch (err) {
+            iterator2.return().catch(() => {
+            });
             _onFinish(err);
             throw err;
           }
@@ -16118,6 +16579,107 @@ var require_axios = __commonJS({
         highWaterMark: 2
       });
     };
+    var CRLF = "\r\n";
+    var normalizeLines = (value) => String(value).replace(/\r\n|\r|\n/g, CRLF);
+    var escapeName = (value) => String(value).replace(/[\r\n"]/g, (char) => char === "\r" ? "%0D" : char === "\n" ? "%0A" : "%22");
+    var stringBytes = (value, normalize) => {
+      let length = 0;
+      for (let i = 0; i < value.length; i++) {
+        const code = value.charCodeAt(i);
+        if (normalize && (code === 13 || code === 10)) {
+          if (code === 13 && value.charCodeAt(i + 1) === 10) i++;
+          length += 2;
+        } else if (code < 128) {
+          length++;
+        } else if (code < 2048) {
+          length += 2;
+        } else if (code >= 55296 && code <= 56319 && value.charCodeAt(i + 1) >= 56320 && value.charCodeAt(i + 1) <= 57343) {
+          length += 4;
+          i++;
+        } else {
+          length += 3;
+        }
+      }
+      return length;
+    };
+    var FormDataError = class extends TypeError {
+      constructor(message, reason) {
+        super(message);
+        this.name = "FormDataError";
+        this.reason = reason;
+      }
+    };
+    function formDataToBlob(form, Blob2, limit, limitError, boundary) {
+      if (!utils$1.isFunction(Blob2)) {
+        throw new FormDataError("Blob is not supported", "blob");
+      }
+      if (!utils$1.isString(boundary) || !/^[A-Za-z0-9'()+_,./:=? -]{1,70}$/.test(boundary) || / $/.test(boundary)) {
+        throw new FormDataError("Invalid multipart boundary", "boundary");
+      }
+      const footer = "--" + boundary + "--" + CRLF;
+      let length = footer.length;
+      const parts = [];
+      const checkLength = (extra) => {
+        if (length + extra > limit) throw limitError();
+      };
+      checkLength(0);
+      for (const [name, value] of form) {
+        const isString2 = utils$1.isString(value);
+        const valueLength = isString2 ? stringBytes(value, true) : value.size;
+        if (!Number.isFinite(valueLength) || valueLength < 0) {
+          throw new FormDataError("Unsupported FormData part size", "part");
+        }
+        checkLength(valueLength + stringBytes(name, true) + (!isString2 && value.name ? stringBytes(value.name, false) : 0) + (!isString2 && value.type ? stringBytes(value.type, false) : 0));
+        let header = "--" + boundary + CRLF + 'Content-Disposition: form-data; name="' + escapeName(normalizeLines(name)) + '"';
+        if (!isString2) {
+          header += '; filename="' + escapeName(utils$1.isString(value.name) ? value.name : "blob") + '"' + CRLF + "Content-Type: " + String(value.type || "application/octet-stream").replace(/[\r\n]/g, "");
+        }
+        header += CRLF + CRLF;
+        const partLength = stringBytes(header, false) + valueLength + CRLF.length;
+        checkLength(partLength);
+        length += partLength;
+        parts.push({
+          header,
+          value,
+          isString: isString2
+        });
+      }
+      const blobParts = [];
+      for (const part of parts) {
+        blobParts.push(part.header, part.isString ? normalizeLines(part.value) : part.value, CRLF);
+      }
+      blobParts.push(footer);
+      return new Blob2(blobParts, {
+        type: "multipart/form-data; boundary=" + boundary
+      });
+    }
+    function createMultipartBody(form, Blob2, limit, limitError, boundary) {
+      if (!utils$1.isFunction(Blob2)) {
+        throw new AxiosError("Blob is not supported", AxiosError.ERR_NOT_SUPPORT);
+      }
+      if (boundary === void 0) {
+        if (utils$1.isFunction(platform.generateString)) {
+          boundary = "axios-" + platform.generateString(36, "0123456789abcdef");
+        } else {
+          const crypto3 = utils$1.global.crypto;
+          if (!crypto3 || !utils$1.isFunction(crypto3.getRandomValues)) {
+            throw new AxiosError("Random byte generation is not supported", AxiosError.ERR_NOT_SUPPORT);
+          }
+          const random = new Uint8Array(18);
+          crypto3.getRandomValues(random);
+          boundary = "axios-" + Array.from(random, (value) => ("0" + value.toString(16)).slice(-2)).join("");
+        }
+      }
+      try {
+        return formDataToBlob(form, Blob2, limit, limitError, boundary);
+      } catch (error) {
+        if (error instanceof FormDataError) {
+          const code = error.reason === "boundary" ? AxiosError.ERR_BAD_OPTION_VALUE : AxiosError.ERR_BAD_REQUEST;
+          throw new AxiosError(error.message, code);
+        }
+        throw error;
+      }
+    }
     var DEFAULT_CHUNK_SIZE = 64 * 1024;
     var DEFAULT_REQUEST_OPTIONS = {
       cache: "default",
@@ -16151,6 +16713,29 @@ var require_axios = __commonJS({
         return false;
       }
     };
+    var ignoreRejection = (result) => {
+      try {
+        if (result !== null && (typeof result === "object" || typeof result === "function")) {
+          const then = result.then;
+          if (isFunction(then)) {
+            then.call(result, void 0, utils$1.noop);
+          }
+        }
+      } catch (e) {
+      }
+    };
+    var cancelProbeBody = (body) => {
+      if (body == null) {
+        return;
+      }
+      try {
+        const cancel = body.cancel;
+        if (isFunction(cancel)) {
+          ignoreRejection(cancel.call(body));
+        }
+      } catch (e) {
+      }
+    };
     var maybeWithAuthCredentials = (url2) => {
       const protocolIndex = url2.indexOf("://");
       let urlToCheck = url2;
@@ -16169,12 +16754,14 @@ var require_axios = __commonJS({
         skipUndefined: true
       }, {
         Request: globalObject.Request,
-        Response: globalObject.Response
+        Response: globalObject.Response,
+        Blob: globalObject.Blob
       }, env);
+      const envFetch = utils$1.hasOwnProp(env, "fetch") ? env.fetch : void 0;
       const {
-        fetch: envFetch,
         Request,
-        Response
+        Response,
+        Blob: Blob2
       } = env;
       const isFetchSupported = envFetch ? isFunction(envFetch) : typeof fetch === "function";
       const isRequestSupported = isFunction(Request);
@@ -16196,11 +16783,25 @@ var require_axios = __commonJS({
         });
         const hasContentType = request.headers.has("Content-Type");
         if (request.body != null) {
-          request.body.cancel();
+          ignoreRejection(request.body.cancel());
         }
         return duplexAccessed && !hasContentType;
       });
-      const supportsResponseStream = isResponseSupported && isReadableStreamSupported && test(() => utils$1.isReadableStream(new Response("").body));
+      const supportsResponseStream = isResponseSupported && isReadableStreamSupported && test(() => {
+        const probeBody = new Response("").body;
+        try {
+          return utils$1.isReadableStream(probeBody);
+        } finally {
+          cancelProbeBody(probeBody);
+        }
+      });
+      const requestDefaults = Object.assign(/* @__PURE__ */ Object.create(null), DEFAULT_REQUEST_OPTIONS);
+      if (isRequestSupported && !test(() => new Request(platform.origin, requestDefaults))) {
+        delete requestDefaults.cache;
+        if (!test(() => new Request(platform.origin, requestDefaults))) {
+          requestDefaults.cache = DEFAULT_REQUEST_OPTIONS.cache;
+        }
+      }
       const resolvers = {
         stream: supportsResponseStream && ((res) => res.body)
       };
@@ -16221,13 +16822,6 @@ var require_axios = __commonJS({
         }
         if (utils$1.isBlob(body)) {
           return body.size;
-        }
-        if (utils$1.isSpecCompliantForm(body)) {
-          const _request = new Request(platform.origin, {
-            method: "POST",
-            body
-          });
-          return (await _request.arrayBuffer()).byteLength;
         }
         if (utils$1.isArrayBufferView(body) || utils$1.isArrayBuffer(body)) {
           return body.byteLength;
@@ -16273,6 +16867,7 @@ var require_axios = __commonJS({
         });
         let requestContentLength;
         let pendingBodyError = null;
+        let pendingResponseError = null;
         const maxBodyLengthError = () => new AxiosError("Request body larger than maxBodyLength limit", AxiosError.ERR_BAD_REQUEST, config, request);
         try {
           let auth = void 0;
@@ -16285,8 +16880,9 @@ var require_axios = __commonJS({
               password
             };
           }
+          let parsedURL;
           if (maybeWithAuthCredentials(url2)) {
-            const parsedURL = new URL(url2, platform.origin);
+            parsedURL = new URL(url2, platform.origin);
             if (!auth && (parsedURL.username || parsedURL.password)) {
               const urlUsername = decodeURIComponentSafe(parsedURL.username);
               const urlPassword = decodeURIComponentSafe(parsedURL.password);
@@ -16305,11 +16901,22 @@ var require_axios = __commonJS({
             headers.delete("authorization");
             headers.set("Authorization", "Basic " + btoa(encodeUTF8((auth.username || "") + ":" + (auth.password || ""))));
           }
-          if (hasMaxContentLength && typeof url2 === "string" && url2.startsWith("data:")) {
-            const estimated = estimateDataURLDecodedBytes(url2);
+          if (hasMaxContentLength && parsedURL && parsedURL.protocol === "data:") {
+            const estimated = estimateDataURLDecodedBytes(parsedURL.href);
             if (estimated > maxContentLength) {
               throw new AxiosError("maxContentLength size of " + maxContentLength + " exceeded", AxiosError.ERR_BAD_RESPONSE, config, request);
             }
+          }
+          const formContentType = utils$1.isSpecCompliantForm(data) && AxiosHeaders.from(own2("headers")).getContentType();
+          let formBoundary;
+          if (utils$1.isString(formContentType) && /^multipart\/form-data(?:\s*;|$)/i.test(formContentType.trim())) {
+            const parameters = AxiosHeaders.parseParameters(formContentType);
+            if (utils$1.hasOwnProp(parameters, "boundary")) formBoundary = parameters.boundary;
+          }
+          if (utils$1.isSpecCompliantForm(data) && method !== "get" && method !== "head" && (hasMaxBodyLength || onUploadProgress && supportsRequestStream || formBoundary !== void 0)) {
+            data = createMultipartBody(data, Blob2, hasMaxBodyLength ? maxBodyLength : Infinity, maxBodyLengthError, formBoundary);
+            headers.setContentType(formBoundary === void 0 ? data.type : formContentType);
+            requestContentLength = data.size;
           }
           if (hasMaxBodyLength && method !== "get" && method !== "head") {
             const outboundLength = await getBodyLength(data);
@@ -16378,7 +16985,7 @@ var require_axios = __commonJS({
             credentials: isCredentialsSupported ? withCredentials : void 0
           });
           if (isRequestSupported) {
-            utils$1.forEach(DEFAULT_REQUEST_OPTIONS, (value, key) => {
+            utils$1.forEach(requestDefaults, (value, key) => {
               if (resolvedOptions[key] === void 0) {
                 resolvedOptions[key] = value;
               }
@@ -16418,7 +17025,7 @@ var require_axios = __commonJS({
               if (hasMaxContentLength) {
                 bytesRead = loadedBytes;
                 if (bytesRead > maxContentLength) {
-                  throw new AxiosError("maxContentLength size of " + maxContentLength + " exceeded", AxiosError.ERR_BAD_RESPONSE, config, request);
+                  throw pendingResponseError = new AxiosError("maxContentLength size of " + maxContentLength + " exceeded", AxiosError.ERR_BAD_RESPONSE, config, request);
                 }
               }
               onProgress && onProgress(loadedBytes);
@@ -16477,6 +17084,9 @@ var require_axios = __commonJS({
             request && !pendingBodyError.request && (pendingBodyError.request = request);
             throw pendingBodyError;
           }
+          if (pendingResponseError) {
+            throw pendingResponseError;
+          }
           if (err instanceof AxiosError) {
             request && !err.request && (err.request = request);
             throw err;
@@ -16497,19 +17107,33 @@ var require_axios = __commonJS({
       };
     };
     var seedCache = /* @__PURE__ */ new Map();
+    var createdAdapters = /* @__PURE__ */ new WeakSet();
+    var createAdapter = (env) => {
+      const adapter = factory(env);
+      adapter && createdAdapters.add(adapter);
+      return adapter;
+    };
+    var isFetchAdapter = (adapter) => createdAdapters.has(adapter);
     var getFetch = (config) => {
-      let env = config && config.env || {};
+      const env = /* @__PURE__ */ Object.create(null);
+      const configuredEnv = config && utils$1.hasOwnProp(config, "env") && config.env;
+      ["fetch", "Request", "Response", "Blob"].forEach((key) => {
+        if (configuredEnv && utils$1.hasOwnProp(configuredEnv, key)) {
+          env[key] = configuredEnv[key];
+        }
+      });
       const {
         fetch: fetch2,
         Request,
-        Response
+        Response,
+        Blob: Blob2
       } = env;
-      const seeds = [Request, Response, fetch2];
+      const seeds = [Request, Response, fetch2, Blob2];
       let len = seeds.length, i = len, seed, target, map = seedCache;
       while (i--) {
         seed = seeds[i];
         target = map.get(seed);
-        target === void 0 && map.set(seed, target = i ? /* @__PURE__ */ new Map() : factory(env));
+        target === void 0 && map.set(seed, target = i ? /* @__PURE__ */ new Map() : createAdapter(env));
         map = target;
       }
       return target;
@@ -16569,6 +17193,9 @@ var require_axios = __commonJS({
       }
       return adapter;
     }
+    function isBuiltinAdapter(adapter) {
+      return !!adapter && (adapter === knownAdapters.xhr || adapter === knownAdapters.http || isFetchAdapter(adapter));
+    }
     var adapters = {
       /**
        * Resolve an adapter from a list of adapter names or functions.
@@ -16576,11 +17203,34 @@ var require_axios = __commonJS({
        */
       getAdapter,
       /**
+       * Check whether a resolved adapter is a built-in one.
+       * @type {Function}
+       */
+      isBuiltinAdapter,
+      /**
        * Exposes all known adapters
        * @type {Object<string, Function|Object>}
        */
       adapters: knownAdapters
     };
+    function assertValidRequestUrl(config, resolveAdapter) {
+      const url2 = utils$1.getSafeProp(config, "url");
+      if (url2 !== null && url2 !== void 0) {
+        return;
+      }
+      if (utils$1.getSafeProp(config, "baseURL")) {
+        return;
+      }
+      const adapter = resolveAdapter();
+      const httpAdapter2 = adapters.adapters.http;
+      if (httpAdapter2 && adapter === httpAdapter2 && utils$1.getSafeProp(config, "socketPath")) {
+        return;
+      }
+      if (!adapters.isBuiltinAdapter(adapter)) {
+        return;
+      }
+      throw new AxiosError(`Invalid URL: url cannot be ${url2 === null ? "null" : "undefined"} when baseURL is not set`, AxiosError.ERR_INVALID_URL, config);
+    }
     function throwIfCancellationRequested(config) {
       if (config.cancelToken) {
         config.cancelToken.throwIfRequested();
@@ -16588,6 +17238,12 @@ var require_axios = __commonJS({
       if (config.signal && config.signal.aborted) {
         throw new CanceledError(null, config);
       }
+    }
+    function resolveClock() {
+      return typeof performance !== "undefined" && utils$1.isFunction(performance.now) ? () => performance.now() : Date.now;
+    }
+    function elapsedSince(now, start) {
+      return Math.max(0, Math.round(now() - start));
     }
     function dispatchRequest(_config) {
       const config = utils$1.toSafeFlatObject(_config);
@@ -16598,8 +17254,12 @@ var require_axios = __commonJS({
         config.headers.setContentType("application/x-www-form-urlencoded", false);
       }
       const adapter = adapters.getAdapter(config.adapter || defaults.adapter, config);
+      assertValidRequestUrl(config, () => adapter);
+      const now = resolveClock();
+      const start = now();
       return adapter(config).then(function onAdapterResolution(response) {
         throwIfCancellationRequested(config);
+        response.duration = elapsedSince(now, start);
         config.response = response;
         try {
           response.data = transformData.call(config, config.transformResponse, response);
@@ -16612,6 +17272,7 @@ var require_axios = __commonJS({
         if (!isCancel(reason)) {
           throwIfCancellationRequested(config);
           if (reason && reason.response) {
+            reason.response.duration = elapsedSince(now, start);
             config.response = reason.response;
             try {
               reason.response.data = transformData.call(config, config.transformResponse, reason.response);
@@ -16679,6 +17340,16 @@ var require_axios = __commonJS({
       validators: validators$1
     };
     var validators = validator.validators;
+    var isHeadersBucket = (value) => {
+      if (value == null || utils$1.isPlainObject(value) || value instanceof AxiosHeaders) {
+        return true;
+      }
+      try {
+        return utils$1.isObject(value) && utils$1.getSafeProp(value, Symbol.toStringTag) === "AxiosHeaders" && ["toJSON", "set", "get", "has", "delete", "clear", "normalize", "concat", "toString", Symbol.iterator].every((method) => utils$1.isFunction(utils$1.getSafeProp(value, method)));
+      } catch (e) {
+        return false;
+      }
+    };
     var Axios = class {
       constructor(instanceConfig) {
         this.defaults = instanceConfig || {};
@@ -16714,9 +17385,13 @@ var require_axios = __commonJS({
               } else if (stack) {
                 const firstNewlineIndex = stack.indexOf("\n");
                 const secondNewlineIndex = firstNewlineIndex === -1 ? -1 : stack.indexOf("\n", firstNewlineIndex + 1);
-                const stackWithoutTwoTopLines = secondNewlineIndex === -1 ? "" : stack.slice(secondNewlineIndex + 1);
-                if (!String(err.stack).endsWith(stackWithoutTwoTopLines)) {
-                  err.stack += "\n" + stack;
+                const duplicateCheckSuffix = secondNewlineIndex === -1 ? stack : stack.slice(secondNewlineIndex + 1);
+                const currentStack = String(err.stack);
+                const causeIndex = getCauseStackIndex(err, currentStack);
+                const stackHead = causeIndex === -1 ? currentStack : currentStack.slice(0, causeIndex);
+                const causeSection = causeIndex === -1 ? "" : currentStack.slice(causeIndex);
+                if (!stackHead.endsWith(duplicateCheckSuffix)) {
+                  err.stack = stackHead + "\n" + stack + causeSection;
                 }
               }
             } catch (e) {
@@ -16745,7 +17420,8 @@ var require_axios = __commonJS({
             clarifyTimeoutError: validators.transitional(validators.boolean),
             legacyInterceptorReqResOrdering: validators.transitional(validators.boolean),
             advertiseZstdAcceptEncoding: validators.transitional(validators.boolean),
-            validateStatusUndefinedResolves: validators.transitional(validators.boolean)
+            validateStatusUndefinedResolves: validators.transitional(validators.boolean),
+            encodeBasicAuthUsername: validators.transitional(validators.boolean)
           }, false);
         }
         if (paramsSerializer != null) {
@@ -16761,7 +17437,7 @@ var require_axios = __commonJS({
           }
         }
         if (config.allowAbsoluteUrls !== void 0) ;
-        else if (this.defaults.allowAbsoluteUrls !== void 0) {
+        else if (utils$1.hasOwnProp(this.defaults, "allowAbsoluteUrls") && this.defaults.allowAbsoluteUrls !== void 0) {
           config.allowAbsoluteUrls = this.defaults.allowAbsoluteUrls;
         } else {
           config.allowAbsoluteUrls = true;
@@ -16771,9 +17447,13 @@ var require_axios = __commonJS({
           withXsrfToken: validators.spelling("withXSRFToken")
         }, true);
         config.method = (utils$1.getSafeProp(config, "method") || utils$1.getSafeProp(this.defaults, "method") || "get").toLowerCase();
-        let contextHeaders = headers && utils$1.merge(headers.common, headers[config.method]);
+        const commonHeaders = utils$1.getSafeProp(headers, "common");
+        const methodHeaders = utils$1.getSafeProp(headers, config.method);
+        const contextHeaders = headers && utils$1.merge(isHeadersBucket(commonHeaders) ? commonHeaders : void 0, isHeadersBucket(methodHeaders) ? methodHeaders : void 0);
         headers && utils$1.forEach(methodList.concat("common"), (method) => {
-          delete headers[method];
+          if (isHeadersBucket(utils$1.getSafeProp(headers, method))) {
+            delete headers[method];
+          }
         });
         config.headers = AxiosHeaders.concat(contextHeaders, headers);
         const requestInterceptorChain = [];
@@ -16848,12 +17528,13 @@ var require_axios = __commonJS({
       }
       getUri(config) {
         config = mergeConfig(this.defaults, config);
+        assertValidRequestUrl(config, () => adapters.getAdapter(config.adapter || defaults.adapter, config));
         const fullPath = buildFullPath(config.baseURL, config.url, config.allowAbsoluteUrls, config);
         return buildURL(fullPath, config.params, config.paramsSerializer);
       }
     };
     utils$1.forEach(["delete", "get", "head", "options"], function forEachMethodNoData(method) {
-      Axios.prototype[method] = function(url2, config) {
+      Axios.prototype[method] = async function(url2, config) {
         return this.request(mergeConfig(config || {}, {
           method,
           url: url2,
@@ -16863,7 +17544,7 @@ var require_axios = __commonJS({
     });
     utils$1.forEach(["post", "put", "patch", "query"], function forEachMethodWithData(method) {
       function generateHTTPMethod(isForm) {
-        return function httpMethod(url2, data, config) {
+        return async function httpMethod(url2, data, config) {
           return this.request(mergeConfig(config || {}, {
             method,
             headers: isForm ? {
@@ -23446,7 +24127,7 @@ mime-types/index.js:
    *)
 
 axios/dist/node/axios.cjs:
-  (*! Axios v1.20.0 Copyright (c) 2026 Matt Zabriskie and contributors *)
+  (*! Axios v1.22.0 Copyright (c) 2026 Matt Zabriskie and contributors *)
 
 ieee754/index.js:
   (*! ieee754. BSD-3-Clause License. Feross Aboukhadijeh <https://feross.org/opensource> *)

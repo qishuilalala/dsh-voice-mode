@@ -1,7 +1,7 @@
 allowBuilds:
   esbuild: true
   msedge-tts: true
-# 被内联进 lib/msedge-tts.cjs 的 axios 须无已知漏洞（pnpm audit）：msedge-tts 2.0.7 依赖 axios ^1.x，强制 >=1.20.0；
+# 被内联进 lib/msedge-tts.cjs 的 axios 须无已知漏洞（pnpm audit）：msedge-tts 依赖 axios ^1.x，强制 >=1.21.0（GHSA-6746-99mh-37fc）；
 # axios 的 follow-redirects 同样被内联，1.16.0-1.16.1 命中 GHSA-mrwp-f3q8-3g9p（high，跨域跳转凭据跟随），强制 >=1.16.2
 # zod 4.5.4 命中 GHSA-mrhx-c7xc-m3w5（high，oversized collection 校验可耗尽内存）：它只经宿主类型包
 # （@deepseek-ai/dsh-llm 等 devDependencies）进入本仓，**不进发布产物**（pnpm audit --prod 为 0 漏洞），
@@ -9,7 +9,7 @@ allowBuilds:
 # ws 8.21.3 经 msedge-tts（>isomorphic-ws / 直引）进入本仓并被内联进 lib/msedge-tts.cjs，
 # 命中 GHSA-37g9-w4hg-h9qr（high，unbounded automatic pong 回复可耗尽内存），强制 >=8.23.0
 overrides:
-  axios: '>=1.20.0'
+  axios: '>=1.21.0'
   follow-redirects: '>=1.16.2'
   zod: '>=4.6.6'
   ws: '>=8.23.0'
