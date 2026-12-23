@@ -7,10 +7,15 @@
 
 ## [Unreleased]
 
+## [0.7.58] - 2026-12-23
+
+### 修复
+
+- **恢复搜索与流量入口（修正过度精简）**：恢复根 README 的完整产品介绍、npm/Releases/Code of Conduct/贡献者外链、演示 GIF、手势/配置/架构/排障/文档导航，并新增完整英文根 README；恢复插件中英 README 的架构图/路由、安装启用卸载章节与演示素材；根/插件 package 描述改为中英双语、关键词扩为 36 项；GitHub 仓库描述改双语；补 dsh-plugin.org 必填收录声明；新增 `docs/distribution.md` 记录各入口与外部状态及 `test/discovery-metadata.test.mjs` 守卫。已发布 npm 元数据随本版生效。
+
 ### 文档与工程
 
 - **精简文档与流程**：删除历史调研、竞品扫描、旧计划/审查归档与重复的 QA/状态长文（约 1.8 万行，均保留在 Git 历史），把根 README、CONTEXT、STATE、ADR、兼容契约与 QA 清单压缩为当前有效内容；移除文档行号锚点脚本、基线、两个对应测试及 CI/发布步骤（文档改用文件/符号引用）。
-- **恢复搜索与流量入口（修正过度精简）**：恢复根 README 的完整产品介绍、npm/Releases/Code of Conduct/贡献者外链、演示 GIF、手势/配置/架构/排障/文档导航，并新增完整英文根 README；恢复插件中英 README 的架构图/路由、安装启用卸载章节与演示素材；根/插件 package 描述改为中英双语、关键词扩为 36 项；GitHub 仓库描述改双语；新增 `docs/distribution.md` 记录各入口与外部状态、dsh-plugin.org 必填收录声明及 `test/discovery-metadata.test.mjs` 守卫。
 
 ## [0.7.57] - 2026-12-22
 

@@ -25,8 +25,8 @@
 ## 当前状态
 
 - **宿主与跨平台兼容**：已对 `dsh 0.1.1-rc.2` 至 `0.3.0-rc.4` 完成客户端注入锚点、宿主/浏览器双端类型检查与隔离运行态验证（矩阵 11/35/32）；完整版本证据、操作系统/架构/浏览器兼容表及未覆盖边界见[兼容契约](docs/compat-contract.md)。
-- **已发布版本**：`v0.7.57`（2026-12-22）修正英文流式识别（Issue #88）：英文模型下载/失败不阻塞旧中文识别、新 recognizer 创建失败保留旧模型、英文短唤醒词防误触发、英文 `okay`/`right` 让位与连词端点；设置「流式识别语言」与说明同步。安装：[npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases) · 历史见 [CHANGELOG](CHANGELOG.md)。更早的功能（本地 VITS/Kokoro、7 家在线 TTS 预设、MiMo、纠错词表、快捷菜单与重播等）仍在。
-- **未发布改动**：文档与分发入口恢复/补强，详见 [`[Unreleased]`](CHANGELOG.md#unreleased)。
+- **已发布版本**：`v0.7.58`（2026-12-23）恢复搜索与分发入口：完整中英根/插件 README、npm 双语描述与 36 项关键词、GitHub 双语简介、dsh-plugin.org 必填收录声明与分发审计；并包含 v0.7.57 的英文流式识别修正。安装：[npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases) · 历史见 [CHANGELOG](CHANGELOG.md)。
+- **未发布改动**：暂无；下一版在 [`[Unreleased]`](CHANGELOG.md#unreleased) 累计。
 - **验证边界**：CI 检查覆盖类型、单测、构建产物一致性与全新安装加载，不等同真实麦克风声学或全平台硬件验收；包声明范围为 `>=0.1.1-rc.2 <0.4.0-0`，未列于兼容契约的版本不做兼容承诺。
 
 ---

@@ -25,8 +25,8 @@
 ## Status
 
 - **Host & cross-platform compatibility**: anchors, dual host/client type checks and isolated runtime smoke verified for `dsh 0.1.1-rc.2` through `0.3.0-rc.4` (matrix 11/35/32); see the [compatibility contract](docs/compat-contract.md) for evidence and boundaries.
-- **Latest release**: `v0.7.57` (2026-12-22) fixes English streaming recognition (Issue #88): slow/failed English model downloads no longer block the working Chinese recognizer, failed recognizer creation keeps the old model, short English wake words avoid false triggers, and English `okay`/`right` yielding plus conjunction endpoints are gated to English. Install from [npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases) · history in [CHANGELOG](CHANGELOG.md). Earlier features (local VITS/Kokoro, 7 online TTS presets, MiMo, correction rules, quick menu and replay) remain.
-- **Unreleased**: documentation and discovery-entry restoration/strengthening; see [`[Unreleased]`](CHANGELOG.md#unreleased).
+- **Latest release**: `v0.7.58` (2026-12-23) restores search and distribution entry points: complete Chinese/English root and plugin READMEs, bilingual npm description with 36 keywords, bilingual GitHub description, the required dsh-plugin.org listing statement and a distribution audit; it also includes the English streaming-recognition fixes from v0.7.57. Install from [npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases) · history in [CHANGELOG](CHANGELOG.md).
+- **Unreleased**: none; the next release accumulates in [`[Unreleased]`](CHANGELOG.md#unreleased).
 - **Verification boundary**: CI covers types, tests, committed build artifacts and fresh-install imports; it does not replace real-microphone acoustics or hardware acceptance. Declared range is `>=0.1.1-rc.2 <0.4.0-0`; unlisted versions are not promised.
 
 ---
