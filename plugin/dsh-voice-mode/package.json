@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-mode",
-  "description": "Full-duplex voice plugin for DeepSeek Harness (DSH): local streaming speech-to-text (ASR/STT), push-to-talk, wake word, sentence-by-sentence read-aloud TTS with live captions and true barge-in; Edge, VITS/Kokoro, OpenAI-compatible and MiMo. | DSH 全双工语音插件：本地流式语音识别、按住说话、唤醒词、按句朗读、实时字幕与发声打断；支持 Edge、VITS/Kokoro、OpenAI 兼容接口与小米 MiMo。",
+  "description": "DSH full-duplex voice plugin: local streaming ASR/STT, push-to-talk, wake word, sentence TTS read-aloud, live captions, barge-in; Edge/VITS/Kokoro/OpenAI/MiMo. | DSH 全双工语音插件：本地流式语音识别、按住说话、朗读、字幕与打断，支持 Edge/VITS/Kokoro/OpenAI/MiMo。",
   "author": {
     "name": "qishuilalala",
     "url": "https://github.com/qishuilalala"

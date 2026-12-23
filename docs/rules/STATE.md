@@ -4,10 +4,10 @@
 
 ## 版本与运行态
 
-- **最新正式版**：`v0.7.58`（2026-12-23；发布提交/tag/npm 待发版后回填）。内容为恢复搜索与分发入口（中英根/插件 README、npm 双语元数据/36 关键词、GitHub 双语简介、dsh-plugin.org 收录声明与分发审计）+ 精简文档与工程门禁；上一版为 `v0.7.57`。npm 元数据/search 以 0.7.58 发布后核验为准。
+- **最新正式版**：`v0.7.59`（2026-12-23；发布提交/tag/npm 待发版后回填）。内容为修复 0.7.58 双语描述超 255 字符被 npm 截断（改为 229 字符）；0.7.58 恢复搜索与分发入口（中英根/插件 README、npm 双语元数据/36 关键词、GitHub 双语简介、dsh-plugin.org 收录声明与分发审计、axios 1.22.0 安全更新）+ 精简文档与工程门禁。上一版 `v0.7.58`（发布提交 `565509b`，tag 指向 lib 提交 `990d64b`；npm `gitHead=990d64b`、GitHub Release 已生成）。npm 0.7.59 元数据以发布后核验为准。
 - **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.3.0-rc.4`（矩阵 11/35/32）；细节见 [兼容契约](../compat-contract.md)。构建使用 `vendor` 内锁定的 `@voice-mode/core@0.1.0`；`lib/` 与源码分提交。
 - **线上运行态**：2026-12-22 17:13:39 重启 dsh.service 后加载 v0.7.57，`/config` 的 `buildTag=7222e8a`、`streamingAsrModel=zh`；设置默认 zh，ASR 模型 zh 且 ready；线上 API 切 en 再切回 zh 已验证。真实麦克风仍未验证。
-- **回滚锚点**：上一正式版本 `v0.7.57`，当前正式版本 `v0.7.58`。
+- **回滚锚点**：上一正式版本 `v0.7.58`，当前正式版本 `v0.7.59`。
 
 ## 开放风险
 
@@ -20,5 +20,5 @@
 
 - 用户：根 [README](../../README.md)、[插件说明](../../plugin/dsh-voice-mode/README.md) / [English](../../plugin/dsh-voice-mode/README.en.md)
 - 开发：根 [CONTEXT](../../CONTEXT.md)、[贡献指南](../../CONTRIBUTING.md)、[文档索引](../README.md)
-- 分发： [分发与可发现性](../distribution.md)、npm `latest=0.7.57`（0.7.58 发布后更新）；dsh-plugin.org 必填收录声明已入 README，提交 issue 待执行（本机 token 无 `issues:write`）
+- 分发： [分发与可发现性](../distribution.md)、npm `latest=0.7.58`（0.7.59 发布后更新）；dsh-plugin.org 必填收录声明已入 README，提交 issue 待执行（本机 token 无 `issues:write`）
 - 测试：`cd plugin/dsh-voice-mode && pnpm run typecheck && pnpm test`；真机与离线门禁分别见 [must-verify-manually](../qa/must-verify-manually.md)、[offline-gates](../qa/offline-gates.md)。

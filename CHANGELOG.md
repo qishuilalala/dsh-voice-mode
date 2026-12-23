@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+## [0.7.59] - 2026-12-23
+
+### 修复
+
+- **npm 双语描述长度修正**：0.7.58 的 `description` 超过 npm 注册表 255 字符上限，中文后半段被截断；本版压缩为 229 字符的中英双语描述（保留 local streaming ASR/STT、push-to-talk、wake word、read-aloud、live captions、barge-in、VITS/Kokoro/Edge/OpenAI/MiMo 与中文检索词），并让 `discovery-metadata` 守卫校验 ≤255。`keywords` 仍为 36 项中英检索词。
+
 ## [0.7.58] - 2026-12-23
 
 ### 修复

@@ -64,6 +64,7 @@ t('npm 描述中英双语，关键词含中英文检索词且根/插件一致', 
   for (const [name, pkg] of [['根 package.json', rootPkg], ['插件 package.json', pluginPkg]]) {
     assert.ok(CJK.test(pkg.description), `${name} description 缺中文`)
     assert.ok(/Full-duplex|DeepSeek Harness|speech-to-text/i.test(pkg.description), `${name} description 缺英文检索词`)
+    assert.ok(pkg.description.length <= 255, `${name} description 超过 npm 255 字符上限会被截断`)
     const kws = pkg.keywords
     assert.ok(Array.isArray(kws) && kws.length >= 28, `${name} keywords 少于 28 项`)
     assert.equal(new Set(kws).size, kws.length, `${name} keywords 有重复`)
