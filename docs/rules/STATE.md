@@ -20,4 +20,5 @@
 
 - 用户：根 [README](../../README.md)、[插件说明](../../plugin/dsh-voice-mode/README.md) / [English](../../plugin/dsh-voice-mode/README.en.md)
 - 开发：根 [CONTEXT](../../CONTEXT.md)、[贡献指南](../../CONTRIBUTING.md)、[文档索引](../README.md)
+- 分发： [分发与可发现性](../distribution.md)、npm `latest=0.7.57`（元数据更新随下次发版生效）
 - 测试：`cd plugin/dsh-voice-mode && pnpm run typecheck && pnpm test`；真机与离线门禁分别见 [must-verify-manually](../qa/must-verify-manually.md)、[offline-gates](../qa/offline-gates.md)。

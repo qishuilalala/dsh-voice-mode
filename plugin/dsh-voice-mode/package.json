@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-mode",
-  "description": "DSH 语音插件：本地流式语音识别输入、按住说话、回复朗读、实时字幕与发声打断（含 VITS/Kokoro/Edge/OpenAI/MiMo）。",
+  "description": "Full-duplex voice plugin for DeepSeek Harness (DSH): local streaming speech-to-text (ASR/STT), push-to-talk, wake word, sentence-by-sentence read-aloud TTS with live captions and true barge-in; Edge, VITS/Kokoro, OpenAI-compatible and MiMo. | DSH 全双工语音插件：本地流式语音识别、按住说话、唤醒词、按句朗读、实时字幕与发声打断；支持 Edge、VITS/Kokoro、OpenAI 兼容接口与小米 MiMo。",
   "author": {
     "name": "qishuilalala",
     "url": "https://github.com/qishuilalala"
@@ -125,18 +125,37 @@
     "dsh-bundle",
     "deepseek-harness",
     "voice",
+    "voice-mode",
     "voice-assistant",
+    "full-duplex",
     "speech-to-text",
-    "text-to-speech",
     "stt",
-    "tts",
     "asr",
+    "text-to-speech",
+    "tts",
+    "read-aloud",
     "push-to-talk",
     "barge-in",
+    "wake-word",
+    "captions",
+    "on-device",
     "offline",
     "sherpa-onnx",
+    "sensevoice",
+    "kokoro",
     "msedge-tts",
-    "语音"
+    "edge-tts",
+    "openai-tts",
+    "mimo",
+    "vits",
+    "语音",
+    "语音输入",
+    "语音识别",
+    "字幕",
+    "打断",
+    "中文",
+    "本地识别",
+    "离线语音"
   ],
   "publishConfig": {
     "access": "public"

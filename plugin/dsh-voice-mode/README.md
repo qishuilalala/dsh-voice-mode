@@ -8,6 +8,8 @@
 
 面向 **DeepSeek Harness（DSH）** 网页端与官方桌面端的全双工语音对话插件：在宿主端本地完成流式语音识别并写入可编辑草稿，模型回复生成时按句合成朗读并配实时字幕，朗读期间开口或按键即可随时打断。默认路径无需额外配置语音识别密钥；宿主对话大模型按原有配置计费与联网。
 
+> 收录声明：This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
+
 **简体中文** · [English](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/README.en.md) · [版本记录](https://github.com/qishuilalala/dsh-voice-mode/blob/main/CHANGELOG.md) · [兼容契约](https://github.com/qishuilalala/dsh-voice-mode/blob/main/docs/compat-contract.md)
 
 ![dsh-voice-mode 全双工语音对话](https://raw.githubusercontent.com/qishuilalala/dsh-voice-mode/HEAD/assets/hero-banner.png)
@@ -49,8 +51,6 @@ dsh plugin --profile web add .
 ```
 
 组合包插件安装或升级后需**重启 DSH 宿主进程**生效。首次进入语音模式并开始识别时会自动按需下载本地中文流式模型（约 160MB）；主要说英语时，请在设置「高级 → 识别与口语」把「流式识别语言」设为 English，首次英文识别会再下载约 71MB 英文模型（Kroko）；可选约 228MB SenseVoice 定稿模型；支持 `.part` 断点续传，状态条实时显示下载进度；中国大陆网络可在设置中将模型镜像填为 `https://hf-mirror.com`，也可提前在包目录执行 `npm run prefetch` 预热缓存（会同时预取中英文流式模型）。
-
-升级/卸载：重新运行安装命令或 `dsh plugin --profile web remove dsh-voice-mode`，随后重启宿主；设置覆盖层与模型缓存可保留。
 
 ---
 
@@ -213,6 +213,40 @@ dsh plugin --profile web add .
 英文或数字开头的规则仅按完整词边界匹配（避免误改长词子串），中文规则按最长子串优先单遍替换，替换结果同时作用于实时字幕、输入框草稿与唤醒词匹配。
 
 ---
+
+## 数据流架构与宿主路由
+
+![dsh-voice-mode 数据流架构](https://raw.githubusercontent.com/qishuilalala/dsh-voice-mode/HEAD/plugin/dsh-voice-mode/assets/architecture.svg)
+
+- **单活会话隔离**：同一时刻仅 `activeVoiceSession` 指向的会话开启语音拦截与朗读，其余会话完全零开销直通。
+- **无损流观察**：宿主通过 `llm/stream` 旁路观察最终文本增量并按句切分合成，不阻塞聊天流渲染，自动过滤推理思考块与代码块。
+- **纪元（Epoch）打断**：每次打断立即递增队列纪元并终止在途合成，过时音频帧全部丢弃，不会出现残留尾音。
+
+| 宿主 HTTP 路由 | 用途说明 |
+| --- | --- |
+| `GET /voice-mode` | 健康检查，返回 `{ok, name, enabled, active}` |
+| `GET /voice-mode/stream` | SSE 事件流（下行音频分块帧、会话状态同步、模型下载进度与错误码通知） |
+| `POST /voice-mode/toggle` | 进入或退出语音模式（校验会话存在性与单活所有权） |
+| `POST /voice-mode/asr` | 上传 `16kHz` 单声道 `Float32` 增量 PCM 音频，返回流式识别、定稿或打断检测结果 |
+| `POST /voice-mode/cancel` | 作废当前会话朗读队列并按需取消运行中回合 |
+| `POST /voice-mode/preview` | 独立音色试听合成接口（不影响会话朗读队列） |
+| `POST /voice-mode/correct` | 发送前轻量大模型文本纠错接口（失败或超时自动回退原文） |
+| `GET /voice-mode/config` | 客户端启动运行参数快照 |
+| `GET /voice-mode/voices` | 获取当前可用音色目录 |
+
+---
+
+## 安装、启用与卸载
+
+| 阶段 | 操作 |
+| --- | --- |
+| 安装 | `dsh plugin --profile web add dsh-voice-mode`（`web` 换成实际 profile 名；首次使用会初始化该 profile） |
+| 启用 | 重启或刷新宿主后，在「设置 → 语音模式」按需配置；插件默认关闭语音模式，不会静默改动宿主行为 |
+| 升级 | 同安装命令加目标版本，或直接 `add` 最新版；浏览器侧改动刷新页面生效，宿主侧改动需重启宿主进程 |
+| 卸载 | `dsh plugin --profile web remove dsh-voice-mode` 后重启宿主；如需彻底清理，可删除用户设置覆盖层 `$DSH_HOME/voice-mode.settings.json` 与模型缓存目录（macOS/Linux `~/.cache/dsh-voice-mode/`，Windows `%LOCALAPPDATA%\dsh-voice-mode\`） |
+| 回滚 | 重新安装上一个版本（`add dsh-voice-mode@<上一版本>`）并重启宿主；本插件不做数据迁移，设置覆盖层可直接回读 |
+
+以上命令由 `dsh plugin` 转发给 profile 内包管理器，安装/卸载本身不执行本插件的任何生命周期脚本（本插件只声明 `prepack`，仅在从源码打包时使用）。
 
 ## 权限、隐私与安全边界
 

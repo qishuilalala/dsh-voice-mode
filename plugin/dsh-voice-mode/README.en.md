@@ -8,6 +8,8 @@
 
 Full-duplex voice conversation plugin for **DeepSeek Harness (DSH)** across Web and official Desktop: local host-side streaming speech recognition (ASR / STT) into an editable draft, sentence-by-sentence TTS read-aloud with live captions, and instant voice or keyboard barge-in. No extra speech-service API key is required on the default path; the host LLM uses its own configured model and billing.
 
+> Listing statement: This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
+
 [简体中文](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/README.md) · **English** · [Changelog](https://github.com/qishuilalala/dsh-voice-mode/blob/main/CHANGELOG.md) · [Compatibility Contract](https://github.com/qishuilalala/dsh-voice-mode/blob/main/docs/compat-contract.md)
 
 ![dsh-voice-mode full-duplex voice conversation](https://raw.githubusercontent.com/qishuilalala/dsh-voice-mode/HEAD/assets/hero-banner.png)
@@ -49,8 +51,6 @@ dsh plugin --profile web add .
 ```
 
 Restart the DSH host process after installing or updating the bundle. On the first recognition after entering voice mode, the plugin lazily downloads the local Chinese streaming model (~160 MB). If you mainly speak English, set **Streaming recognition language** to English under Settings → Advanced → Recognition & speech; the first English recognition then downloads the ~71 MB Kroko model. Optional ~228 MB SenseVoice model; `.part` resume and live progress in the status bar; users in mainland China can set `modelHost` to `https://hf-mirror.com`, or pre-download via `npm run prefetch` (it prefetches both Chinese and English streaming models).
-
-To upgrade or uninstall, rerun the install command or run `dsh plugin --profile web remove dsh-voice-mode`, then restart the host. Settings overrides and model caches are kept unless you remove them explicitly.
 
 ---
 
@@ -212,6 +212,40 @@ Editable live in **Settings → Voice Mode → Advanced → Recognition replacem
 Rules starting or ending with ASCII letters/digits match whole words only (`sina` will not alter `Sinatra`), while CJK rules match longest-first substrings in a single pass across partial captions, composer drafts, and wake-word checks.
 
 ---
+
+## Architecture & Host HTTP Routes
+
+![dsh-voice-mode architecture diagram](https://raw.githubusercontent.com/qishuilalala/dsh-voice-mode/HEAD/plugin/dsh-voice-mode/assets/architecture.svg)
+
+- **Single-active session isolation**: only the session referenced by `activeVoiceSession` engages ASR/TTS; all other sessions pass through `llm/stream` with zero overhead.
+- **Lossless stream tap**: observes final answer `text-delta` chunks without blocking chat rendering, skipping reasoning blocks, tool calls, and fenced code blocks.
+- **Epoch invalidation**: every barge-in increments the per-session queue epoch and aborts in-flight synthesis so stale audio frames never play.
+
+| Host HTTP Route | Description |
+| --- | --- |
+| `GET /voice-mode` | Health check returning `{ok, name, enabled, active}` |
+| `GET /voice-mode/stream` | SSE stream for audio chunks, session mode sync, model download progress, and error codes |
+| `POST /voice-mode/toggle` | Enter or exit voice mode (validates session existence and tab ownership) |
+| `POST /voice-mode/asr` | Accepts `16kHz` mono `Float32` PCM deltas and returns streaming transcripts, finals, or VAD speech flags |
+| `POST /voice-mode/cancel` | Invalidates the TTS queue and optionally cancels the running agent turn |
+| `POST /voice-mode/preview` | Isolated one-shot voice synthesis preview |
+| `POST /voice-mode/correct` | Pre-send LLM transcript correction (falls back to original text on failure/timeout) |
+| `GET /voice-mode/config` | Client bootstrap configuration snapshot |
+| `GET /voice-mode/voices` | Available voice catalog |
+
+---
+
+## Install, Enable & Uninstall
+
+| Stage | Operation |
+| --- | --- |
+| Install | `dsh plugin --profile web add dsh-voice-mode` (`web` = your profile name; the profile is initialised on first use) |
+| Enable | Restart or reload the host, then configure under Settings → Voice Mode. Voice mode is off by default and never changes host behaviour silently |
+| Upgrade | Re-run `add` with the target version; browser-side changes apply on page reload, host-side changes need a host restart |
+| Uninstall | `dsh plugin --profile web remove dsh-voice-mode`, then restart the host. To remove all traces also delete `$DSH_HOME/voice-mode.settings.json` and the model cache (`~/.cache/dsh-voice-mode/`, or `%LOCALAPPDATA%\dsh-voice-mode\` on Windows) |
+| Rollback | Reinstall the previous version (`add dsh-voice-mode@<previous>`) and restart; the settings overlay is plain JSON and reads back directly |
+
+The plugin declares only a `prepack` script (used when packaging from source); installing or removing it runs no lifecycle scripts.
 
 ## Permissions, Privacy & Security
 
