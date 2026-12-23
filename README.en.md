@@ -168,7 +168,7 @@ For bug reports, enter voice mode and click **Copy diagnostics** in the status b
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Build from source, checks, issue reports and release process |
 | [SECURITY.md](SECURITY.md) | Security policy, data boundaries and private vulnerability reports |
-| [Distribution & discoverability](docs/distribution.md) | Search/traffic entry points: npm keywords, GitHub metadata, store screenshots, listings |
+| [Distribution & discoverability](docs/distribution.md) | Repository-owned entry points: bilingual READMEs, npm keywords and description limit, GitHub metadata, screenshot declarations and guards |
 
 ---
 

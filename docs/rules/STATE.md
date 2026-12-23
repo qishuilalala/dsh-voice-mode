@@ -20,5 +20,5 @@
 
 - 用户：根 [README](../../README.md)、[插件说明](../../plugin/dsh-voice-mode/README.md) / [English](../../plugin/dsh-voice-mode/README.en.md)
 - 开发：根 [CONTEXT](../../CONTEXT.md)、[贡献指南](../../CONTRIBUTING.md)、[文档索引](../README.md)
-- 分发： [分发与可发现性](../distribution.md)。npm 0.7.59 已核验（229 字符双语描述、36 关键词）；dsh-plugin.org 必填收录声明已入四个 README，目录仍未收录，提交 issue 待维护者网页执行（本机 token 无 `issues:write`；提交正文与预填 URL 在本地 `.scratch/market/`，未入库）。
+- 分发： [分发与可发现性](../distribution.md)。npm 0.7.59 已核验（229 字符双语描述、36 关键词）；外部目录/商店不在本仓库跟踪或提交。
 - 测试：`cd plugin/dsh-voice-mode && pnpm run typecheck && pnpm test`；真机与离线门禁分别见 [must-verify-manually](../qa/must-verify-manually.md)、[offline-gates](../qa/offline-gates.md)。

@@ -168,7 +168,7 @@ flowchart LR
 | [CHANGELOG.md](CHANGELOG.md) | 各版本变更记录 |
 | [贡献指南](CONTRIBUTING.md) | 源码构建、自动化检查、问题报告与发布检查 |
 | [SECURITY.md](SECURITY.md) | 安全策略、数据边界与私密漏洞报告方式 |
-| [分发与可发现性](docs/distribution.md) | 搜索/流量入口清单：README 双语、npm 关键词、GitHub 元数据、商店截图与外部收录状态 |
+| [分发与可发现性](docs/distribution.md) | 本仓库自有入口：中英 README、npm 关键词与描述限制、GitHub 元数据、截图声明与自检 |
 
 ---
 
