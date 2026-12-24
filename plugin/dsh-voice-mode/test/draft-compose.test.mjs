@@ -75,7 +75,7 @@ t('wiring（审查 I-1）：onPartial 门控放行后必须 cancelAutoSend（wak
   const win = clientSrc.slice(idx, idx + 2400)
   const gateIdx = win.indexOf('shouldWritePartial(')
   assert.ok(gateIdx >= 0, '缺 wake 门控')
-  const cancelIdx = win.indexOf('cancelAutoSend()', gateIdx)
+  const cancelIdx = win.indexOf('cancelAutoSend({ keepPending: true })', gateIdx)
   assert.ok(cancelIdx > gateIdx, 'wake 门控放行后未取消 pending autoSend——定时器会把未定稿 partial 当半成品发出')
   assert.ok(cancelIdx < win.indexOf('composeDraft(', gateIdx), 'cancelAutoSend 应在写草稿之前（先取消再写）')
 })
@@ -103,9 +103,13 @@ t('wiring（复审 Minor-1）：抢占退出路径同口径清 submitInFlightRef
 t('wiring（复审 OQ-2）：空 partial 不剥 live 尾（防输入框闪烁）', () => {
   const idx = clientSrc.indexOf('engine.onPartial(')
   const win = clientSrc.slice(idx, idx + 2400)
-  assert.ok(win.includes('if (!text) return'), '空 partial 未早退——剥尾又补回可见闪烁')
-  const guardIdx = win.indexOf('if (!text) return')
-  assert.ok(guardIdx < win.indexOf('composeDraft('), '空 partial 早退必须在 composeDraft 之前')
+  const guardIdx = win.indexOf('if (!text) {')
+  assert.ok(guardIdx >= 0, '空 partial 未早退——剥尾又补回可见闪烁')
+  assert.ok(guardIdx < win.indexOf('composeDraft(', guardIdx), '空 partial 早退必须在 composeDraft 之前')
+  assert.ok(
+    win.indexOf('cancelAutoSend({ keepPending: true })', guardIdx) > guardIdx,
+    '空 partial 在 speech 态也必须取消自动发送（Issue #93），但仍不得写草稿',
+  )
 })
 
 t('wiring（审查 I-2 + R2 I-2）：在途标记置位点在 runSubmit（提交发出时），不在 submitDraftNow 入口', () => {
@@ -141,7 +145,7 @@ t('wiring（审查 I-2 + R2 I-2）：在途标记置位点在 runSubmit（提交
 t('wiring：onSegment 用 composeDraft 替换 partial 尾（double-append 防护）', () => {
   const idx = clientSrc.indexOf('engine.onSegment(')
   assert.ok(idx >= 0, '缺 onSegment')
-  const window = clientSrc.slice(idx, idx + 2000)
+  const window = clientSrc.slice(idx, idx + 3000)
   assert.ok(window.includes('composeDraft('), 'onSegment 未走 composeDraft')
   assert.ok(window.includes('lastPartialRef.current = \'\'') || window.includes("lastPartialRef.current = ''"), 'onSegment 未清 partial 尾记录')
 })

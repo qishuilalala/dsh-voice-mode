@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-mode",
-  "version": "0.7.60",
+  "version": "0.7.62",
   "description": "DSH full-duplex voice plugin: local streaming ASR/STT, push-to-talk, wake word, sentence TTS read-aloud, live captions, barge-in; Edge/VITS/Kokoro/OpenAI/MiMo. | DSH 全双工语音插件：本地流式语音识别、按住说话、朗读、字幕与打断，支持 Edge/VITS/Kokoro/OpenAI/MiMo。",
   "author": {
     "name": "qishuilalala",

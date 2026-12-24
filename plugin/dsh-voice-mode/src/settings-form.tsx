@@ -2150,6 +2150,7 @@ const NEXT_ENTRY_FMT: Record<string, (v: unknown) => string> = {
   yieldMs: (v) => `${v} ${tr('unitMs')}`,
   bargeInSalvage: (v) => (v ? tr('valueOn') : tr('valueOff')),
   llmCorrect: (v) => (v ? tr('valueOn') : tr('valueOff')),
+  noiseSuppression: (v) => (v ? tr('valueOn') : tr('valueOff')),
   idleTimeoutMinutes: (v) => `${v} ${tr('unitMin')}`,
 }
 
@@ -3210,11 +3211,38 @@ export function VoiceSettingsCard({
                 <Row name="senseITN" desc={tr('descSenseITN')}>
                   <CheckRow field="senseITN" checked={value.senseITN !== false} score={scope} />
                 </Row>
+                <Row name="noiseSuppression" desc={tr('descNoiseSuppression')}>
+                  <CheckRow field="noiseSuppression" checked={value.noiseSuppression !== false} score={scope} />
+                </Row>
                 <Row name="spokenFormat" desc={tr('descSpokenFormat')}>
                   <CheckRow field="spokenFormat" checked={value.spokenFormat !== false} score={scope} />
                 </Row>
                 <Row name="llmCorrect" desc={tr('descLlmCorrect')}>
                   <CheckRow field="llmCorrect" checked={value.llmCorrect === true} score={scope} />
+                </Row>
+                <Row name="llmCorrectProvider" desc={tr('descLlmCorrectProvider')}>
+                  <TextField
+                    score={scope}
+                    field="llmCorrectProvider"
+                    value={value.llmCorrectProvider ?? ''}
+                    placeholder={tr('llmCorrectProviderPlaceholder')}
+                  />
+                </Row>
+                <Row name="llmCorrectModel" desc={tr('descLlmCorrectModel')}>
+                  <TextField
+                    score={scope}
+                    field="llmCorrectModel"
+                    value={value.llmCorrectModel ?? ''}
+                    placeholder={tr('llmCorrectModelPlaceholder')}
+                  />
+                </Row>
+                <Row name="llmCorrectReasoningEffort" desc={tr('descLlmCorrectReasoningEffort')}>
+                  <TextField
+                    score={scope}
+                    field="llmCorrectReasoningEffort"
+                    value={value.llmCorrectReasoningEffort ?? ''}
+                    placeholder={tr('llmCorrectReasoningEffortPlaceholder')}
+                  />
                 </Row>
                 <GroupTitle>{tr('segTuning')}</GroupTitle>
                 <Row name="echoGateDb" desc={tr('descEchoGate')}>

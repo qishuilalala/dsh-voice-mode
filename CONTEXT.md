@@ -17,11 +17,12 @@ DSH 语音双工插件：浏览器采集 16kHz 音频 → 宿主本地流式识�
 
 ## 关键不变量
 
-- **AEC/门控**：浏览器原生 `echoCancellation` 生效时旁路自研 NLMS；原生失效才用 `src/aec.ts`。门控使用播放期残差峰值 vs 回声地板（`echoGateDb`）；检测 VAD 阈值 0.35、端点 VAD 0.5；打断计数只在播放期累积。`detect` 模式探测不到原生 AEC（或运行时证据表明不可靠）时，朗读期降为按住/按键打断。DSP 细节见 ADR-0001/0003/0006。
+- **AEC/门控**：浏览器原生 `echoCancellation` 生效时旁路自研 NLMS；原生失效才用 `src/aec.ts`。门控使用播放期残差峰值 vs 回声地板（`echoGateDb`）；检测 VAD 阈值 0.35、端点 VAD 0.5；打断计数只在播放期累积。`detect` 模式探测不到原生 AEC（或运行时证据表明不可靠）时，朗读期降为按住/按键打断。录制端 `noiseSuppression` 默认开（Issue #93 真机数据；置 false 恢复 L0 线性回声路径；AGC 始终关）；TTS 播放结束后 `ECHO_TAIL_MS=400ms` 内仍按 isPlaying 处理（尾音窗；900ms 会吞掉短回复，已回退）。DSP 细节见 ADR-0001/0003/0006。
 - **段生命周期**：宿主按 `sessionId`→epoch 维护段；finalize 幂等，带并发守卫；客户端对瞬时失败有界重试，不丢句。`reset`/切会话/隐藏标签页后仍由引用计数保护在途 finalize，不得提前 free recognizer。
 - **流式识别模型**：`streamingAsrModel` 默认 `zh`，`en` 用 Kroko（约 71MB，尾垫 1.5s；zh 尾垫 0.5s）。模型切换在旧段/在途 finalize 结束后、且新模型就绪时发生；未缓存时后台准备并继续用旧 recognizer；新 recognizer 创建成功后才 free 旧实例。英文 backchannel (`okay`/`right`) 与英文连词端点只按 `en` 段生效。见 ADR-0017。
 - **唤醒词**：仅 `toggle` 待机时生效。匹配为 `startsWith` 快路径 + 有界容错慢路径；纯拉丁且 <5 字符的唤醒词不走 1-edit 容错（防普通短句误触发）；命中时保留同段命令并剥离词头；朗读期不把 TTS 回声收入待机段。单字词不走慢路径。见 `src/wakeword.ts`。
-- **发送与端点**：端点 VAD 使用 `silenceMs`；定稿写入草稿后固定再等 1200ms 自动发送（与 `silenceMs` 解耦）；连续段累积为一条消息；按键/松手可立即发送。连词/长句可延长端点确认；英文连词仅 `en`。
+- **发送与端点**：端点 VAD 使用 `silenceMs`；定稿写入草稿后固定再等 1200ms 自动发送（与 `silenceMs` 解耦）；到点只校验 holding/播放/autoSend，不得因 `eng.state === 'speech'` 丢弃已定稿文本（Issue #93）；真实新开口由 onState/onPartial（含空 partial）取消计时并保留 pending，新段空定稿/短噪声弃段后由 onState 恢复，草稿已改写则放弃恢复；并发定稿保序缓冲未清空前不得恢复（`hasPendingFinals`），非空定稿开始即清旧 pending。连续段累积为一条消息；按键/松手可立即发送。连词/长句可延长端点确认；英文连词仅 `en`。
+- **纠错**：`llmCorrect` 默认关，发送前整条纠错；可设独立 `llmCorrectProvider`/`llmCorrectModel`/`llmCorrectReasoningEffort`（空 = 沿用宿主默认模型；provider/model 同时非空才启用），失败/超时回原文；`/correct` 仅回原文或纠错文本，不改主对话模型。
 - **播放与让位**：`TtsQueue` 单句有重试预算与 epoch 打断；过时帧丢弃。朗读期短应答让位（`backchannelYield`）跳过当前句并短暂停帧，真说话则升级为 hardBreak；打断抢救（`bargeInSalvage`）把语音起点前的预录内容拼回新段。播放门分支不得 `return` 跳过末尾轮询（已回归守卫）。
 - **空闲**：朗读、模型回合运行只续期不刷新活动基准；`idleTimeoutMinutes` 默认 5 分钟；最后真实用户活动后 2 小时为软上限；隐藏标签页仍续期。
 - **安全**：`/voice-mode/*` 默认仅回环；状态/设置写入检查同源与来源；密钥只存宿主 `0600` 设置文件，接口仅返回布尔状态；错误只回稳定码，客户端走 `errorText()`；日志不得输出密钥。输入长度、限流、设置写入串行化与清理见 `src/security.ts` / `settings-store.ts` / `settings-http-scope.ts`。

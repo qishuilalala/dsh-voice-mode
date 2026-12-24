@@ -293,7 +293,11 @@ export const zh = {
   // Issue #15 批 1 / ADR-0012：打断语音抢救。
   descBargeInSalvage: 'AI 朗读时你开口打断：自动保留从开口到打断生效之间你说的话，并入识别继续发送（修「打断吃句」；关 = 丢弃打断前语音——仅外放且无回声消除的环境建议关）',
   descAsrReplacements: '用户纠错词表（JSON 数组 [{from:["听错写法"],to:"想要写法"}]，转写后统一改写；设置卡片可视化增删与导入导出，规则后方数字为「本次生效以来」命中次数）',
-  descLlmCorrect: '发送前用大模型对整条语音文本做一次纠错（只改错别字/同音字/标点，保持原意；需宿主已配置默认模型，未配置则自动用原文）。开 = 每条消息多一次纠错等待：通常 1 秒内，最长约 10 秒；每分钟最多 10 次，语音模式关闭或触发限流时按原文发送。纠错失败或输出异常同样自动用原文',
+  descLlmCorrect: '发送前用大模型对整条语音文本做一次纠错（只改错别字/同音字/标点，保持原意；默认使用宿主主模型，也可在下方单独指定模型；均不可用则自动用原文）。开 = 每条消息多一次纠错等待：通常 1 秒内，最长约 10 秒；每分钟最多 10 次，语音模式关闭或触发限流时按原文发送。纠错失败或输出异常同样自动用原文',
+  descLlmCorrectProvider: 'llmCorrect 专用 provider（与 model 同时填写才生效；都留空则沿用宿主默认模型）。只影响语音纠错，不改主对话模型',
+  descLlmCorrectModel: 'llmCorrect 专用模型 id（与 provider 同时填写才生效；可填轻量快速模型以缩短发送前等待）',
+  descLlmCorrectReasoningEffort: '纠错专用推理强度（provider 定义，如 low/medium/high/max；留空用模型默认；单独填写也会用于纠错）',
+  descNoiseSuppression: '进入语音模式时向浏览器请求噪声抑制（默认开启；高底噪环境实测可把底噪降低一个数量级）。开启会改变采集链路线性回声路径；外放/自研 AEC 环境如出现自打断或回声问题请关闭。下次进入语音模式生效',
   descYieldMs: '让位语义触发后等待时长（毫秒，500-3000，默认 1500；窗口内用户真要说则原 hardBreak 接管，窗口到点自动恢复播放）。仅「按住说话」模式播放期可触发',
   descMode: '交互模式（toggle 持续聆听+静音断句 / hold 按住说话 / once 说完一段、等回复朗读完再自动退出）',
   modeToggle: '持续聆听',
@@ -312,7 +316,7 @@ export const zh = {
   descWakeWord: '唤醒词（默认关；如「你好小D」）：说出词头才进入识别，避免误触。可与命令连说（「你好小D，帮我查天气」——词头会自动剥掉、不进消息）；每句断句或打断后需重说；仅持续聆听/说完就关模式生效（按住说话 hold 模式下不生效；manual 手动打断或 detect 回落 manual 时，空闲期唤醒词照常生效，朗读期按住麦克风/Ctrl 打断）。匹配带容错（同音字 / 前导语气词），建议 3-4 字；非专用 KWS 引擎，嘈杂环境可能延迟或误激活',
   wakePlaceholder: '如：你好小D',
   settingsCardDesc: '本地识别、逐句朗读、开口即可打断；四段设置，改完自动保存。',
-  settingsEffectiveNote: '生效时机分四档：① 即时——朗读引擎 / 音色 / 语速 / Kokoro 模型精度（已缓存则即时，否则下次下载）/ 口语化提示词（对后续回复生效）/ 朗读回复 / 状态条 / 字幕浮层 / 交互模式 / 自动发送 / 快捷键 / 模型镜像（下次下载尝试即生效）；② 下次识别时——流式识别语言 / 定稿重译（SenseVoice）/ 逆文本归一化；③ 下一段话——静音判定时长（断句端点；发送等待固定 1.2 秒不受影响）；④ 下次进入语音模式——打断灵敏度 / 打断方式 / 回声门控 / 自动恢复 / 唤醒词 / 工具提示音 / 字幕字号 / 字幕宽度 / 短应答让位 / 让位窗口 / 打断语音抢救 / LLM 纠错 / 空闲时长。下次进入语音模式才生效的项会列在卡片顶部（含当前生效值）。',
+  settingsEffectiveNote: '生效时机分四档：① 即时——朗读引擎 / 音色 / 语速 / Kokoro 模型精度（已缓存则即时，否则下次下载）/ 口语化提示词（对后续回复生效）/ 朗读回复 / 状态条 / 字幕浮层 / 交互模式 / 自动发送 / 快捷键 / 模型镜像（下次下载尝试即生效）/ 纠错专用模型（provider / 模型 / 推理强度）；② 下次识别时——流式识别语言 / 定稿重译（SenseVoice）/ 逆文本归一化；③ 下一段话——静音判定时长（断句端点；发送等待固定 1.2 秒不受影响）；④ 下次进入语音模式——打断灵敏度 / 打断方式 / 回声门控 / 自动恢复 / 唤醒词 / 工具提示音 / 字幕字号 / 字幕宽度 / 短应答让位 / 让位窗口 / 打断语音抢救 / LLM 纠错 / 采集端降噪 / 空闲时长。下次进入语音模式才生效的项会列在卡片顶部（含当前生效值）。',
   effectivePending: '有 {count} 项修改将在下次进入语音模式时生效：{items}',
   valueOn: '开',
   valueOff: '关',
@@ -379,6 +383,13 @@ export const zh = {
   // Issue #15 批 1 / ADR-0012：打断语音抢救（行标题键）。
   bargeInSalvageLabel: '打断语音抢救',
   llmCorrectLabel: 'LLM 纠错',
+  llmCorrectProviderLabel: '纠错模型 Provider',
+  llmCorrectModelLabel: '纠错模型',
+  llmCorrectReasoningEffortLabel: '纠错推理强度',
+  noiseSuppressionLabel: '采集端降噪',
+  llmCorrectProviderPlaceholder: '例如 provider 名称（留空用默认）',
+  llmCorrectModelPlaceholder: '例如 模型 id（留空用默认）',
+  llmCorrectReasoningEffortPlaceholder: '例如 low / high / max（留空用默认）',
   // 让位窗口（行标题键）。
   yieldMsLabel: '让位窗口',
   // 批 G 任务 2：空闲预警 + 退出提示文案。
@@ -736,7 +747,11 @@ export const en: Record<keyof typeof zh, string> = {
   // Issue #15 batch 1 / ADR-0012: barge-in speech salvage.
   descBargeInSalvage: 'When you speak to interrupt while the agent is reading aloud, keep what you said from speech onset to break confirmation and merge it into recognition (fixes swallowed break-in speech; off = discard pre-break audio; recommended off only on speakers without echo cancellation)',
   descAsrReplacements: 'User correction wordlist (JSON array [{from:["misheard"],to:"wanted"}], rewritten after transcription; add/remove and import/export in the settings card. The number after each rule is its hit count since the last apply)',
-  descLlmCorrect: 'Before sending, run one LLM pass over the whole transcribed text (typos/homophones/punctuation only, meaning preserved; requires a default model configured in the host — otherwise the original text is sent as-is). On = one extra correction round trip per message: usually under 1 second, at most ~10 seconds; at most 10 times per minute — when voice mode is off or the limit is hit, the original text is sent. Failed or abnormal output also falls back to the original text',
+  descLlmCorrect: 'Before sending, run one LLM pass over the whole transcribed text (typos/homophones/punctuation only, meaning preserved; uses the host default model unless a dedicated correction model is set below — otherwise the original text is sent as-is). On = one extra correction round trip per message: usually under 1 second, at most ~10 seconds; at most 10 times per minute — when voice mode is off or the limit is hit, the original text is sent. Failed or abnormal output also falls back to the original text',
+  descLlmCorrectProvider: 'Provider dedicated to llmCorrect (used only when both provider and model are filled; leave both empty to use the host default model). Does not change the main conversation model',
+  descLlmCorrectModel: 'Model id dedicated to llmCorrect (used only with a provider; a fast lightweight model shortens the pre-send wait)',
+  descLlmCorrectReasoningEffort: 'Optional reasoning effort for correction (provider-defined, e.g. low/medium/high/max; empty uses the model default; also applies when set alone)',
+  descNoiseSuppression: 'Request browser noise suppression (getUserMedia noiseSuppression) when entering voice mode (on by default; real-device data shows an order-of-magnitude lower noise floor). It changes the capture chain linear echo path; turn it off if you use speakers or custom AEC and see self-interrupts/echo. Applies on the next voice-mode entry',
   descYieldMs: 'How long (ms) to drop frames after a yield trigger (500-3000, default 1500; within the window the existing hardBreak takes over if the user really wants to speak; auto-resume after the window expires). Hold-to-talk mode only, during playback',
   descMode: 'Interaction mode (toggle: continuous listen + auto-send / hold: press to talk / once: one utterance, then exit after the reply is read aloud)',
   modeToggle: 'Continuous listening',
@@ -755,7 +770,7 @@ export const en: Record<keyof typeof zh, string> = {
   descWakeWord: 'Wake word (default off; e.g. "Hey D"): recognition starts only after you say it, to avoid accidental triggers. You may say it together with your command ("Hey D, check the weather" — the wake word is stripped and never sent); it must be repeated after each utterance split or barge-in; inactive in hold-to-talk mode (in manual barge-in or when detect falls back to manual, the wake word still works when idle while playback requires holding mic/Ctrl to interrupt). Fault-tolerant matching (homophones / leading fillers); 3-4 characters recommended; not a dedicated KWS engine — noisy environments may delay or falsely trigger',
   wakePlaceholder: 'e.g. Hey D',
   settingsCardDesc: 'Local recognition, sentence-by-sentence read-aloud, and barge-in; four settings sections, saved automatically.',
-  settingsEffectiveNote: 'When settings apply, in four tiers: ① immediately — engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt); ② next recognition — streaming recognition language / finalization re-transcription (SenseVoice) / ITN; ③ next utterance — silence threshold (endpoint; the send wait stays a fixed 1.2s); ④ next time you enter voice mode — interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.',
+  settingsEffectiveNote: 'When settings apply, in four tiers: ① immediately — engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt) / dedicated correction model (provider / model / reasoning effort); ② next recognition — streaming recognition language / finalization re-transcription (SenseVoice) / ITN; ③ next utterance — silence threshold (endpoint; the send wait stays a fixed 1.2s); ④ next time you enter voice mode — interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / capture noise suppression / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.',
   effectivePending: '{count} change(s) will apply next time you enter voice mode: {items}',
   valueOn: 'On',
   valueOff: 'Off',
@@ -814,6 +829,13 @@ export const en: Record<keyof typeof zh, string> = {
   // Issue #15 batch 1 / ADR-0012: barge-in speech salvage (row title key).
   bargeInSalvageLabel: 'Barge-in speech salvage',
   llmCorrectLabel: 'LLM correction',
+  llmCorrectProviderLabel: 'Correction model provider',
+  llmCorrectModelLabel: 'Correction model',
+  llmCorrectReasoningEffortLabel: 'Correction reasoning effort',
+  noiseSuppressionLabel: 'Capture noise suppression',
+  llmCorrectProviderPlaceholder: 'e.g. provider-name (empty = default)',
+  llmCorrectModelPlaceholder: 'e.g. model-id (empty = default)',
+  llmCorrectReasoningEffortPlaceholder: 'e.g. low / high / max (empty = default)',
   // Yield window (row title key).
   yieldMsLabel: 'Yield window',
   // 批 G 任务 2：空闲预警 + 退出提示文案。

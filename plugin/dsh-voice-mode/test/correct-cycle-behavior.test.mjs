@@ -173,6 +173,10 @@ const SDN_PARAMS = [
   'correctCycleRef',
   'correctDraft',
   'engineRef',
+  // Issue #93：纠错 .then 的 live-partial 差异判定与取消恢复候选
+  'lastPartialRef',
+  'autoSendPendingRef',
+  'composeDraft',
 ]
 const makeSubmitDraftNow = (deps) => {
   // OQ2 键序自检：调用处传 Object.values(deps)——按插入序取值，与 SDN_PARAMS 逐位
@@ -223,6 +227,16 @@ const runPartialGate = (submitInFlightRef, draftRef, onPass) => {
   return passed
 }
 
+/** 与 src/draft-compose.ts 同语义的依赖桩（只读复制；真实行为由 draft-compose.test.mjs 锁）。 */
+const composeDraftStub = (current, tail, addition) => {
+  const cur = String(current ?? '')
+  const t = String(tail ?? '')
+  const base = t && cur.endsWith(t) ? cur.slice(0, cur.length - t.length).replace(/\s+$/, '') : cur.trim()
+  const add = String(addition ?? '').trim()
+  if (!add) return base
+  return base ? `${base} ${add}` : add
+}
+
 // ---------------------------------------------------------------- 依赖桩工厂
 function makeDeps({ correctDraft, llmCorrect = true, draftText = '帮我查天气' } = {}) {
   const counters = { submit: 0, setDraft: [], steer: 0 }
@@ -265,6 +279,9 @@ function makeDeps({ correctDraft, llmCorrect = true, draftText = '帮我查天�
     correctCycleRef: { current: 0 },
     correctDraft,
     engineRef: { current: { state: 'listening' } },
+    lastPartialRef: { current: '' },
+    autoSendPendingRef: { current: null },
+    composeDraft: composeDraftStub,
   }
   return { deps, counters, cleanup: () => deps.cancelPendingSubmit() }
 }
@@ -451,6 +468,20 @@ await t('对照：无打断时同周期 resolve 正常提交（证明上一条�
   await tick()
   await tick()
   assert.equal(counters.submit, 1, '无打断的正常周期应提交 exactly 一次')
+  cleanup()
+})
+
+await t('Issue #93：纠错完成时引擎因底噪仍为 speech，不得丢弃已完成的提交', async () => {
+  const d = deferredCorrect()
+  const { deps, counters, cleanup } = makeDeps({ correctDraft: () => d.promise })
+  deps.engineRef.current = { state: 'speech' } // 噪声/回声导致引擎一直处于 speech
+  const submitDraftNow = makeSubmitDraftNow(deps)
+  submitDraftNow()
+  await tick()
+  d.resolve('噪声环境纠错文本')
+  await tick()
+  await tick()
+  assert.equal(counters.submit, 1, 'state=speech 不得成为丢弃已定稿文本的理由（草稿未变时）')
   cleanup()
 })
 

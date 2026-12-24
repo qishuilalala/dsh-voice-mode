@@ -98,6 +98,8 @@ export interface AsrConfig {
   mode?: 'hold' | 'toggle'
   /** 回声门控阈值（dB，默认 6）：残差高于回声地板此值才判用户人声。 */
   echoGateDb?: number
+  /** Issue #93：采集端 noiseSuppression 约束（缺省 true；false = 恢复 L0 线性回声路径）。 */
+  noiseSuppression?: boolean
   /** P3-2：回声参考（TTS 播放经 NLMS 消除后，信号再用于打断/VAD/上行）。 */
   echo?: EchoRefSource
   /** AI 朗读中（TTS 在播）：根治「TTS→回声→ASR→自聊」。为 true 时只走打断快路径、不入段。 */
@@ -141,6 +143,9 @@ export interface AsrEngine {
   readonly state: AsrState
   start(): Promise<void>
   stop(): Promise<void>; flushAndStop(timeoutMs?: number): Promise<boolean>
+  /** Issue #93：保序定稿队列中是否仍有待发项（较新的非空定稿等待更早的慢定稿）。
+   *  客户端自动发送恢复必须等它清空，否则会把 listening 误当空定稿/弃段而提前发旧文本。 */
+  hasPendingFinals(): boolean
   /** 按住 Ctrl 强制立即发送当前段（Q5 兜底）。 */
   forceSend(): void
   /** hold 模式：按下开始录制（绕过 VAD 门控，忽略静音切句）。 */
@@ -1452,11 +1457,11 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
       audio: {
         channelCount: 1,
         echoCancellation: true,
-        // L0（研究核实）：AGC/NS 是时变非线性，放在 AEC 前破坏线性回声路径假设——
-        // WebRTC GainController2 与 Speex 均把增益放 AEC 之后。禁用后原生 AEC 与
-        // 自研 AEC 的输入才线性，回声消得净；AGC 放大近端语音由「残差地板门控」
-        // 的归一化语义替代，不需要采集端增益。
-        noiseSuppression: false,
+        // Issue #93：NS 默认开启（真机高底噪环境实测把静音 RMS 从 0.04 降到 0.004 级；
+        // 固定门限已足够稳）。L0 研究曾因 AEC 输入非线性而默认禁用 NS；本版按 issue
+        // 实测反转默认，并保留 noiseSuppression=false 作为外放/自研 AEC 环境的逃生口。
+        // AGC 始终禁用（放大近端语音由残差地板门控的归一化语义替代）。
+        noiseSuppression: config.noiseSuppression !== false,
         autoGainControl: false,
       },
     })
@@ -1680,6 +1685,10 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
       // Issue #15 R15-5：门控否决（pass=false）= 客户端放弃本次检测 → 抢救种子作废。
       if (!pass && gateQueryScope) preRollSeedWall = null
       return pass
+    },
+    /** 保序定稿缓冲未清空（含已落定但被更早序号阻塞的项）。 */
+    hasPendingFinals() {
+      return pendingFinals.size > 0
     },
     /** 作废抢救种子（客户端放弃本次检测时调用——语义见 AsrEngine.invalidateSalvageSeed）。
      *  Issue #15 R15-5：补「从未问过门控」的放弃路径（确认帧数未达门槛 / 迟滞衰减归零）：
