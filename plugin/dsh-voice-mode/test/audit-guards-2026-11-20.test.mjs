@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import { build } from 'esbuild'
-import ts from 'typescript'
+import { ts } from './ts-ast.mjs'
 import { EdgeTtsEngine } from '../src/tts-queue.ts'
 import { zh, en } from '../src/strings.ts'
 

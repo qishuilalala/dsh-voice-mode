@@ -392,7 +392,7 @@ await t('asr.ts：弃段令牌递增点恰为 7 处且落在预期函数内（AS
   const src = readFileSync(join(here, '..', 'src', 'asr.ts'), 'utf8')
   // A2 审计：单纯 `discardGen++` 计数在「挪进死代码/不可达分支」时仍然绿。
   // 改为 AST 定位：每个递增点必须位于预期函数体内（函数名白名单），且总数 7。
-  const ts = await import('typescript')
+  const { ts } = await import('./ts-ast.mjs')
   const sf = ts.createSourceFile('asr.ts', src, ts.ScriptTarget.Latest, true)
   // 实际作用域（AST 实测）：短噪声弃段在 handleAudio、松手在 endHeld、退出在 stopRecorder。
   const expected = new Set(['clearWakeSegment', 'handleAudio', 'stopRecorder', 'start', 'beginHeld', 'discardSegment', 'endHeld'])
