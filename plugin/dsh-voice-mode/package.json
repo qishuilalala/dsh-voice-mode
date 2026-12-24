@@ -6,7 +6,7 @@
     "url": "https://github.com/qishuilalala"
   },
   "icon": "./icon.svg",
-  "version": "0.7.61",
+  "version": "0.7.62",
   "type": "module",
   "main": "lib/index.js",
   "types": "./lib/index.d.ts",
