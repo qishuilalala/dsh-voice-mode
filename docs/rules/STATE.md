@@ -6,7 +6,7 @@
 
 - **最新正式版**：`v0.7.62`（2026-12-24；修正 v0.7.61 两处 Issue #93 回归：并发定稿保序时提前/重复恢复旧自动发送、900ms 尾窗吞掉朗读后短回复；保留自动发送修复、默认开启 `noiseSuppression`（可关）、`llmCorrect` 独立模型设置；发布提交 `cd8a67f`，tag `v0.7.62` 指向 lib 提交 `7310da9`；npm `latest=0.7.62`、`gitHead=7310da9`，GitHub Release 已生成）。
 - **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.4.0-alpha.1`（矩阵 13/37/34）；细节见 [兼容契约](../compat-contract.md)。构建使用 `vendor` 内锁定的 `@voice-mode/core@0.1.0`；`lib/` 与源码分提交。
-- **线上运行态**：2026-12-23 18:21:14 重启 dsh.service 后加载 v0.7.59；`/voice-mode/config` 实测 `buildTag=cf0a564`、`streamingAsrModel=zh`（设置默认 zh，ASR 模型 zh 且 ready；线上 API 切 en 再切回 zh 已验证于 v0.7.57 时）。v0.7.60–v0.7.62 发布后尚未升级生产宿主；本次 v0.7.62 重启部署进行中，完成后回填。
+- **线上运行态**：2026-12-24 12:22:35 重启 dsh.service（旧 PID 2506136，2026-12-23 18:21:14 启动；新 PID 2770933，2026-12-24 12:22:36 启动），加载 v0.7.62（`buildTag=cd8a67f`），dsh 核心仍 `0.3.0-rc.1`；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`；`/settings` 为 `managedBy=plugin`，用户覆盖（mode=hold、silenceMs=1500、shortcut=Ctrl+Shift+V、ttsEngine=mimo 等）全部保留，新字段 `llmCorrectProvider/Model/ReasoningEffort` 为 `""`；启动日志严重错误计数 0；client bundle rev `d21f1395802b` 含 `hasPendingFinals`、`ECHO_TAIL_MS=400` 且 `BUILD_TAG=cd8a67f`；本次重启由独立 transient 单元执行，会话经 `session-auto-resume` 恢复。
 - **回滚锚点**：上一正式版本 `v0.7.61`，当前正式版本 `v0.7.62`。
 
 ## 开放风险
