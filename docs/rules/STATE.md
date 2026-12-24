@@ -4,9 +4,9 @@
 
 ## 版本与运行态
 
-- **最新正式版**：`v0.7.62`（2026-12-24；修正 v0.7.61 两处 Issue #93 回归：并发定稿保序时提前/重复恢复旧自动发送、900ms 尾窗吞掉朗读后短回复；保留自动发送修复、默认开启 `noiseSuppression`（可关）、`llmCorrect` 独立模型设置；发布提交/tag/npm 待发版后回填）。
+- **最新正式版**：`v0.7.62`（2026-12-24；修正 v0.7.61 两处 Issue #93 回归：并发定稿保序时提前/重复恢复旧自动发送、900ms 尾窗吞掉朗读后短回复；保留自动发送修复、默认开启 `noiseSuppression`（可关）、`llmCorrect` 独立模型设置；发布提交 `cd8a67f`，tag `v0.7.62` 指向 lib 提交 `7310da9`；npm `latest=0.7.62`、`gitHead=7310da9`，GitHub Release 已生成）。
 - **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.4.0-alpha.1`（矩阵 13/37/34）；细节见 [兼容契约](../compat-contract.md)。构建使用 `vendor` 内锁定的 `@voice-mode/core@0.1.0`；`lib/` 与源码分提交。
-- **线上运行态**：2026-12-23 18:21:14 重启 dsh.service 后加载 v0.7.59；`/voice-mode/config` 实测 `buildTag=cf0a564`、`streamingAsrModel=zh`（设置默认 zh，ASR 模型 zh 且 ready；线上 API 切 en 再切回 zh 已验证于 v0.7.57 时）。v0.7.60 / v0.7.61 发布后未升级生产宿主（线上仍为 v0.7.59）。真实麦克风仍未验证。
+- **线上运行态**：2026-12-23 18:21:14 重启 dsh.service 后加载 v0.7.59；`/voice-mode/config` 实测 `buildTag=cf0a564`、`streamingAsrModel=zh`（设置默认 zh，ASR 模型 zh 且 ready；线上 API 切 en 再切回 zh 已验证于 v0.7.57 时）。v0.7.60–v0.7.62 发布后尚未升级生产宿主；本次 v0.7.62 重启部署进行中，完成后回填。
 - **回滚锚点**：上一正式版本 `v0.7.61`，当前正式版本 `v0.7.62`。
 
 ## 开放风险
@@ -21,5 +21,5 @@
 
 - 用户：根 [README](../../README.md)、[插件说明](../../plugin/dsh-voice-mode/README.md) / [English](../../plugin/dsh-voice-mode/README.en.md)
 - 开发：根 [CONTEXT](../../CONTEXT.md)、[贡献指南](../../CONTRIBUTING.md)、[文档索引](../README.md)
-- 分发： [分发与可发现性](../distribution.md)。npm 0.7.61 已核验（229 字符双语描述、36 关键词、tarball sha512 与 registry integrity 一致、双产物 BUILD_TAG=4dcb790）；外部目录/商店不在本仓库跟踪或提交。
+- 分发： [分发与可发现性](../distribution.md)。npm 0.7.62 已核验（229 字符双语描述、36 关键词、tarball sha512 与 registry integrity 一致、tarball 双产物 BUILD_TAG=7310da9；仓库 lib 由发布提交 `cd8a67f` 构建，BUILD_TAG=cd8a67f）；外部目录/商店不在本仓库跟踪或提交。
 - 测试：`cd plugin/dsh-voice-mode && pnpm run typecheck && pnpm test`；真机与离线门禁分别见 [must-verify-manually](../qa/must-verify-manually.md)、[offline-gates](../qa/offline-gates.md)。
