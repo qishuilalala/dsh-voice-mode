@@ -1,6 +1,6 @@
 /**
  * Issue #93 设置字段接线守卫（host/schema/client/ASR/UI 五端 + 生效时机）。
- * 行为测试：test/llm-correct.test.mjs（独立模型）、test/issue93-noise-gate.test.mjs（降噪约束）、
+ * 行为测试：test/llm-correct.test.mjs（独立模型）、test/issue93-noise-suppression.test.mjs（降噪约束）、
  * test/issue93-autosend-e2e.test.mjs（自动发送）。本文件防止字段在某一端漏接。
  */
 import assert from 'node:assert/strict'

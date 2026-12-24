@@ -5,7 +5,7 @@
  * 背景（只读审查结论）：client.tsx 把**原始 setUi 闭包**（Object.assign+notify，
  * 不记 playing 降沿）传给 createAudioEngine，而 playing 降沿只记录在 bus.setUi
  * （playingEndAt）→ 播放引擎自己写 playing:false 时降沿不记录 → playingEndAt
- * 恒 0 → playingTailUntil() 恒 false → ECHO_TAIL_MS=900ms 回声尾音宽限
+ * 恒 0 → playingTailUntil() 恒 false → ECHO_TAIL_MS=400ms 回声尾音宽限
  * （isPlaying 门，防句播完瞬间残响漏入 ASR 造成自聊）从未生效。
  *
  * 修复：提取命名 setUi（降沿记录 + assign + notify）作为唯一写入入口，
@@ -16,7 +16,7 @@
  *     SSE 'audio' 帧（data+final）→ 真实拼帧 → engine.push → drainPending →
  *     stub AudioContext decode → setUi({playing:true})（共享入口）；
  *  2) 触发 BufferSource.onended（一句播完）→ setUi({playing:false}) →
- *     **降沿必须被记录**：bus.playingTailUntil() 进入未来（≈now+900ms）；
+ *     **降沿必须被记录**：bus.playingTailUntil() 进入未来（≈now+400ms）；
  *  3) 反向：onended 之前 playingTailUntil() 在过去（playingEndAt=0）；
  *  4) 源码锁：产物里 createAudioEngine 首参是共享 setUi，旧裸闭包形态不存在。
  *
@@ -302,16 +302,16 @@ await t('修复前形态：playingEndAt=0 → playingTailUntil() 在过去（无
 // 一句播完：BufferSource.onended → setUi({playing:false, playingCaption:null})
 globalThis.__stubSrcs[0].onended()
 
-await t('修复后：playing 降沿被记录 → playingTailUntil() 进入未来（≈now+900ms）', () => {
+await t('修复后：playing 降沿被记录 → playingTailUntil() 进入未来（≈now+400ms）', () => {
   assert.equal(bus.ui.playing, false, 'onended 后 playing 未复位')
   const until = bus.playingTailUntil()
   const delta = until - Date.now()
-  assert.ok(delta > 800, `playingTailUntil delta=${delta}ms——降沿未记录（ECHO_TAIL 死代码复发）`)
-  assert.ok(delta <= 1000, `playingTailUntil delta=${delta}ms 超窗（ECHO_TAIL_MS=900 + 调用耗时）`)
+  assert.ok(delta > 300, `playingTailUntil delta=${delta}ms——降沿未记录（ECHO_TAIL 死代码复发）`)
+  assert.ok(delta <= 500, `playingTailUntil delta=${delta}ms 超窗（ECHO_TAIL_MS=400 + 调用耗时）`)
 })
 
 await t('尾音窗到期后回到过去（宽限是有界的，不永久屏蔽 ASR）', async () => {
-  await new Promise((r) => setTimeout(r, 950))
+  await new Promise((r) => setTimeout(r, 450))
   assert.ok(bus.playingTailUntil() <= Date.now(), '宽限未到期——永久屏蔽 ASR（比原 bug 更糟）')
 })
 

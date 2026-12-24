@@ -143,6 +143,9 @@ export interface AsrEngine {
   readonly state: AsrState
   start(): Promise<void>
   stop(): Promise<void>; flushAndStop(timeoutMs?: number): Promise<boolean>
+  /** Issue #93：保序定稿队列中是否仍有待发项（较新的非空定稿等待更早的慢定稿）。
+   *  客户端自动发送恢复必须等它清空，否则会把 listening 误当空定稿/弃段而提前发旧文本。 */
+  hasPendingFinals(): boolean
   /** 按住 Ctrl 强制立即发送当前段（Q5 兜底）。 */
   forceSend(): void
   /** hold 模式：按下开始录制（绕过 VAD 门控，忽略静音切句）。 */
@@ -1682,6 +1685,10 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
       // Issue #15 R15-5：门控否决（pass=false）= 客户端放弃本次检测 → 抢救种子作废。
       if (!pass && gateQueryScope) preRollSeedWall = null
       return pass
+    },
+    /** 保序定稿缓冲未清空（含已落定但被更早序号阻塞的项）。 */
+    hasPendingFinals() {
+      return pendingFinals.size > 0
     },
     /** 作废抢救种子（客户端放弃本次检测时调用——语义见 AsrEngine.invalidateSalvageSeed）。
      *  Issue #15 R15-5：补「从未问过门控」的放弃路径（确认帧数未达门槛 / 迟滞衰减归零）：

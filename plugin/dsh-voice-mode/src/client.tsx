@@ -419,8 +419,10 @@ const ECHO_DELAY_MS = 0
  *  （多快算说完）仍由 silenceMs 独占，本常量只决定「说完之后额外等多久」。 */
 const AUTO_SEND_EXTRA_MS = 1200
 /** playing 从 true→false 后的回声尾音宽限（扬声器残响/硬件缓冲仍会被麦克风采到）。
- *  此窗口内 isPlaying 仍判 true，防「句播完瞬间的残响」漏入 ASR → 自聊/多重声音。 */
-const ECHO_TAIL_MS = 900
+ *  此窗口内 isPlaying 仍判 true，防「句播完瞬间的残响」漏入 ASR → 自聊/多重声音。
+ *  Issue #93 复核：不得盲目加长到 900ms——isPlaying 期间超门限帧不会进入段/预录，
+ *  900ms 会整段吞掉朗读结束后立即说的短句；保持 400ms，更长的回声尾音需真机数据另议。 */
+const ECHO_TAIL_MS = 400
 /** I-7：enter/exit/config 请求上限（宿主无响应时按钮不得永久 pending）。 */
 const TOGGLE_TIMEOUT_MS = 8000
 /** 批 7O M8：backchannel 让位窗口内累计说话帧数阈值——hold 期内 TTS 帧一律丢弃；
@@ -1411,7 +1413,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
   // botLevels、noticeTimer 链等——但均不碰 playing，降沿语义不会被旁路）。
   // Blocker 修复（Issue #15）：此前 createAudioEngine 首参传的是裸闭包
   // （Object.assign+notify，不记降沿）→ playingEndAt 恒 0 → playingTailUntil()
-  // 恒 false → ECHO_TAIL_MS 900ms 回声尾音宽限（isPlaying 门）从未生效，
+  // 恒 false → ECHO_TAIL_MS 400ms 回声尾音宽限（isPlaying 门）从未生效，
   // 句播完瞬间的残响漏入 ASR。提取为命名函数后两方同源，降沿只此一处记录。
   const setUi = (patch: Partial<VoiceUiState>): void => {
     // 会话切换时清空上一会话的字幕回看历史，避免跨会话串台。
@@ -2079,7 +2081,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
       skippingAudio = false
     }
     // skip 是硬停（stop/pause 立即静音），无自然播完的残响——清除 ECHO_TAIL 宽限起点，
-    // 否则 skip 后 900ms 内开口的 VAD 入段会被 isPlaying 误拦（丢首 900ms 语音）。
+    // 否则 skip 后 400ms 内开口的 VAD 入段会被 isPlaying 误拦（丢首 400ms 语音）。
     playingEndAt = 0
   }
 
@@ -2140,7 +2142,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     /** isPlaying 尾音截止墙钟：playing 或尾音宽限期内均视为「AI 正在朗读」。 */
     playingTailUntil() {
       // 对抗审查 Minor#5：尾音窗随估计 bulk delay 扩展（回声到达麦克风比本地停播
-      // 晚 D 样本；固定 900ms 尾窗在 250ms 延迟路径下留有余量，残响会漏进 ASR/检测通道）。
+      // 晚 D 样本；固定 400ms 在 250ms 延迟路径下不足，残响会漏进 ASR/检测通道）。
       return playingEndAt + ECHO_TAIL_MS + (refDelaySamples / SAMPLE_RATE_16K) * 1000
     },
     isPreemptedByOther(sessionId: string) {
@@ -2162,8 +2164,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
         // 防止多 tab 或同会话慢进入并发下误认领。
         const owned = out.stale ? null : out.active === sessionId ? sessionId : null
         activeSessionId = owned
-        // M-c：重置回声尾音宽限起点——上会话自然停播 ≤900ms 内快速重入并立即开口时，
-        // 残留 playingEndAt 会让 isPlaying 误判「朗读中」→ 丢首 900ms 语音（skip 路径
+        // M-c：重置回声尾音宽限起点——上会话自然停播 ≤400ms 内快速重入并立即开口时，
+        // 残留 playingEndAt 会让 isPlaying 误判「朗读中」→ 丢首 400ms 语音（skip 路径
         // doSkipAudio 已置 0，自然停播路径没有，补在进入口）。
         playingEndAt = 0
         notify()
@@ -3838,6 +3840,10 @@ export function MicButton({
               return
             }
             if (engineRef.current?.state === 'speech') return
+            // Issue #93：并发定稿保序发射时（较新的非空定稿等待更早的慢定稿），restoreState
+            // 先于 settle 发 listening，但此刻并非空定稿/弃段；必须等 pendingFinals 清空。
+            // 最后一个定稿 settle 时仍会先 restoreState→并再次触发本回调，不丢恢复机会。
+            if (engineRef.current?.hasPendingFinals?.()) return
             let recovered = draftRef.current
             if (lastPartialRef.current) {
               recovered = composeDraft(recovered, lastPartialRef.current, '')
@@ -3984,6 +3990,10 @@ export function MicButton({
           }
           return
         }
+        // Issue #93：非空定稿已落草稿，旧 pending 由本段取代；无论本段随后是否重新排计时
+        //（整句被 hold/播放/autoSend=false 拦下、或走 force 直发），旧快照都不得在稍后的
+        // listening/wake 清理中复活，避免旧文本被提前/重复发送。
+        cancelAutoSend()
         if (holdReleaseExitRef.current && meta?.force) {
           // hold 松手那一段（force；按住途中的 30s 滚段不算）：会发送 → 进 once 等待，回复结束再退
           // （不朗读也一样——立刻退会取消纠错 RTT 内的在途提交）；不发送（自动发送关）→ 没有回复可等，直接退。

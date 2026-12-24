@@ -4,10 +4,10 @@
 
 ## 版本与运行态
 
-- **最新正式版**：`v0.7.61`（2026-12-24；修复 Issue #93：自动发送不再因 `speech` 状态丢弃、取消后的空定稿恢复、默认开启 `noiseSuppression`（可关）、`ECHO_TAIL_MS=900ms`、`llmCorrect` 独立模型设置；发布提交 `1a27421`，tag `v0.7.61` 指向 lib 提交 `4dcb790`；npm `latest=0.7.61`、`gitHead=4dcb790`，GitHub Release 已生成）。
+- **最新正式版**：`v0.7.62`（2026-12-24；修正 v0.7.61 两处 Issue #93 回归：并发定稿保序时提前/重复恢复旧自动发送、900ms 尾窗吞掉朗读后短回复；保留自动发送修复、默认开启 `noiseSuppression`（可关）、`llmCorrect` 独立模型设置；发布提交/tag/npm 待发版后回填）。
 - **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.4.0-alpha.1`（矩阵 13/37/34）；细节见 [兼容契约](../compat-contract.md)。构建使用 `vendor` 内锁定的 `@voice-mode/core@0.1.0`；`lib/` 与源码分提交。
 - **线上运行态**：2026-12-23 18:21:14 重启 dsh.service 后加载 v0.7.59；`/voice-mode/config` 实测 `buildTag=cf0a564`、`streamingAsrModel=zh`（设置默认 zh，ASR 模型 zh 且 ready；线上 API 切 en 再切回 zh 已验证于 v0.7.57 时）。v0.7.60 / v0.7.61 发布后未升级生产宿主（线上仍为 v0.7.59）。真实麦克风仍未验证。
-- **回滚锚点**：上一正式版本 `v0.7.60`，当前正式版本 `v0.7.61`。
+- **回滚锚点**：上一正式版本 `v0.7.61`，当前正式版本 `v0.7.62`。
 
 ## 开放风险
 
@@ -15,7 +15,7 @@
 - **Kroko 许可版本未确认**：英文流式模型上游只标 CC-BY-SA、未写版本；当前按运行时下载未修改权重 + NOTICE 署名/链接处理，商用前需确认。
 - **2026-12-15 对抗复核遗留**：同机反代回环判定、`X-Forwarded-For` 分桶、`/focus` 首次加载竞态三项 Important，以及两项待复现项仍未闭环；见 [报告](../findings/2026-12-15-adversarial-review.md)。
 - **体验观察**：英文 partial 约 1.25s 更新；SenseVoice 语言锁、混合语种体验仍是后续议题。
-- **Issue #93 真机复核（2026-12-24）**：代码已修复并有自动化回归（126 个测试文件）；真实高底噪/回声环境、默认开启 `noiseSuppression` 与原生 AEC/外放打断的兼容性、900ms 尾窗对「朗读结束后立即抢话」的吞语风险、以及 `llmCorrect` 独立模型的真实宿主调用仍需真机确认，见 [must-verify-manually](../qa/must-verify-manually.md)。
+- **Issue #93 真机复核（2026-12-24）**：代码已修复并有自动化回归（126 个测试脚本：124 个 `*.test.mjs` + 2 个集成脚本）；真实高底噪/回声环境、默认开启 `noiseSuppression` 与原生 AEC/外放打断的兼容性、400ms 尾窗对「朗读结束后立即抢话」的截字/回声残留、`llmCorrect` 独立模型的真实宿主调用，以及已知未做的「阈值可调设置」与「纠错动态耗时秒数」仍需真机/产品复核，见 [must-verify-manually](../qa/must-verify-manually.md)。
 
 ## 入口
 

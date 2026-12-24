@@ -121,7 +121,7 @@ t('hold 长按松手抑制随后的合成 click（播放中按住说话不被 cl
   assert.ok(m >= 3, 'toggle 长按 + hold 两处长按松手都须抑制 click')
 })
 t('hold 松手 + 关自动发送：不进 once 等待（没有回复可等）；不朗读也等回复（立刻退会取消纠错中的提交）', () => {
-  const i = client.indexOf('if (holdReleaseExitRef.current && meta?.force) {')
+  const i = client.lastIndexOf('if (holdReleaseExitRef.current && meta?.force) {')
   const win = client.slice(i, i + 700)
   has(win, 'if (bootNow().autoSend === false) {', 'onSegment')
   assert.ok(!win.includes("readAloud === 'off'"), '关朗读即 300ms 退出会取消纠错 RTT 内的在途提交')

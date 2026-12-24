@@ -7,6 +7,18 @@
 
 ## [Unreleased]
 
+## [0.7.62] - 2026-12-24
+
+### 修复
+
+- **并发定稿时旧自动发送被提前/重复恢复（Issue #93 回归）**：`AsrEngine` 新增 `hasPendingFinals()` 暴露保序定稿缓冲；客户端在 `listening`/`wake` 清理时若缓冲未清空则不再把该状态误当空定稿/弃段恢复旧 pending。非空定稿开始处理时立即取消旧 pending（即使该段随后被 hold/播放/autoSend=false 拦下），防止旧快照在后续切换中复活。修复「A 定稿慢、B/C 定稿先就绪」时先发旧段、随后又把旧段前缀并入新消息重复发出的回归。
+- **回退 900ms 尾音回声窗**：`ECHO_TAIL_MS` 由 900ms 回退到 v0.7.60 的 400ms。复核以真实 ASR 引擎复现：`isPlaying` 尾窗内超门限帧既不建段也不进预录，900ms 会让 TTS 结束后立即说出的 800ms 级短回复整段丢失（400ms 至少保留后段）；更长的回声尾音需要真机数据另行处理，不能靠盲目加长尾窗。
+
+### 测试
+
+- `finalize-concurrency` 增补 `hasPendingFinals()` 在途/清空断言；`issue93-autosend-e2e` 增补「保序队列未清空时不恢复旧 pending，两段定稿合并后只发一次」；`echo-tail` 等断言回退到 400ms 尾窗。
+- 修正 `docs/rules/STATE.md` 测试数量表述（126 个测试脚本 = 124 个 `*.test.mjs` + 2 个集成脚本）与仓库/已发布 tarball 的 `BUILD_TAG` 区分；修正设置接线测试头注释。
+
 ## [0.7.61] - 2026-12-24
 
 ### 修复

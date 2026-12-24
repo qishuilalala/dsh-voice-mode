@@ -363,4 +363,54 @@ await t('Issue #93：纠错 RTT 内新 partial 使草稿改写 → 跳过旧提�
   }
 })
 
+await t('Issue #93：保序定稿队列未清空时不得恢复旧 pending（并发定稿只发一条合并消息）', async () => {
+  const x = await withMic({ fetchOverride: basicFetch })
+  try {
+    await x.enter('第一段')
+    x.mic.hasPendingFinals = () => true
+
+    // C（第二段）进入定稿在途；B（第三段）随后开始并先定稿返回。
+    x.mic.state = 'speech'
+    x.mic.stateFn('speech')
+    x.mic.partialFn('第二段')
+    await x.r.flush()
+    await x.r.render()
+    await x.r.flush()
+    x.mic.state = 'transcribing'
+    x.mic.stateFn('transcribing')
+
+    x.mic.state = 'speech'
+    x.mic.stateFn('speech')
+    x.mic.partialFn('第三段')
+    await x.r.flush()
+    await x.r.render()
+    await x.r.flush()
+    x.mic.state = 'transcribing'
+    x.mic.stateFn('transcribing')
+
+    // B 的保序队列仍在等 C：listen 状态先到，但 pendingFinals 非空，不得恢复旧 pending。
+    x.mic.state = 'listening'
+    x.mic.stateFn('listening')
+    await x.r.advance(1)
+    await x.r.advance(1200)
+    assert.equal(x.submitted.length, 0, '保序队列未清空时提前恢复了旧 pending')
+
+    // C 到达后按序发射 C、B；合并后的整句只能发送一次，且不得重复包含旧文本。
+    x.mic.hasPendingFinals = () => false
+    x.mic.segmentFn('第二段', {})
+    await x.r.flush()
+    await x.r.render()
+    await x.r.flush()
+    x.mic.segmentFn('第三段', {})
+    await x.r.flush()
+    await x.r.render()
+    await x.r.flush()
+    await x.r.advance(1200)
+    assert.equal(x.submitted.length, 1, `并发定稿应只发送一次（实际 ${JSON.stringify(x.submitted)}）`)
+    assert.equal(x.submitted[0], '第一段 第二段 第三段')
+  } finally {
+    x.close()
+  }
+})
+
 console.log(`\nissue93-autosend-e2e：${passed} 项通过`)

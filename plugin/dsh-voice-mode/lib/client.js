@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "1a27421";
+globalThis.__DSHVM_BUILD_TAG__ = "5b3ee32";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -1774,6 +1774,10 @@ function createAsrEngine(config, sessionId) {
       const pass = echoFloorRms > 0 && echoPeak > echoFloorRms * Math.pow(10, marginDb / 20);
       if (!pass && gateQueryScope) preRollSeedWall = null;
       return pass;
+    },
+    /** 保序定稿缓冲未清空（含已落定但被更早序号阻塞的项）。 */
+    hasPendingFinals() {
+      return pendingFinals.size > 0;
     },
     /** 作废抢救种子（客户端放弃本次检测时调用——语义见 AsrEngine.invalidateSalvageSeed）。
      *  Issue #15 R15-5：补「从未问过门控」的放弃路径（确认帧数未达门槛 / 迟滞衰减归零）：
@@ -7445,7 +7449,7 @@ var exitModeExternal = null;
 var SAMPLE_RATE_16K = 16e3;
 var ECHO_DELAY_MS = 0;
 var AUTO_SEND_EXTRA_MS = 1200;
-var ECHO_TAIL_MS = 900;
+var ECHO_TAIL_MS = 400;
 var TOGGLE_TIMEOUT_MS = 8e3;
 var WAVE_BARS = 14;
 var BASE_PATH2 = "/voice-mode";
@@ -10036,6 +10040,7 @@ function MicButton({
               return;
             }
             if (engineRef.current?.state === "speech") return;
+            if (engineRef.current?.hasPendingFinals?.()) return;
             let recovered = draftRef.current;
             if (lastPartialRef.current) {
               recovered = composeDraft(recovered, lastPartialRef.current, "");
@@ -10138,6 +10143,7 @@ function MicButton({
           }
           return;
         }
+        cancelAutoSend();
         if (holdReleaseExitRef.current && meta?.force) {
           clearHoldExit();
           if (bootNow().autoSend === false) {
