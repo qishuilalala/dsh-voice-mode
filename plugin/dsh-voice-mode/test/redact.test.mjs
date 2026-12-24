@@ -103,7 +103,7 @@ t('JSON 里的短 key 字段也遮（R6 Minor-4）', () => {
 
 await t('宿主日志边界守卫（AST 全仓）：单行/多行/非模板参数打印异常原文均须经 redactSecrets', async () => {
   const { readFileSync, readdirSync } = await import('node:fs')
-  const { default: ts } = await import('typescript')
+  const { ts } = await import('./ts-ast.mjs')
   const srcDir = new URL('../src/', import.meta.url)
   const sites = readdirSync(srcDir).filter((f) => /\.tsx?$/.test(f))
 

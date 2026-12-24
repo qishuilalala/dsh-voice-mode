@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import ts from 'typescript'
+import { ts } from './ts-ast.mjs'
 
 const root = join(import.meta.dirname, '..')
 const read = (f) => readFileSync(join(root, 'src', f), 'utf8')
