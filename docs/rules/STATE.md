@@ -4,10 +4,10 @@
 
 ## 版本与运行态
 
-- **最新正式版**：`v0.7.59`（2026-12-23；发布提交 `cf0a564`，tag `v0.7.59` 指向 lib 提交 `dc3c256`；npm `latest=0.7.59`、`gitHead=dc3c256`，GitHub Release 已生成）。内容为修复 0.7.58 双语描述超 255 字符被 npm 截断（改为 229 字符；`description` 完整、36 关键词）；0.7.58 恢复搜索与分发入口（中英根/插件 README、npm 双语元数据/36 关键词、GitHub 双语简介、dsh-plugin.org 收录声明与分发审计、axios 1.22.0 安全更新）+ 精简文档与工程门禁。上一版 `v0.7.58`（发布提交 `565509b`，tag 指向 lib 提交 `990d64b`；npm `gitHead=990d64b`、GitHub Release 已生成）。
-- **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.3.0-rc.4`（矩阵 11/35/32）；细节见 [兼容契约](../compat-contract.md)。构建使用 `vendor` 内锁定的 `@voice-mode/core@0.1.0`；`lib/` 与源码分提交。
-- **线上运行态**：2026-12-23 18:21:14 重启 dsh.service 后加载 v0.7.59；`/voice-mode/config` 实测 `buildTag=cf0a564`、`streamingAsrModel=zh`（设置默认 zh，ASR 模型 zh 且 ready；线上 API 切 en 再切回 zh 已验证于 v0.7.57 时）。真实麦克风仍未验证。
-- **回滚锚点**：上一正式版本 `v0.7.58`，当前正式版本 `v0.7.59`。
+- **最新正式版**：`v0.7.60`（2026-12-24；发布提交/tag/npm 待发版后回填）。内容为兼容 dsh `0.3.0-rc.5`、`0.4.0-alpha.1`（`engines.dsh` 上界放宽至 `<0.5.0-0`，矩阵 13/37/34）；上一版 `v0.7.59`（2026-12-23）为修复 0.7.58 双语描述超 255 字符被 npm 截断（改为 229 字符；`description` 完整、36 关键词）；0.7.58 恢复搜索与分发入口（中英根/插件 README、npm 双语元数据/36 关键词、GitHub 双语简介、dsh-plugin.org 收录声明与分发审计、axios 1.22.0 安全更新）+ 精简文档与工程门禁。上一版 `v0.7.58`（发布提交 `565509b`，tag 指向 lib 提交 `990d64b`；npm `gitHead=990d64b`、GitHub Release 已生成）。
+- **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.4.0-alpha.1`（矩阵 13/37/34）；细节见 [兼容契约](../compat-contract.md)。构建使用 `vendor` 内锁定的 `@voice-mode/core@0.1.0`；`lib/` 与源码分提交。
+- **线上运行态**：2026-12-23 18:21:14 重启 dsh.service 后加载 v0.7.59；`/voice-mode/config` 实测 `buildTag=cf0a564`、`streamingAsrModel=zh`（设置默认 zh，ASR 模型 zh 且 ready；线上 API 切 en 再切回 zh 已验证于 v0.7.57 时）。v0.7.60 发布后未升级生产宿主（线上仍为 v0.7.59）。真实麦克风仍未验证。
+- **回滚锚点**：上一正式版本 `v0.7.59`，当前正式版本 `v0.7.60`。
 
 ## 开放风险
 

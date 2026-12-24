@@ -24,10 +24,10 @@
 
 ## Status
 
-- **Host & cross-platform compatibility**: anchors, dual host/client type checks and isolated runtime smoke verified for `dsh 0.1.1-rc.2` through `0.3.0-rc.4` (matrix 11/35/32); see the [compatibility contract](docs/compat-contract.md) for evidence and boundaries.
-- **Latest release**: `v0.7.59` (2026-12-23) restores search and distribution entry points: complete Chinese/English root and plugin READMEs, a 229-character bilingual npm description (0.7.58 exceeded npm's 255-character limit and truncated the Chinese half) with 36 keywords, bilingual GitHub description, the required dsh-plugin.org listing statement and a distribution audit; it also includes the English streaming-recognition fixes from v0.7.57. Install from [npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases) · history in [CHANGELOG](CHANGELOG.md).
+- **Host & cross-platform compatibility**: anchors, dual host/client type checks and isolated runtime smoke verified for `dsh 0.1.1-rc.2` through `0.4.0-alpha.1` (matrix 13/37/34); see the [compatibility contract](docs/compat-contract.md) for evidence and boundaries.
+- **Latest release**: `v0.7.60` (2026-12-24) adds compatibility with dsh `0.3.0-rc.5` and `0.4.0-alpha.1` and widens `engines.dsh` to `<0.5.0-0` (matrix 13/37/34); `v0.7.59` (2026-12-23) restores search and distribution entry points: complete Chinese/English root and plugin READMEs, a 229-character bilingual npm description (0.7.58 exceeded npm's 255-character limit and truncated the Chinese half) with 36 keywords, bilingual GitHub description, the required dsh-plugin.org listing statement and a distribution audit; it also includes the English streaming-recognition fixes from v0.7.57. Install from [npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases) · history in [CHANGELOG](CHANGELOG.md).
 - **Unreleased**: none; the next release accumulates in [`[Unreleased]`](CHANGELOG.md#unreleased).
-- **Verification boundary**: CI covers types, tests, committed build artifacts and fresh-install imports; it does not replace real-microphone acoustics or hardware acceptance. Declared range is `>=0.1.1-rc.2 <0.4.0-0`; unlisted versions are not promised.
+- **Verification boundary**: CI covers types, tests, committed build artifacts and fresh-install imports; it does not replace real-microphone acoustics or hardware acceptance. Declared range is `>=0.1.1-rc.2 <0.5.0-0`; unlisted versions are not promised.
 
 ---
 

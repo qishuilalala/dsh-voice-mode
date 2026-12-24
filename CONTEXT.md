@@ -25,7 +25,7 @@ DSH 语音双工插件：浏览器采集 16kHz 音频 → 宿主本地流式识�
 - **播放与让位**：`TtsQueue` 单句有重试预算与 epoch 打断；过时帧丢弃。朗读期短应答让位（`backchannelYield`）跳过当前句并短暂停帧，真说话则升级为 hardBreak；打断抢救（`bargeInSalvage`）把语音起点前的预录内容拼回新段。播放门分支不得 `return` 跳过末尾轮询（已回归守卫）。
 - **空闲**：朗读、模型回合运行只续期不刷新活动基准；`idleTimeoutMinutes` 默认 5 分钟；最后真实用户活动后 2 小时为软上限；隐藏标签页仍续期。
 - **安全**：`/voice-mode/*` 默认仅回环；状态/设置写入检查同源与来源；密钥只存宿主 `0600` 设置文件，接口仅返回布尔状态；错误只回稳定码，客户端走 `errorText()`；日志不得输出密钥。输入长度、限流、设置写入串行化与清理见 `src/security.ts` / `settings-store.ts` / `settings-http-scope.ts`。
-- **兼容**：`engines.dsh` 为 `>=0.1.1-rc.2 <0.4.0-0`；已验证范围与边界见 [兼容契约](docs/compat-contract.md)。0.1.7+ 用 `$DSH_HOME/voice-mode.settings.json` 覆盖层，旧版走 `ctx.settings.register`；不得把 `settingsScope` 列入 client inject。
+- **兼容**：`engines.dsh` 为 `>=0.1.1-rc.2 <0.5.0-0`；已验证范围与边界见 [兼容契约](docs/compat-contract.md)。0.1.7+ 用 `$DSH_HOME/voice-mode.settings.json` 覆盖层，旧版走 `ctx.settings.register`；不得把 `settingsScope` 列入 client inject。
 - **国际化**：用户可见文案只走 `strings.ts`（zh/en 键一一对应），由 `i18n.ts` 接宿主 locale；UI 文件禁止中文字面量（`strings-coverage.test.mjs` 守卫）。
 - **本地 TTS**：模型就绪以文件落盘为准；`int8/fp32` 分目录缓存；Kokoro 为原生依赖，Electron 下探测独立 Node（`DSHVM_NODE`），失败给出可操作提示并回退。见 ADR-0009/0011/0013。
 
