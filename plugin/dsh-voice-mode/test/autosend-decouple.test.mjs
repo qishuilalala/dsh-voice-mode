@@ -66,10 +66,12 @@ t('解耦负向锁：scheduleAutoSend 窗口内无任何 silenceMs / delay 计�
   assert.ok(!win.includes('silenceMs'), 'scheduleAutoSend 窗口内出现 silenceMs——计时仍与断句阈值耦合')
 })
 
-t('门控保持：到点发射仍检查 speech/holding/playing/autoSend', () => {
+t('Issue #93 门控：到点发射保留 holding/playing/autoSend，但不得因 eng.state=speech 丢弃', () => {
   const idx = clientSrc.indexOf('const scheduleAutoSend =')
   const win = clientSrc.slice(idx, idx + 900)
-  assert.ok(win.includes("eng.state === 'speech'"), '缺「用户仍在说」门')
+  // Issue #93：定稿已经发生；若噪声/回声让 engine 永久停在 speech，此检查会让
+  // 已定稿文本永不发送。新开口由 onState('speech')/onPartial 取消计时处理。
+  assert.ok(!win.includes("eng.state === 'speech'"), 'scheduleAutoSend 到点不得再因 eng.state=speech 丢弃')
   assert.ok(win.includes('eng.holding'), '缺 hold 门')
   assert.ok(win.includes('bus.ui.playing'), '缺播放门')
   assert.ok(win.includes("bootNow().autoSend === false"), '缺 autoSend 开关门')

@@ -25,7 +25,7 @@
 ## 当前状态
 
 - **宿主与跨平台兼容**：已对 `dsh 0.1.1-rc.2` 至 `0.4.0-alpha.1` 完成客户端注入锚点、宿主/浏览器双端类型检查与隔离运行态验证（矩阵 13/37/34）；完整版本证据、操作系统/架构/浏览器兼容表及未覆盖边界见[兼容契约](docs/compat-contract.md)。
-- **已发布版本**：`v0.7.60`（2026-12-24）兼容 dsh `0.3.0-rc.5`、`0.4.0-alpha.1` 并把 `engines.dsh` 上界放宽至 `<0.5.0-0`（矩阵 13/37/34）；`v0.7.59`（2026-12-23）恢复搜索与分发入口：完整中英根/插件 README、npm 中英双语描述（压缩到 229 字符，避免 0.7.58 在 npm 255 字符上限处截断中文）与 36 项关键词、GitHub 双语简介、dsh-plugin.org 必填收录声明与分发审计；并包含 v0.7.57 的英文流式识别修正。安装：[npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases) · 历史见 [CHANGELOG](CHANGELOG.md)。
+- **已发布版本**：`v0.7.61`（2026-12-24）修复 Issue #93：高底噪/回声下定稿不再因引擎停在 `speech` 而被丢弃自动发送；默认开启 `noiseSuppression` 采集端降噪（可关闭）、TTS 尾音回声窗延长至 900ms、`llmCorrect` 可单独配置 provider/模型/推理强度。`v0.7.60`（2026-12-24）兼容 dsh `0.3.0-rc.5`、`0.4.0-alpha.1` 并把 `engines.dsh` 上界放宽至 `<0.5.0-0`（矩阵 13/37/34）；`v0.7.59`（2026-12-23）恢复搜索与分发入口：完整中英根/插件 README、npm 中英双语描述（压缩到 229 字符，避免 0.7.58 在 npm 255 字符上限处截断中文）与 36 项关键词、GitHub 双语简介、dsh-plugin.org 必填收录声明与分发审计；并包含 v0.7.57 的英文流式识别修正。安装：[npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases) · 历史见 [CHANGELOG](CHANGELOG.md)。
 - **未发布改动**：暂无；下一版在 [`[Unreleased]`](CHANGELOG.md#unreleased) 累计。
 - **验证边界**：CI 检查覆盖类型、单测、构建产物一致性与全新安装加载，不等同真实麦克风声学或全平台硬件验收；包声明范围为 `>=0.1.1-rc.2 <0.5.0-0`，未列于兼容契约的版本不做兼容承诺。
 
@@ -149,6 +149,8 @@ flowchart LR
 | 状态条卡在「正在加载模型… x%」 | 首次使用需下载识别模型；中国大陆网络可在设置「高级 → 模型镜像」中选 `https://hf-mirror.com`，或在插件目录运行 `npm run prefetch` 预下载 |
 | 英文语音的实时字幕显示中文乱码 | 在设置「高级 → 流式识别语言」选择 `English`（未下载时首次英文识别自动下载约 71MB 英文模型；模型就绪后的下次识别生效）；定稿文本不受影响，仍由 SenseVoice 自动识别语言 |
 | 默认 Edge 朗读无声或提示暂不可用 | Edge 朗读依赖微软在线接口与外网连通；可在设置「朗读」页点击「测试朗读」查看具体原因，或一键切换到离线本地引擎 `VITS` / `Kokoro` 及已配密钥的在线预设 |
+| 环境底噪高或外放回声大时，一直显示「检测到语音」、定稿不自动发送 | 自动发送不再因引擎短暂停在 `speech` 丢弃已定稿文本（新开口取消后若新段空定稿也会恢复发送）；默认请求浏览器降噪（`noiseSuppression`，可在设置关闭）；TTS 播放结束后有 900ms 尾音回声窗。若外放出现自打断/回声，请关闭采集端降噪或改用耳机/手动打断 |
+| 开启 LLM 纠错后发送前等待较久 | 可在「设置 → 语音模式 → 高级」为 `llmCorrect` 单独设置 provider、模型与推理强度（与主对话模型无关；provider 与模型同时留空则沿用宿主默认模型），失败/超时仍回退原文 |
 | 桌面端（Electron）选择本地 Kokoro 提示需要 Node.js | Electron 内置 V8 限制了 `sherpa-onnx-node` 原生外部缓冲区，插件会自动调用系统 `PATH` 上的独立 `Node.js ≥ 18`（也可通过环境变量 `DSHVM_NODE` 指定路径）；未装独立 Node 时可改用 `Edge` 或本地 `VITS` |
 | 扬声器外放时容易误打断或打不断 | 默认 `detect` 会在检测不到浏览器回声消除时将朗读期切为长按打断；仍受外放音量影响时，可将「打断方式」设为 `manual`（空闲正常说话，朗读期按住麦克风或 `Ctrl` 打断），或佩戴耳机 |
 | 空闲 5 分钟后自动退出语音模式 | 可在「显示与交互 → 空闲超时」调大 `idleTimeoutMinutes`（正在朗读、AI 回复生成中均自动续期，不计为空闲） |

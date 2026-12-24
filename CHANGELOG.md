@@ -7,6 +7,20 @@
 
 ## [Unreleased]
 
+## [0.7.61] - 2026-12-24
+
+### 修复
+
+- **Issue #93：高底噪/回声时定稿不自动发送**：`scheduleAutoSend` 到点不再因 `eng.state === 'speech'` 丢弃已定稿文本（保留 holding、播放、autoSend 闸门）；`llmCorrect` 纠错完成回调同样移除 `speech` 守卫，保留草稿变更/周期令牌/在途提交复核，避免假 speech 与纠错 RTT 叠加导致消息滞留。
+- **自动发送取消后的恢复（Issue #93）**：新开口（`onState('speech')` 或任意 `onPartial`，含空 partial）取消计时并保留 pending 快照；新段以空定稿/短噪声弃段结束后（`onState('listening'|'wake')`）若草稿仍等于该快照，剥掉幽灵 partial 尾并恢复发送。若草稿已被改写成其它内容则放弃恢复，避免发错文本。
+- **TTS 尾音回声窗（Issue #93）**：`ECHO_TAIL_MS` 由 400ms 延长到 900ms，覆盖 issue 实测的回声尾音时段，降低尾音开新段并干扰自动发送/产生自聊的概率。代价是朗读结束后立即抢话可能被尾音窗截去首字，已列入真机复核。
+- **`llmCorrect` 独立模型（Issue #93）**：新增 `llmCorrectProvider`、`llmCorrectModel`、`llmCorrectReasoningEffort`（默认空 = 沿用宿主默认模型；provider/model 同时非空才启用），只影响语音纠错、不改主对话模型；`/correct` 透传给纠错调用，失败/超时/空结果仍回退原文。
+
+### 新增
+
+- **采集端噪声抑制默认开启（Issue #93）**：`noiseSuppression` 默认 `true`，进入语音模式时通过 `getUserMedia` 请求浏览器 `noiseSuppression`（issue 真机实测静音底噪由约 0.04 降到 0.004 级）；置 `false` 可恢复旧的采集线性回声路径。AGC 始终禁用。**本版反转了 L0 研究「默认禁用 NS」的取舍**：开启 NS 会改变 AEC 线性前提，外放/自研 AEC 环境若出现自打断或回声，请在设置里关闭；下次进入语音模式生效。
+- **Issue #93 回归测试**：真实 `client.tsx` 自动发送守卫与取消恢复（引擎停在 `speech`、llmCorrect RTT 内转 `speech`、空 partial、空定稿/短噪声弃段、holding 边界、正常累积不重发）；真实 `asr.ts` 的 `noiseSuppression` 默认/显式关闭与 AGC 仍禁用；四个新设置字段的 host/client/UI/产物接线守卫；以及 `ECHO_TAIL_MS=900` 的尾窗行为回归。
+
 ## [0.7.60] - 2026-12-24
 
 ### 兼容

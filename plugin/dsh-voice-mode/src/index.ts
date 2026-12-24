@@ -282,6 +282,12 @@ export interface VoiceSettingsValue {
    *  「只改错别字/同音字/标点，保持原意」的纠错（复用宿主已配置模型，不引入新凭据）；
    *  失败/无模型/空结果一律回退原文。默认关 = 未申报的 I10 豁免+每条多一次 RTT/token。 */
   llmCorrect: boolean
+  /** Issue #93：纠错独立模型；provider/model 同时非空才启用，空 = 沿用宿主默认模型。 */
+  llmCorrectProvider: string
+  llmCorrectModel: string
+  llmCorrectReasoningEffort: string
+  /** Issue #93：采集端噪声抑制（默认 true；置 false 恢复 AEC 线性路径；下次进入语音模式生效）。 */
+  noiseSuppression: boolean
   /** E1 在线预设 id（'' = 手动沿用 Config 文件；已知 id 见 tts-openai.ts OPENAI_PRESETS；用户覆盖层专属，无 Config 基线）。 */
   openaiPreset: string
   /** 在线 TTS 端点覆盖（空 = 用预设/配置文件）。设置卡片可直接填，不必改 profile YAML。 */
@@ -337,6 +343,11 @@ const VOICE_SETTINGS_DEFAULTS: VoiceSettingsValue = {
   bargeInSalvage: true,
   // Issue #15 批 4：LLM 纠错默认关（默认开=未申报的 I10 豁免+每条多一次 RTT/token）。
   llmCorrect: false,
+  // Issue #93：纠错独立模型（空 = 沿用默认模型）；采集端降噪默认开（可关以恢复 AEC 线性路径）。
+  llmCorrectProvider: '',
+  llmCorrectModel: '',
+  llmCorrectReasoningEffort: '',
+  noiseSuppression: true,
   // E1：在线预设默认空 = 手动（沿用 Config 文件值，零行为变化）。
   openaiPreset: '',
   openaiBaseUrl: '',
@@ -385,6 +396,10 @@ const DESC = {
   backchannelYield: en.descBackchannelYield,
   bargeInSalvage: en.descBargeInSalvage,
   llmCorrect: en.descLlmCorrect,
+  llmCorrectProvider: en.descLlmCorrectProvider,
+  llmCorrectModel: en.descLlmCorrectModel,
+  llmCorrectReasoningEffort: en.descLlmCorrectReasoningEffort,
+  noiseSuppression: en.descNoiseSuppression,
   openaiPreset: en.descOpenaiPreset,
   openaiBaseUrl: en.descOpenaiBaseUrl,
   openaiModel: en.descOpenaiModel,
@@ -511,6 +526,14 @@ export function createVoiceSettingsSchema(defs?: Partial<VoiceSettingsValue>): z
       .description(
         DESC.llmCorrect,
       ),
+    // Issue #93：纠错独立模型（空 = 沿用宿主默认模型）与采集端降噪（默认开，可关）。
+    llmCorrectProvider: z.string().default(d.llmCorrectProvider).description(DESC.llmCorrectProvider),
+    llmCorrectModel: z.string().default(d.llmCorrectModel).description(DESC.llmCorrectModel),
+    llmCorrectReasoningEffort: z
+      .string()
+      .default(d.llmCorrectReasoningEffort)
+      .description(DESC.llmCorrectReasoningEffort),
+    noiseSuppression: z.boolean().default(d.noiseSuppression).description(DESC.noiseSuppression),
     // E1：在线预设 id（'' = 手动沿用 Config 文件；已知 id 见 tts-openai.ts OPENAI_PRESETS）。
     openaiPreset: z
       .string()
@@ -623,6 +646,12 @@ export interface Config {
   bargeInSalvage: boolean
   /** Issue #15 批 4：LLM 纠错（默认 false = 关；透传 client.tsx 发送前纠错预步）。 */
   llmCorrect: boolean
+  /** Issue #93：llmCorrect 专用模型与可选推理强度（空 = 沿用宿主默认模型）。 */
+  llmCorrectProvider: string
+  llmCorrectModel: string
+  llmCorrectReasoningEffort: string
+  /** Issue #93：采集端噪声抑制（默认 true；透传 client.tsx getUserMedia）。 */
+  noiseSuppression: boolean
   /** 批 G：让位窗口时长（ms，500-3000，默认 1500）。 */
   yieldMs: number
 }
@@ -740,6 +769,11 @@ export const Config: z<Config> = z.object({
   backchannelYield: z.boolean().default(true),
   // Issue #15 批 4：LLM 纠错默认关。
   llmCorrect: z.boolean().default(false),
+  // Issue #93：LLM 纠错独立模型（空 = 沿用宿主默认模型）与采集端降噪（默认开，可关）。
+  llmCorrectProvider: z.string().default(''),
+  llmCorrectModel: z.string().default(''),
+  llmCorrectReasoningEffort: z.string().default(''),
+  noiseSuppression: z.boolean().default(true),
   // Issue #15 批 1 / ADR-0012：打断语音抢救（默认 true，I10 有意豁免）。
   bargeInSalvage: z.boolean().default(true),
   // I3 + M7（zod 界）：500-3000ms，与 settings schema 一致。
@@ -761,6 +795,7 @@ function voiceSettingsFromConfig(config: Config): VoiceSettingsValue {
     idleTimeoutMinutes, modelHost, autoSend, autoResume, mode, readAloud, showCaptions, showStatusBar, bargeInMode,
     echoGateDb, shortcut, composerShortcut, spokenFormat, streamingAsrModel, senseVoice, wakeWord, toolBeep,
     senseITN, captionFontSize, captionMaxWidth, backchannelYield, yieldMs, bargeInSalvage, llmCorrect,
+    llmCorrectProvider, llmCorrectModel, llmCorrectReasoningEffort, noiseSuppression,
     asrReplacements,
   } = config
   return {
@@ -768,6 +803,7 @@ function voiceSettingsFromConfig(config: Config): VoiceSettingsValue {
     idleTimeoutMinutes, modelHost, autoSend, autoResume, mode, readAloud, showCaptions, showStatusBar, bargeInMode,
     echoGateDb, shortcut, composerShortcut, spokenFormat, streamingAsrModel, senseVoice, wakeWord, toolBeep,
     senseITN, captionFontSize, captionMaxWidth, backchannelYield, yieldMs, bargeInSalvage, llmCorrect,
+    llmCorrectProvider, llmCorrectModel, llmCorrectReasoningEffort, noiseSuppression,
     asrReplacements,
     // E1：预设无 Config 基线（用户覆盖层专属），默认空 = 手动。
     openaiPreset: '',
@@ -1635,6 +1671,7 @@ export function apply(ctx: Context, config: Config): void {
             backchannelYield: vset.backchannelYield,
             bargeInSalvage: vset.bargeInSalvage,
             llmCorrect: vset.llmCorrect,
+            noiseSuppression: vset.noiseSuppression,
             yieldMs: vset.yieldMs,
             senseITN: vset.senseITN,
             cacheDir: config.cacheDir,
@@ -1790,7 +1827,11 @@ export function apply(ctx: Context, config: Config): void {
           }
           // .catch 恒 200 回原文（审查 B1）：correctText 理论上已全捕获，但路由层绝不
           // 让异常逃逸成未处理 rejection + HTTP 永不响应（客户端会白等 12s 超时）。
-          void correctText(ctx, trimmed, lang)
+          void correctText(ctx, trimmed, lang, {
+            provider: vset.llmCorrectProvider,
+            model: vset.llmCorrectModel,
+            reasoningEffort: vset.llmCorrectReasoningEffort,
+          })
             .then((corrected) => {
               respondJson(res, 200, { text: corrected })
             })

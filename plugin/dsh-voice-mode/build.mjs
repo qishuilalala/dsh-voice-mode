@@ -304,6 +304,10 @@ export interface VoiceSettingsValue {
   bargeInSalvage: boolean
   asrReplacements: AsrReplacement[]
   llmCorrect: boolean
+  llmCorrectProvider: string
+  llmCorrectModel: string
+  llmCorrectReasoningEffort: string
+  noiseSuppression: boolean
   openaiPreset: string
   openaiBaseUrl: string
   openaiModel: string
@@ -353,6 +357,10 @@ export interface Config {
   backchannelYield: boolean
   bargeInSalvage: boolean
   llmCorrect: boolean
+  llmCorrectProvider: string
+  llmCorrectModel: string
+  llmCorrectReasoningEffort: string
+  noiseSuppression: boolean
   yieldMs: number
 }
 

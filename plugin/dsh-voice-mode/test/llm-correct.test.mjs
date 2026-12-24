@@ -109,6 +109,73 @@ await t('回退⑤：空输入直返（不发请求）', async () => {
   assert.equal(called, false, '空输入不应发 LLM 请求')
 })
 
+// --------------------------------------------------------------------------
+// Issue #93：llmCorrect 可单独指定 provider/model/可选 reasoningEffort。
+// 独立模型不依赖主对话默认模型；两者都为空时沿用默认模型以保持旧行为。
+// --------------------------------------------------------------------------
+const captureCtx = ({ defaultSelection, calls, chunks = [{ type: 'text-delta', index: 0, text: '改好的文本' }] } = {}) => ({
+  get: (name) => {
+    if (name === 'llm') return { stream: (opts) => { calls.push(opts); return streamOf(chunks) } }
+    if (name === 'agentDefaultModel') return { currentSelection: () => defaultSelection }
+    return undefined
+  },
+})
+
+await t('Issue #93：显式 provider/model/reasoningEffort 覆盖宿主默认模型', async () => {
+  const calls = []
+  const ctx = captureCtx({
+    defaultSelection: { provider: 'slow-default', model: 'slow-model' },
+    calls,
+    chunks: [{ type: 'text-delta', index: 0, text: '改好的文本' }],
+  })
+  await correctText(ctx, '改好得文本', 'zh', { provider: 'fast-provider', model: 'fast-model', reasoningEffort: 'low' })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].provider, 'fast-provider')
+  assert.equal(calls[0].model, 'fast-model')
+  assert.equal(calls[0].reasoningEffort, 'low')
+})
+
+await t('Issue #93：指定独立模型时即使没有默认模型选择也能纠错', async () => {
+  const calls = []
+  const ctx = captureCtx({ defaultSelection: undefined, calls })
+  const out = await correctText(ctx, '改好得文本', 'zh', { provider: 'fast-provider', model: 'fast-model' })
+  assert.equal(out, '改好的文本')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].provider, 'fast-provider')
+  assert.equal(calls[0].model, 'fast-model')
+  assert.equal('reasoningEffort' in calls[0], false, '未设置 effort 时不得向 stream 传 undefined 字段')
+})
+
+await t('Issue #93：只设置 reasoningEffort 时沿用默认 provider/model 并传递 effort', async () => {
+  const calls = []
+  const ctx = captureCtx({
+    defaultSelection: { provider: 'default-p', model: 'default-m' },
+    calls,
+  })
+  await correctText(ctx, '改好得文本', 'zh', { reasoningEffort: 'low' })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].provider, 'default-p')
+  assert.equal(calls[0].model, 'default-m')
+  assert.equal(calls[0].reasoningEffort, 'low')
+})
+
+await t('Issue #93：只填 provider 不填 model 时回退默认模型；空串/空白按未设置处理', async () => {
+  const calls = []
+  const ctx = captureCtx({ defaultSelection: { provider: 'default-p', model: 'default-m' }, calls })
+  await correctText(ctx, '改好得文本', 'zh', { provider: 'only-provider' })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].provider, 'default-p')
+  assert.equal(calls[0].model, 'default-m')
+  assert.equal('reasoningEffort' in calls[0], false)
+
+  calls.length = 0
+  await correctText(ctx, '改好得文本', 'zh', { provider: '  ', model: '  ', reasoningEffort: '  ' })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].provider, 'default-p')
+  assert.equal(calls[0].model, 'default-m')
+  assert.equal('reasoningEffort' in calls[0], false)
+})
+
 await t('M-3：带寒暄前缀的说明头（英文侧）→ 回退原文（元叙述不得进入用户消息）', async () => {
   // 弱模型在说明头前加一句客套（"OK, ""Sure,"）即越过前言护栏的 ^ 锚，元叙述原样
   // 进入用户消息（autoSend 默认开会直接发出去）。长度护栏兜不住——见前置断言。

@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "5a8b92c";
+globalThis.__DSHVM_BUILD_TAG__ = "8b842c0";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -1598,11 +1598,11 @@ function createAsrEngine(config, sessionId) {
       audio: {
         channelCount: 1,
         echoCancellation: true,
-        // L0（研究核实）：AGC/NS 是时变非线性，放在 AEC 前破坏线性回声路径假设——
-        // WebRTC GainController2 与 Speex 均把增益放 AEC 之后。禁用后原生 AEC 与
-        // 自研 AEC 的输入才线性，回声消得净；AGC 放大近端语音由「残差地板门控」
-        // 的归一化语义替代，不需要采集端增益。
-        noiseSuppression: false,
+        // Issue #93：NS 默认开启（真机高底噪环境实测把静音 RMS 从 0.04 降到 0.004 级；
+        // 固定门限已足够稳）。L0 研究曾因 AEC 输入非线性而默认禁用 NS；本版按 issue
+        // 实测反转默认，并保留 noiseSuppression=false 作为外放/自研 AEC 环境的逃生口。
+        // AGC 始终禁用（放大近端语音由残差地板门控的归一化语义替代）。
+        noiseSuppression: config.noiseSuppression !== false,
         autoGainControl: false
       }
     });
@@ -2554,7 +2554,11 @@ var zh = {
   // Issue #15 批 1 / ADR-0012：打断语音抢救。
   descBargeInSalvage: "AI \u6717\u8BFB\u65F6\u4F60\u5F00\u53E3\u6253\u65AD\uFF1A\u81EA\u52A8\u4FDD\u7559\u4ECE\u5F00\u53E3\u5230\u6253\u65AD\u751F\u6548\u4E4B\u95F4\u4F60\u8BF4\u7684\u8BDD\uFF0C\u5E76\u5165\u8BC6\u522B\u7EE7\u7EED\u53D1\u9001\uFF08\u4FEE\u300C\u6253\u65AD\u5403\u53E5\u300D\uFF1B\u5173 = \u4E22\u5F03\u6253\u65AD\u524D\u8BED\u97F3\u2014\u2014\u4EC5\u5916\u653E\u4E14\u65E0\u56DE\u58F0\u6D88\u9664\u7684\u73AF\u5883\u5EFA\u8BAE\u5173\uFF09",
   descAsrReplacements: '\u7528\u6237\u7EA0\u9519\u8BCD\u8868\uFF08JSON \u6570\u7EC4 [{from:["\u542C\u9519\u5199\u6CD5"],to:"\u60F3\u8981\u5199\u6CD5"}]\uFF0C\u8F6C\u5199\u540E\u7EDF\u4E00\u6539\u5199\uFF1B\u8BBE\u7F6E\u5361\u7247\u53EF\u89C6\u5316\u589E\u5220\u4E0E\u5BFC\u5165\u5BFC\u51FA\uFF0C\u89C4\u5219\u540E\u65B9\u6570\u5B57\u4E3A\u300C\u672C\u6B21\u751F\u6548\u4EE5\u6765\u300D\u547D\u4E2D\u6B21\u6570\uFF09',
-  descLlmCorrect: "\u53D1\u9001\u524D\u7528\u5927\u6A21\u578B\u5BF9\u6574\u6761\u8BED\u97F3\u6587\u672C\u505A\u4E00\u6B21\u7EA0\u9519\uFF08\u53EA\u6539\u9519\u522B\u5B57/\u540C\u97F3\u5B57/\u6807\u70B9\uFF0C\u4FDD\u6301\u539F\u610F\uFF1B\u9700\u5BBF\u4E3B\u5DF2\u914D\u7F6E\u9ED8\u8BA4\u6A21\u578B\uFF0C\u672A\u914D\u7F6E\u5219\u81EA\u52A8\u7528\u539F\u6587\uFF09\u3002\u5F00 = \u6BCF\u6761\u6D88\u606F\u591A\u4E00\u6B21\u7EA0\u9519\u7B49\u5F85\uFF1A\u901A\u5E38 1 \u79D2\u5185\uFF0C\u6700\u957F\u7EA6 10 \u79D2\uFF1B\u6BCF\u5206\u949F\u6700\u591A 10 \u6B21\uFF0C\u8BED\u97F3\u6A21\u5F0F\u5173\u95ED\u6216\u89E6\u53D1\u9650\u6D41\u65F6\u6309\u539F\u6587\u53D1\u9001\u3002\u7EA0\u9519\u5931\u8D25\u6216\u8F93\u51FA\u5F02\u5E38\u540C\u6837\u81EA\u52A8\u7528\u539F\u6587",
+  descLlmCorrect: "\u53D1\u9001\u524D\u7528\u5927\u6A21\u578B\u5BF9\u6574\u6761\u8BED\u97F3\u6587\u672C\u505A\u4E00\u6B21\u7EA0\u9519\uFF08\u53EA\u6539\u9519\u522B\u5B57/\u540C\u97F3\u5B57/\u6807\u70B9\uFF0C\u4FDD\u6301\u539F\u610F\uFF1B\u9ED8\u8BA4\u4F7F\u7528\u5BBF\u4E3B\u4E3B\u6A21\u578B\uFF0C\u4E5F\u53EF\u5728\u4E0B\u65B9\u5355\u72EC\u6307\u5B9A\u6A21\u578B\uFF1B\u5747\u4E0D\u53EF\u7528\u5219\u81EA\u52A8\u7528\u539F\u6587\uFF09\u3002\u5F00 = \u6BCF\u6761\u6D88\u606F\u591A\u4E00\u6B21\u7EA0\u9519\u7B49\u5F85\uFF1A\u901A\u5E38 1 \u79D2\u5185\uFF0C\u6700\u957F\u7EA6 10 \u79D2\uFF1B\u6BCF\u5206\u949F\u6700\u591A 10 \u6B21\uFF0C\u8BED\u97F3\u6A21\u5F0F\u5173\u95ED\u6216\u89E6\u53D1\u9650\u6D41\u65F6\u6309\u539F\u6587\u53D1\u9001\u3002\u7EA0\u9519\u5931\u8D25\u6216\u8F93\u51FA\u5F02\u5E38\u540C\u6837\u81EA\u52A8\u7528\u539F\u6587",
+  descLlmCorrectProvider: "llmCorrect \u4E13\u7528 provider\uFF08\u4E0E model \u540C\u65F6\u586B\u5199\u624D\u751F\u6548\uFF1B\u90FD\u7559\u7A7A\u5219\u6CBF\u7528\u5BBF\u4E3B\u9ED8\u8BA4\u6A21\u578B\uFF09\u3002\u53EA\u5F71\u54CD\u8BED\u97F3\u7EA0\u9519\uFF0C\u4E0D\u6539\u4E3B\u5BF9\u8BDD\u6A21\u578B",
+  descLlmCorrectModel: "llmCorrect \u4E13\u7528\u6A21\u578B id\uFF08\u4E0E provider \u540C\u65F6\u586B\u5199\u624D\u751F\u6548\uFF1B\u53EF\u586B\u8F7B\u91CF\u5FEB\u901F\u6A21\u578B\u4EE5\u7F29\u77ED\u53D1\u9001\u524D\u7B49\u5F85\uFF09",
+  descLlmCorrectReasoningEffort: "\u7EA0\u9519\u4E13\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08provider \u5B9A\u4E49\uFF0C\u5982 low/medium/high/max\uFF1B\u7559\u7A7A\u7528\u6A21\u578B\u9ED8\u8BA4\uFF1B\u5355\u72EC\u586B\u5199\u4E5F\u4F1A\u7528\u4E8E\u7EA0\u9519\uFF09",
+  descNoiseSuppression: "\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u65F6\u5411\u6D4F\u89C8\u5668\u8BF7\u6C42\u566A\u58F0\u6291\u5236\uFF08\u9ED8\u8BA4\u5F00\u542F\uFF1B\u9AD8\u5E95\u566A\u73AF\u5883\u5B9E\u6D4B\u53EF\u628A\u5E95\u566A\u964D\u4F4E\u4E00\u4E2A\u6570\u91CF\u7EA7\uFF09\u3002\u5F00\u542F\u4F1A\u6539\u53D8\u91C7\u96C6\u94FE\u8DEF\u7EBF\u6027\u56DE\u58F0\u8DEF\u5F84\uFF1B\u5916\u653E/\u81EA\u7814 AEC \u73AF\u5883\u5982\u51FA\u73B0\u81EA\u6253\u65AD\u6216\u56DE\u58F0\u95EE\u9898\u8BF7\u5173\u95ED\u3002\u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u751F\u6548",
   descYieldMs: "\u8BA9\u4F4D\u8BED\u4E49\u89E6\u53D1\u540E\u7B49\u5F85\u65F6\u957F\uFF08\u6BEB\u79D2\uFF0C500-3000\uFF0C\u9ED8\u8BA4 1500\uFF1B\u7A97\u53E3\u5185\u7528\u6237\u771F\u8981\u8BF4\u5219\u539F hardBreak \u63A5\u7BA1\uFF0C\u7A97\u53E3\u5230\u70B9\u81EA\u52A8\u6062\u590D\u64AD\u653E\uFF09\u3002\u4EC5\u300C\u6309\u4F4F\u8BF4\u8BDD\u300D\u6A21\u5F0F\u64AD\u653E\u671F\u53EF\u89E6\u53D1",
   descMode: "\u4EA4\u4E92\u6A21\u5F0F\uFF08toggle \u6301\u7EED\u8046\u542C+\u9759\u97F3\u65AD\u53E5 / hold \u6309\u4F4F\u8BF4\u8BDD / once \u8BF4\u5B8C\u4E00\u6BB5\u3001\u7B49\u56DE\u590D\u6717\u8BFB\u5B8C\u518D\u81EA\u52A8\u9000\u51FA\uFF09",
   modeToggle: "\u6301\u7EED\u8046\u542C",
@@ -2573,7 +2577,7 @@ var zh = {
   descWakeWord: "\u5524\u9192\u8BCD\uFF08\u9ED8\u8BA4\u5173\uFF1B\u5982\u300C\u4F60\u597D\u5C0FD\u300D\uFF09\uFF1A\u8BF4\u51FA\u8BCD\u5934\u624D\u8FDB\u5165\u8BC6\u522B\uFF0C\u907F\u514D\u8BEF\u89E6\u3002\u53EF\u4E0E\u547D\u4EE4\u8FDE\u8BF4\uFF08\u300C\u4F60\u597D\u5C0FD\uFF0C\u5E2E\u6211\u67E5\u5929\u6C14\u300D\u2014\u2014\u8BCD\u5934\u4F1A\u81EA\u52A8\u5265\u6389\u3001\u4E0D\u8FDB\u6D88\u606F\uFF09\uFF1B\u6BCF\u53E5\u65AD\u53E5\u6216\u6253\u65AD\u540E\u9700\u91CD\u8BF4\uFF1B\u4EC5\u6301\u7EED\u8046\u542C/\u8BF4\u5B8C\u5C31\u5173\u6A21\u5F0F\u751F\u6548\uFF08\u6309\u4F4F\u8BF4\u8BDD hold \u6A21\u5F0F\u4E0B\u4E0D\u751F\u6548\uFF1Bmanual \u624B\u52A8\u6253\u65AD\u6216 detect \u56DE\u843D manual \u65F6\uFF0C\u7A7A\u95F2\u671F\u5524\u9192\u8BCD\u7167\u5E38\u751F\u6548\uFF0C\u6717\u8BFB\u671F\u6309\u4F4F\u9EA6\u514B\u98CE/Ctrl \u6253\u65AD\uFF09\u3002\u5339\u914D\u5E26\u5BB9\u9519\uFF08\u540C\u97F3\u5B57 / \u524D\u5BFC\u8BED\u6C14\u8BCD\uFF09\uFF0C\u5EFA\u8BAE 3-4 \u5B57\uFF1B\u975E\u4E13\u7528 KWS \u5F15\u64CE\uFF0C\u5608\u6742\u73AF\u5883\u53EF\u80FD\u5EF6\u8FDF\u6216\u8BEF\u6FC0\u6D3B",
   wakePlaceholder: "\u5982\uFF1A\u4F60\u597D\u5C0FD",
   settingsCardDesc: "\u672C\u5730\u8BC6\u522B\u3001\u9010\u53E5\u6717\u8BFB\u3001\u5F00\u53E3\u5373\u53EF\u6253\u65AD\uFF1B\u56DB\u6BB5\u8BBE\u7F6E\uFF0C\u6539\u5B8C\u81EA\u52A8\u4FDD\u5B58\u3002",
-  settingsEffectiveNote: "\u751F\u6548\u65F6\u673A\u5206\u56DB\u6863\uFF1A\u2460 \u5373\u65F6\u2014\u2014\u6717\u8BFB\u5F15\u64CE / \u97F3\u8272 / \u8BED\u901F / Kokoro \u6A21\u578B\u7CBE\u5EA6\uFF08\u5DF2\u7F13\u5B58\u5219\u5373\u65F6\uFF0C\u5426\u5219\u4E0B\u6B21\u4E0B\u8F7D\uFF09/ \u53E3\u8BED\u5316\u63D0\u793A\u8BCD\uFF08\u5BF9\u540E\u7EED\u56DE\u590D\u751F\u6548\uFF09/ \u6717\u8BFB\u56DE\u590D / \u72B6\u6001\u6761 / \u5B57\u5E55\u6D6E\u5C42 / \u4EA4\u4E92\u6A21\u5F0F / \u81EA\u52A8\u53D1\u9001 / \u5FEB\u6377\u952E / \u6A21\u578B\u955C\u50CF\uFF08\u4E0B\u6B21\u4E0B\u8F7D\u5C1D\u8BD5\u5373\u751F\u6548\uFF09\uFF1B\u2461 \u4E0B\u6B21\u8BC6\u522B\u65F6\u2014\u2014\u6D41\u5F0F\u8BC6\u522B\u8BED\u8A00 / \u5B9A\u7A3F\u91CD\u8BD1\uFF08SenseVoice\uFF09/ \u9006\u6587\u672C\u5F52\u4E00\u5316\uFF1B\u2462 \u4E0B\u4E00\u6BB5\u8BDD\u2014\u2014\u9759\u97F3\u5224\u5B9A\u65F6\u957F\uFF08\u65AD\u53E5\u7AEF\u70B9\uFF1B\u53D1\u9001\u7B49\u5F85\u56FA\u5B9A 1.2 \u79D2\u4E0D\u53D7\u5F71\u54CD\uFF09\uFF1B\u2463 \u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u2014\u2014\u6253\u65AD\u7075\u654F\u5EA6 / \u6253\u65AD\u65B9\u5F0F / \u56DE\u58F0\u95E8\u63A7 / \u81EA\u52A8\u6062\u590D / \u5524\u9192\u8BCD / \u5DE5\u5177\u63D0\u793A\u97F3 / \u5B57\u5E55\u5B57\u53F7 / \u5B57\u5E55\u5BBD\u5EA6 / \u77ED\u5E94\u7B54\u8BA9\u4F4D / \u8BA9\u4F4D\u7A97\u53E3 / \u6253\u65AD\u8BED\u97F3\u62A2\u6551 / LLM \u7EA0\u9519 / \u7A7A\u95F2\u65F6\u957F\u3002\u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u624D\u751F\u6548\u7684\u9879\u4F1A\u5217\u5728\u5361\u7247\u9876\u90E8\uFF08\u542B\u5F53\u524D\u751F\u6548\u503C\uFF09\u3002",
+  settingsEffectiveNote: "\u751F\u6548\u65F6\u673A\u5206\u56DB\u6863\uFF1A\u2460 \u5373\u65F6\u2014\u2014\u6717\u8BFB\u5F15\u64CE / \u97F3\u8272 / \u8BED\u901F / Kokoro \u6A21\u578B\u7CBE\u5EA6\uFF08\u5DF2\u7F13\u5B58\u5219\u5373\u65F6\uFF0C\u5426\u5219\u4E0B\u6B21\u4E0B\u8F7D\uFF09/ \u53E3\u8BED\u5316\u63D0\u793A\u8BCD\uFF08\u5BF9\u540E\u7EED\u56DE\u590D\u751F\u6548\uFF09/ \u6717\u8BFB\u56DE\u590D / \u72B6\u6001\u6761 / \u5B57\u5E55\u6D6E\u5C42 / \u4EA4\u4E92\u6A21\u5F0F / \u81EA\u52A8\u53D1\u9001 / \u5FEB\u6377\u952E / \u6A21\u578B\u955C\u50CF\uFF08\u4E0B\u6B21\u4E0B\u8F7D\u5C1D\u8BD5\u5373\u751F\u6548\uFF09/ \u7EA0\u9519\u4E13\u7528\u6A21\u578B\uFF08provider / \u6A21\u578B / \u63A8\u7406\u5F3A\u5EA6\uFF09\uFF1B\u2461 \u4E0B\u6B21\u8BC6\u522B\u65F6\u2014\u2014\u6D41\u5F0F\u8BC6\u522B\u8BED\u8A00 / \u5B9A\u7A3F\u91CD\u8BD1\uFF08SenseVoice\uFF09/ \u9006\u6587\u672C\u5F52\u4E00\u5316\uFF1B\u2462 \u4E0B\u4E00\u6BB5\u8BDD\u2014\u2014\u9759\u97F3\u5224\u5B9A\u65F6\u957F\uFF08\u65AD\u53E5\u7AEF\u70B9\uFF1B\u53D1\u9001\u7B49\u5F85\u56FA\u5B9A 1.2 \u79D2\u4E0D\u53D7\u5F71\u54CD\uFF09\uFF1B\u2463 \u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u2014\u2014\u6253\u65AD\u7075\u654F\u5EA6 / \u6253\u65AD\u65B9\u5F0F / \u56DE\u58F0\u95E8\u63A7 / \u81EA\u52A8\u6062\u590D / \u5524\u9192\u8BCD / \u5DE5\u5177\u63D0\u793A\u97F3 / \u5B57\u5E55\u5B57\u53F7 / \u5B57\u5E55\u5BBD\u5EA6 / \u77ED\u5E94\u7B54\u8BA9\u4F4D / \u8BA9\u4F4D\u7A97\u53E3 / \u6253\u65AD\u8BED\u97F3\u62A2\u6551 / LLM \u7EA0\u9519 / \u91C7\u96C6\u7AEF\u964D\u566A / \u7A7A\u95F2\u65F6\u957F\u3002\u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u624D\u751F\u6548\u7684\u9879\u4F1A\u5217\u5728\u5361\u7247\u9876\u90E8\uFF08\u542B\u5F53\u524D\u751F\u6548\u503C\uFF09\u3002",
   effectivePending: "\u6709 {count} \u9879\u4FEE\u6539\u5C06\u5728\u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u65F6\u751F\u6548\uFF1A{items}",
   valueOn: "\u5F00",
   valueOff: "\u5173",
@@ -2640,6 +2644,13 @@ var zh = {
   // Issue #15 批 1 / ADR-0012：打断语音抢救（行标题键）。
   bargeInSalvageLabel: "\u6253\u65AD\u8BED\u97F3\u62A2\u6551",
   llmCorrectLabel: "LLM \u7EA0\u9519",
+  llmCorrectProviderLabel: "\u7EA0\u9519\u6A21\u578B Provider",
+  llmCorrectModelLabel: "\u7EA0\u9519\u6A21\u578B",
+  llmCorrectReasoningEffortLabel: "\u7EA0\u9519\u63A8\u7406\u5F3A\u5EA6",
+  noiseSuppressionLabel: "\u91C7\u96C6\u7AEF\u964D\u566A",
+  llmCorrectProviderPlaceholder: "\u4F8B\u5982 provider \u540D\u79F0\uFF08\u7559\u7A7A\u7528\u9ED8\u8BA4\uFF09",
+  llmCorrectModelPlaceholder: "\u4F8B\u5982 \u6A21\u578B id\uFF08\u7559\u7A7A\u7528\u9ED8\u8BA4\uFF09",
+  llmCorrectReasoningEffortPlaceholder: "\u4F8B\u5982 low / high / max\uFF08\u7559\u7A7A\u7528\u9ED8\u8BA4\uFF09",
   // 让位窗口（行标题键）。
   yieldMsLabel: "\u8BA9\u4F4D\u7A97\u53E3",
   // 批 G 任务 2：空闲预警 + 退出提示文案。
@@ -2996,7 +3007,11 @@ var en = {
   // Issue #15 batch 1 / ADR-0012: barge-in speech salvage.
   descBargeInSalvage: "When you speak to interrupt while the agent is reading aloud, keep what you said from speech onset to break confirmation and merge it into recognition (fixes swallowed break-in speech; off = discard pre-break audio; recommended off only on speakers without echo cancellation)",
   descAsrReplacements: 'User correction wordlist (JSON array [{from:["misheard"],to:"wanted"}], rewritten after transcription; add/remove and import/export in the settings card. The number after each rule is its hit count since the last apply)',
-  descLlmCorrect: "Before sending, run one LLM pass over the whole transcribed text (typos/homophones/punctuation only, meaning preserved; requires a default model configured in the host \u2014 otherwise the original text is sent as-is). On = one extra correction round trip per message: usually under 1 second, at most ~10 seconds; at most 10 times per minute \u2014 when voice mode is off or the limit is hit, the original text is sent. Failed or abnormal output also falls back to the original text",
+  descLlmCorrect: "Before sending, run one LLM pass over the whole transcribed text (typos/homophones/punctuation only, meaning preserved; uses the host default model unless a dedicated correction model is set below \u2014 otherwise the original text is sent as-is). On = one extra correction round trip per message: usually under 1 second, at most ~10 seconds; at most 10 times per minute \u2014 when voice mode is off or the limit is hit, the original text is sent. Failed or abnormal output also falls back to the original text",
+  descLlmCorrectProvider: "Provider dedicated to llmCorrect (used only when both provider and model are filled; leave both empty to use the host default model). Does not change the main conversation model",
+  descLlmCorrectModel: "Model id dedicated to llmCorrect (used only with a provider; a fast lightweight model shortens the pre-send wait)",
+  descLlmCorrectReasoningEffort: "Optional reasoning effort for correction (provider-defined, e.g. low/medium/high/max; empty uses the model default; also applies when set alone)",
+  descNoiseSuppression: "Request browser noise suppression (getUserMedia noiseSuppression) when entering voice mode (on by default; real-device data shows an order-of-magnitude lower noise floor). It changes the capture chain linear echo path; turn it off if you use speakers or custom AEC and see self-interrupts/echo. Applies on the next voice-mode entry",
   descYieldMs: "How long (ms) to drop frames after a yield trigger (500-3000, default 1500; within the window the existing hardBreak takes over if the user really wants to speak; auto-resume after the window expires). Hold-to-talk mode only, during playback",
   descMode: "Interaction mode (toggle: continuous listen + auto-send / hold: press to talk / once: one utterance, then exit after the reply is read aloud)",
   modeToggle: "Continuous listening",
@@ -3015,7 +3030,7 @@ var en = {
   descWakeWord: 'Wake word (default off; e.g. "Hey D"): recognition starts only after you say it, to avoid accidental triggers. You may say it together with your command ("Hey D, check the weather" \u2014 the wake word is stripped and never sent); it must be repeated after each utterance split or barge-in; inactive in hold-to-talk mode (in manual barge-in or when detect falls back to manual, the wake word still works when idle while playback requires holding mic/Ctrl to interrupt). Fault-tolerant matching (homophones / leading fillers); 3-4 characters recommended; not a dedicated KWS engine \u2014 noisy environments may delay or falsely trigger',
   wakePlaceholder: "e.g. Hey D",
   settingsCardDesc: "Local recognition, sentence-by-sentence read-aloud, and barge-in; four settings sections, saved automatically.",
-  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt); \u2461 next recognition \u2014 streaming recognition language / finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
+  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt) / dedicated correction model (provider / model / reasoning effort); \u2461 next recognition \u2014 streaming recognition language / finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / capture noise suppression / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
   effectivePending: "{count} change(s) will apply next time you enter voice mode: {items}",
   valueOn: "On",
   valueOff: "Off",
@@ -3074,6 +3089,13 @@ var en = {
   // Issue #15 batch 1 / ADR-0012: barge-in speech salvage (row title key).
   bargeInSalvageLabel: "Barge-in speech salvage",
   llmCorrectLabel: "LLM correction",
+  llmCorrectProviderLabel: "Correction model provider",
+  llmCorrectModelLabel: "Correction model",
+  llmCorrectReasoningEffortLabel: "Correction reasoning effort",
+  noiseSuppressionLabel: "Capture noise suppression",
+  llmCorrectProviderPlaceholder: "e.g. provider-name (empty = default)",
+  llmCorrectModelPlaceholder: "e.g. model-id (empty = default)",
+  llmCorrectReasoningEffortPlaceholder: "e.g. low / high / max (empty = default)",
   // Yield window (row title key).
   yieldMsLabel: "Yield window",
   // 批 G 任务 2：空闲预警 + 退出提示文案。
@@ -3646,6 +3668,7 @@ var NEXT_ENTRY_FIELD_SPECS = [
   { key: "yieldMs", label: "yieldMsLabel" },
   { key: "bargeInSalvage", label: "bargeInSalvageLabel" },
   { key: "llmCorrect", label: "llmCorrectLabel" },
+  { key: "noiseSuppression", label: "noiseSuppressionLabel" },
   { key: "idleTimeoutMinutes", label: "idleTimeoutMinutesLabel" }
 ];
 function computePendingFields(effective, value, ready, specs = NEXT_ENTRY_FIELD_SPECS) {
@@ -6291,6 +6314,7 @@ var NEXT_ENTRY_FMT = {
   yieldMs: (v) => `${v} ${t("unitMs")}`,
   bargeInSalvage: (v) => v ? t("valueOn") : t("valueOff"),
   llmCorrect: (v) => v ? t("valueOn") : t("valueOff"),
+  noiseSuppression: (v) => v ? t("valueOn") : t("valueOff"),
   idleTimeoutMinutes: (v) => `${v} ${t("unitMin")}`
 };
 function EffectivePending({ effective, value, ready }) {
@@ -7109,8 +7133,36 @@ function VoiceSettingsCard({
           ) }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "senseVoice", desc: t("descSenseVoice"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CheckRow, { field: "senseVoice", checked: value.senseVoice !== false, score: scope }) }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "senseITN", desc: t("descSenseITN"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CheckRow, { field: "senseITN", checked: value.senseITN !== false, score: scope }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "noiseSuppression", desc: t("descNoiseSuppression"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CheckRow, { field: "noiseSuppression", checked: value.noiseSuppression !== false, score: scope }) }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "spokenFormat", desc: t("descSpokenFormat"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CheckRow, { field: "spokenFormat", checked: value.spokenFormat !== false, score: scope }) }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "llmCorrect", desc: t("descLlmCorrect"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CheckRow, { field: "llmCorrect", checked: value.llmCorrect === true, score: scope }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "llmCorrectProvider", desc: t("descLlmCorrectProvider"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            TextField,
+            {
+              score: scope,
+              field: "llmCorrectProvider",
+              value: value.llmCorrectProvider ?? "",
+              placeholder: t("llmCorrectProviderPlaceholder")
+            }
+          ) }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "llmCorrectModel", desc: t("descLlmCorrectModel"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            TextField,
+            {
+              score: scope,
+              field: "llmCorrectModel",
+              value: value.llmCorrectModel ?? "",
+              placeholder: t("llmCorrectModelPlaceholder")
+            }
+          ) }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "llmCorrectReasoningEffort", desc: t("descLlmCorrectReasoningEffort"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            TextField,
+            {
+              score: scope,
+              field: "llmCorrectReasoningEffort",
+              value: value.llmCorrectReasoningEffort ?? "",
+              placeholder: t("llmCorrectReasoningEffortPlaceholder")
+            }
+          ) }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(GroupTitle, { children: t("segTuning") }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "echoGateDb", desc: t("descEchoGate"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(NumberField, { score: scope, field: "echoGateDb", value: value.echoGateDb ?? 6, min: 3, max: 12, step: 1 }) }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "backchannelYield", desc: t("descBackchannelYield"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CheckRow, { field: "backchannelYield", checked: value.backchannelYield !== false, score: scope }) }),
@@ -7393,7 +7445,7 @@ var exitModeExternal = null;
 var SAMPLE_RATE_16K = 16e3;
 var ECHO_DELAY_MS = 0;
 var AUTO_SEND_EXTRA_MS = 1200;
-var ECHO_TAIL_MS = 400;
+var ECHO_TAIL_MS = 900;
 var TOGGLE_TIMEOUT_MS = 8e3;
 var WAVE_BARS = 14;
 var BASE_PATH2 = "/voice-mode";
@@ -7963,6 +8015,8 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     // Issue #15 批 1 / ADR-0012：打断语音抢救默认 true（与 VOICE_SETTINGS_DEFAULTS 对齐）。
     bargeInSalvage: true,
     llmCorrect: false,
+    // Issue #93：采集端降噪（默认开；下次进入语音模式生效）。
+    noiseSuppression: true,
     yieldMs: 1500,
     // 批 B：5 ASR 字段默认值，与 src/index.ts VOICE_SETTINGS_DEFAULTS 对齐（plan §12 批 B 周全修复）。
     senseITN: true,
@@ -9181,6 +9235,7 @@ function MicButton({
   const actionsRef = (0, import_react3.useRef)(inputActions);
   const submitTimerRef = (0, import_react3.useRef)(null);
   const autoSendTimerRef = (0, import_react3.useRef)(null);
+  const autoSendPendingRef = (0, import_react3.useRef)(null);
   const idleTimerRef = (0, import_react3.useRef)(null);
   const idleWarnTimerRef = (0, import_react3.useRef)(null);
   const idleWarnActiveRef = (0, import_react3.useRef)(false);
@@ -9225,6 +9280,8 @@ function MicButton({
     // Issue #15 批 1 / ADR-0012：打断语音抢救默认 true。
     bargeInSalvage: true,
     llmCorrect: false,
+    // Issue #93：采集端降噪（默认开）。
+    noiseSuppression: true,
     yieldMs: 1500,
     // 批 B：5 ASR 字段默认值，与 src/index.ts VOICE_SETTINGS_DEFAULTS 对齐（plan §12 批 B 周全修复）。
     senseITN: true,
@@ -9289,6 +9346,8 @@ function MicButton({
         // Issue #15 批 1 / ADR-0012：打断语音抢救透传（同 backchannelYield 模式）。
         bargeInSalvage: c.bargeInSalvage !== false,
         llmCorrect: c.llmCorrect === true,
+        // Issue #93：默认开；仅显式 false 才关闭（恢复 AEC 线性路径）。
+        noiseSuppression: c.noiseSuppression !== false,
         // 批 G 任务 3：让位窗口时长（500-3000ms）；类型校验严格 + 默认值兜底。
         yieldMs: typeof c.yieldMs === "number" && c.yieldMs >= 500 && c.yieldMs <= 3e3 ? c.yieldMs : 1500,
         // 批 B：5 ASR 字段透传（host /config handler 在 c2120d9 已透传 4 字段，本批补 senseVoice + 客户端白名单对齐）。
@@ -9422,11 +9481,12 @@ function MicButton({
       submitTimerRef.current = null;
     }
   };
-  const cancelAutoSend = () => {
+  const cancelAutoSend = (opts) => {
     if (autoSendTimerRef.current) {
       clearTimeout(autoSendTimerRef.current);
       autoSendTimerRef.current = null;
     }
+    if (!opts?.keepPending) autoSendPendingRef.current = null;
   };
   const correctDraft = async (text) => {
     const hint = t("correctFixing");
@@ -9523,20 +9583,25 @@ function MicButton({
       void correctDraft(draftSnapshot).then((finalText) => {
         if (correctCycleRef.current !== myCycle) return;
         if (submitInFlightRef.current) return;
-        if (draftRef.current.trim() !== draftSnapshot) return;
-        if (engineRef.current?.state === "speech") return;
+        if (draftRef.current.trim() !== draftSnapshot) {
+          const stripped = lastPartialRef.current ? composeDraft(draftRef.current, lastPartialRef.current, "").trim() : draftRef.current.trim();
+          if (stripped === draftSnapshot) autoSendPendingRef.current = draftSnapshot;
+          return;
+        }
         runSubmit(finalText);
       });
       return;
     }
     runSubmit(draftSnapshot);
   };
-  const scheduleAutoSend = () => {
+  const scheduleAutoSend = (snapshot2) => {
     cancelAutoSend();
+    autoSendPendingRef.current = snapshot2.trim() || null;
     autoSendTimerRef.current = setTimeout(() => {
       autoSendTimerRef.current = null;
+      autoSendPendingRef.current = null;
       const eng = engineRef.current;
-      if (eng && (eng.state === "speech" || eng.holding)) return;
+      if (eng && eng.holding) return;
       if (bus.ui.playing) return;
       if (bootNow().autoSend === false) {
         if (bootNow().mode === "once") void exitModeRef.current("manual");
@@ -9822,6 +9887,8 @@ function MicButton({
           isPlaying: () => bus.ui.playing || Date.now() < bus.playingTailUntil(),
           // I-18：裸播放态（不含尾窗），预录环/抢救种子以它划句边界。
           isPlayingRaw: () => bus.ui.playing,
+          // Issue #93：采集端降噪配置（宿主默认 true；透传到 getUserMedia）。
+          noiseSuppression: cfg.noiseSuppression !== false,
           // 打断根治阶段二：服务端 Silero VAD 帧级检测下行 → 驱动打断（替代 RMS 能量快
           // 路径）。连续 confirmFrames 次 true（墙钟节拍 100ms/拍，三档确认约 0.3/0.2/0.1s）
           // 判真实人声前沿；仅 AI 朗读中（bus.ui.playing）触发 hardBreak，
@@ -9956,8 +10023,48 @@ function MicButton({
       }
       engine.onState((s) => {
         bus.setUi({ state: s });
-        if (s === "speech") cancelAutoSend();
-        if (s === "idle" && !onceRef.current) resetIdle();
+        if (s === "speech") cancelAutoSend({ keepPending: true });
+        if (s === "listening" || s === "wake") {
+          setTimeout(() => {
+            if (engineRef.current !== engine) return;
+            if (localRef.current !== "on" || onceRef.current) {
+              autoSendPendingRef.current = null;
+              return;
+            }
+            if (typeof document !== "undefined" && document.hidden) {
+              autoSendPendingRef.current = null;
+              return;
+            }
+            if (engineRef.current?.state === "speech") return;
+            let recovered = draftRef.current;
+            if (lastPartialRef.current) {
+              recovered = composeDraft(recovered, lastPartialRef.current, "");
+            }
+            if (lastPartialRef.current) {
+              lastPartialRef.current = "";
+              draftRef.current = recovered;
+              if (!shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
+                try {
+                  actionsRef.current?.setDraft?.(recovered);
+                } catch {
+                }
+              }
+              bus.setUi({ partial: "" });
+            }
+            const pending = autoSendPendingRef.current;
+            if (!pending) return;
+            if (autoSendTimerRef.current) return;
+            if (recovered.trim() !== pending) {
+              autoSendPendingRef.current = null;
+              return;
+            }
+            scheduleAutoSend(pending);
+          }, 0);
+        }
+        if (s === "idle") {
+          cancelAutoSend();
+          if (!onceRef.current) resetIdle();
+        }
       });
       engine.onError((key) => {
         bus.setUi({ error: t(key) });
@@ -9987,13 +10094,16 @@ function MicButton({
       engine.onPartial((text) => {
         if (engineRef.current !== engine || onceRef.current) return;
         bus.setUi({ partial: text });
-        if (!text) return;
+        if (!text) {
+          if (engineRef.current?.state === "speech") cancelAutoSend({ keepPending: true });
+          return;
+        }
         if (submitInFlightRef.current) {
           if (draftRef.current === "") submitInFlightRef.current = false;
           else return;
         }
         if (!shouldWritePartial(engineRef.current?.state ?? "")) return;
-        cancelAutoSend();
+        cancelAutoSend({ keepPending: true });
         const partialActions = actionsRef.current;
         if (typeof partialActions?.setDraft !== "function") return;
         const composed = composeDraft(draftRef.current, lastPartialRef.current, text);
@@ -10064,7 +10174,7 @@ function MicButton({
         if (bootNow().mode === "hold") return;
         if (bus.ui.playing) return;
         if (bootNow().autoSend === false && bootNow().mode !== "once") return;
-        scheduleAutoSend();
+        scheduleAutoSend(nextDraft.trim());
       });
       bus.setUi({ state: "idle", partial: "", levels: [], botLevels: [], error: null, model: null, ttsNotice: null });
       if (!mountedRef.current) {
@@ -10974,7 +11084,7 @@ function VoiceStatusBar({ bus, sessionId }) {
     const lines = [
       `dsh-voice-mode build=${BUILD_TAG}`,
       `state=${b.ui.state}${b.ui.error ? " error=" + b.ui.error : ""}${b.ui.sseDown ? " sse=down" : ""}`,
-      boot ? `settings silenceMs=${boot.silenceMs} senseVoice=${boot.senseVoice} llmCorrect=${boot.llmCorrect} bargeInSalvage=${boot.bargeInSalvage} mode=${boot.mode} wakeWord=${boot.wakeWord ? "set" : "none"}` : "settings=unavailable",
+      boot ? `settings silenceMs=${boot.silenceMs} senseVoice=${boot.senseVoice} noiseSuppression=${boot.noiseSuppression} llmCorrect=${boot.llmCorrect} bargeInSalvage=${boot.bargeInSalvage} mode=${boot.mode} wakeWord=${boot.wakeWord ? "set" : "none"}` : "settings=unavailable",
       // telemetry 存的是各阶段绝对时刻（Date.now()）——输出**相邻阶段差值**（与状态条同算法），
       // 不把绝对 epoch 当「ms 耗时」输出（审查 M1）。
       ...telemetryDeltas(tel2)

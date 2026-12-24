@@ -98,6 +98,8 @@ export interface AsrConfig {
   mode?: 'hold' | 'toggle'
   /** 回声门控阈值（dB，默认 6）：残差高于回声地板此值才判用户人声。 */
   echoGateDb?: number
+  /** Issue #93：采集端 noiseSuppression 约束（缺省 true；false = 恢复 L0 线性回声路径）。 */
+  noiseSuppression?: boolean
   /** P3-2：回声参考（TTS 播放经 NLMS 消除后，信号再用于打断/VAD/上行）。 */
   echo?: EchoRefSource
   /** AI 朗读中（TTS 在播）：根治「TTS→回声→ASR→自聊」。为 true 时只走打断快路径、不入段。 */
@@ -1452,11 +1454,11 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
       audio: {
         channelCount: 1,
         echoCancellation: true,
-        // L0（研究核实）：AGC/NS 是时变非线性，放在 AEC 前破坏线性回声路径假设——
-        // WebRTC GainController2 与 Speex 均把增益放 AEC 之后。禁用后原生 AEC 与
-        // 自研 AEC 的输入才线性，回声消得净；AGC 放大近端语音由「残差地板门控」
-        // 的归一化语义替代，不需要采集端增益。
-        noiseSuppression: false,
+        // Issue #93：NS 默认开启（真机高底噪环境实测把静音 RMS 从 0.04 降到 0.004 级；
+        // 固定门限已足够稳）。L0 研究曾因 AEC 输入非线性而默认禁用 NS；本版按 issue
+        // 实测反转默认，并保留 noiseSuppression=false 作为外放/自研 AEC 环境的逃生口。
+        // AGC 始终禁用（放大近端语音由残差地板门控的归一化语义替代）。
+        noiseSuppression: config.noiseSuppression !== false,
         autoGainControl: false,
       },
     })

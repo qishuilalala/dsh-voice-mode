@@ -48,6 +48,8 @@ t('文案诚实：四档分组，白名单字段归「下次进入」不再声�
   // M-1：口语化提示词/模型镜像归即时档（源码自述 index.ts:136-137/691），不得在第四档
   assert.ok(/即时[^；]*口语化提示词/.test(note), '口语化提示词应归即时档（对后续回复生效）')
   assert.ok(/即时[^；]*模型镜像/.test(note), '模型镜像应归即时档（下次下载尝试即生效）')
+  assert.ok(tier1.includes('纠错专用模型'), 'Issue #93 的纠错模型字段应归即时档（与 LLM 纠错开关分开）')
+  assert.ok(note.includes('采集端降噪'), 'Issue #93 的采集端降噪应归下次进入语音模式档')
   assert.ok(note.includes('定稿重译'), '第二档应用卡片行名「定稿重译」（避免与 Kokoro 模型精度撞名，M-2）')
   assert.ok(note.includes('四档'), '缺四档分组框架')
   assert.ok(note.includes('下次进入语音模式'), '缺第四档（下次进入）')
@@ -265,7 +267,10 @@ t('strings（R1 文案修正）：hold-only 披露 / detect 回落 / Ctrl 措辞
   assert.ok(stringsSrc.includes('通常 1 秒内，最长约 10 秒'), 'descLlmCorrect 缺诚实时间口径（host 10s 自弃 / client 12s 超时）')
   assert.ok(stringsSrc.includes('每分钟最多 10 次'), 'descLlmCorrect 缺限流口径')
   assert.ok(stringsSrc.includes('语音模式关闭或触发限流时按原文发送'), 'descLlmCorrect 未区分两种失败（enabled=false→403 / 限流→429，均带原文回退，fix-host 终态）')
-  assert.ok(stringsSrc.includes('需宿主已配置默认模型'), 'descLlmCorrect 缺默认模型前提')
+  assert.ok(
+    stringsSrc.includes('默认使用宿主主模型') && stringsSrc.includes('也可在下方单独指定模型'),
+    'descLlmCorrect 未说明默认模型与 Issue #93 独立模型两种口径',
+  )
   // Loop 3 #5：manual 作用域收窄到播放期——空闲可直接说话，朗读中按住打断。
   assert.ok(stringsSrc.includes('空闲时可直接说话或说唤醒词，AI 朗读中仅按住麦克风/Ctrl 才打断并收音'), 'descBargeIn 应说明 manual 空闲可直接说、朗读中按住打断')
   assert.ok(stringsSrc.includes('speak directly or say the wake word when idle, and hold mic/Ctrl to interrupt while the agent is playing'), 'en descBargeIn 应说明 manual 空闲可直接说、朗读中按住打断')
