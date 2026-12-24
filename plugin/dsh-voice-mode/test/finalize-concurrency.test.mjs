@@ -280,8 +280,10 @@ await t('A 慢 B 快 → 恰好 2 条定稿且顺序为 [A, B]', async () => {
   await say(SIL_AMP, 2000) // 静音到点 → A 定稿（在途 2500ms）
   await say(AMP_B, 800) // B（频段乙）——A 仍在途
   await say(SIL_AMP, 2000) // 静音到点 → B 定稿（立即返回）
+  assert.equal(h.engine.hasPendingFinals(), true, 'B 已落定但等待 A，pendingFinals 应非空')
   await realSleep(2800) // 等 A 的迟到响应落地
   await settle(30)
+  assert.equal(h.engine.hasPendingFinals(), false, 'A/B 均发射后 pendingFinals 应清空')
   assert.equal(
     h.segments.length,
     2,

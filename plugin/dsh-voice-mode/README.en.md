@@ -33,7 +33,7 @@ Full-duplex voice conversation plugin for **DeepSeek Harness (DSH)** across Web 
 
 ## Installation & Quick Start
 
-**Requirements**: DeepSeek Harness `>=0.1.1-rc.2 <0.4.0-0` (verified across client injection anchors, dual host/client typechecks, and isolated runtime smoke tests from `0.1.1-rc.2` through `0.3.0-rc.4`; dsh 0.3.x itself requires Node 24+), Node.js `>=18.0.0`, and a modern browser supporting `getUserMedia` + Web Audio (Chrome / Edge / Firefox / Safari 16+) or the official DSH Desktop app.
+**Requirements**: DeepSeek Harness `>=0.1.1-rc.2 <0.5.0-0` (verified across client injection anchors, dual host/client typechecks, and isolated runtime smoke tests from `0.1.1-rc.2` through `0.4.0-alpha.1`; dsh 0.3.x/0.4.x itself requires Node 24+), Node.js `>=18.0.0`, and a modern browser supporting `getUserMedia` + Web Audio (Chrome / Edge / Firefox / Safari 16+) or the official DSH Desktop app.
 
 ```sh
 # Option 1: Install from npm (recommended; replace "web" with your target profile if needed)
@@ -118,9 +118,13 @@ Restart the DSH host process after installing or updating the bundle. On the fir
 | `backchannelYield` | `true` | Backchannel yielding: short acknowledgements during playback pause TTS briefly instead of triggering a hard barge-in |
 | `yieldMs` | `1500` | Backchannel yield window in milliseconds (`500`–`3000`) before playback resumes automatically |
 | `bargeInSalvage` | `true` | Barge-in speech salvage: merges 250 ms pre-onset audio from the playback ring buffer into the new ASR segment so initial words are preserved |
-| `llmCorrect` | `false` | Optional pre-send LLM pass to fix homophones/typos/punctuation using the host's configured model (falls back to raw transcript on error or timeout) |
+| `llmCorrect` | `false` | Optional pre-send LLM pass to fix homophones/typos/punctuation (uses the host default model by default, or the dedicated correction model fields below; falls back to the raw transcript on error or timeout) |
+| `llmCorrectProvider` | empty | Dedicated correction provider (used only with `llmCorrectModel`; empty uses the host default model; affects voice correction only, not the main conversation model); **applies live** |
+| `llmCorrectModel` | empty | Dedicated correction model id (used only with a provider; a faster lightweight model shortens the pre-send wait); **applies live** |
+| `llmCorrectReasoningEffort` | empty | Optional correction reasoning effort (provider-defined, e.g. `low`/`high`/`max`; empty uses the model default; may be set alone); **applies live** |
+| `noiseSuppression` | `true` | Capture noise suppression (`getUserMedia` `noiseSuppression`; on by default — real-device data shows an order-of-magnitude lower noise floor). It changes the capture chain linear echo path — turn it off if you use speakers or custom AEC and see self-interrupts/echo (restores the old linear path); **applies on next voice-mode entry** |
 
-**Four effect-timing tiers**: ① **Immediate** (shortcuts, interaction mode, read-aloud scope, auto-send, caption/status-bar toggles, TTS engine/preset/keys/voice/rate, replacement rules, spoken-format prompt, model mirror) ② **Next recognition** (streaming recognition language, SenseVoice finalization, ITN) ③ **Next utterance** (silence threshold) ④ **Next voice-mode entry** (barge-in sensitivity/mode, echo gate, auto-resume, wake word, tool beep, caption dimensions, yielding/salvage, LLM correction, idle timeout). Pending changes display a banner at the top of the settings card showing their **current effective values**.
+**Four effect-timing tiers**: ① **Immediate** (shortcuts, interaction mode, read-aloud scope, auto-send, caption/status-bar toggles, TTS engine/preset/keys/voice/rate, replacement rules, LLM correction model, spoken-format prompt, model mirror) ② **Next recognition** (streaming recognition language, SenseVoice finalization, ITN) ③ **Next utterance** (silence threshold) ④ **Next voice-mode entry** (barge-in sensitivity/mode, echo gate, auto-resume, wake word, tool beep, caption dimensions, yielding/salvage, LLM correction, capture noise suppression, idle timeout). Pending changes display a banner at the top of the settings card showing their **current effective values**.
 
 ### Local Voices & Common Edge Voices
 

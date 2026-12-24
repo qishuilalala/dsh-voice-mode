@@ -19,5 +19,6 @@
 | [0015](0015-asr-replacements-stopgap.md) | 误听词文本替换表（权宜） | 已接受 |
 | [0016](0016-client-replay-cache.md) | 客户端内存重播缓存 | 已接受 |
 | [0017](0017-streaming-asr-model.md) | 流式识别模型按语言选择（zh 默认 / en Kroko） | 已接受 |
+| [0018](0018-noise-gate-and-echo-tail.md) | 噪声门限固定 + 默认采集端降噪；尾窗 400ms（Issue #93） | 已接受 |
 
 原则：只记录仍在约束代码的决策、后果和边界；详细测量与历史过程看 Git 历史。引用代码优先用符号名，不写易漂移的行号。

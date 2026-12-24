@@ -419,7 +419,9 @@ const ECHO_DELAY_MS = 0
  *  （多快算说完）仍由 silenceMs 独占，本常量只决定「说完之后额外等多久」。 */
 const AUTO_SEND_EXTRA_MS = 1200
 /** playing 从 true→false 后的回声尾音宽限（扬声器残响/硬件缓冲仍会被麦克风采到）。
- *  此窗口内 isPlaying 仍判 true，防「句播完瞬间的残响」漏入 ASR → 自聊/多重声音。 */
+ *  此窗口内 isPlaying 仍判 true，防「句播完瞬间的残响」漏入 ASR → 自聊/多重声音。
+ *  Issue #93 复核：不得盲目加长到 900ms——isPlaying 期间超门限帧不会进入段/预录，
+ *  900ms 会整段吞掉朗读结束后立即说的短句；保持 400ms，更长的回声尾音需真机数据另议。 */
 const ECHO_TAIL_MS = 400
 /** I-7：enter/exit/config 请求上限（宿主无响应时按钮不得永久 pending）。 */
 const TOGGLE_TIMEOUT_MS = 8000
@@ -1194,6 +1196,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     // Issue #15 批 1 / ADR-0012：打断语音抢救默认 true（与 VOICE_SETTINGS_DEFAULTS 对齐）。
     bargeInSalvage: true,
     llmCorrect: false,
+    // Issue #93：采集端降噪（默认开；下次进入语音模式生效）。
+    noiseSuppression: true,
     yieldMs: 1500,
     // 批 B：5 ASR 字段默认值，与 src/index.ts VOICE_SETTINGS_DEFAULTS 对齐（plan §12 批 B 周全修复）。
     senseITN: true,
@@ -2452,6 +2456,8 @@ interface VoiceBootConfig {
   /** Issue #15 批 1 / ADR-0012：打断语音抢救开关（默认 true = hardBreak 时并入播放期预录，修「打断吃句」）。 */
   bargeInSalvage: boolean
   llmCorrect: boolean
+  /** Issue #93：采集端降噪（默认开；下次进入语音模式生效）。 */
+  noiseSuppression: boolean
   /** 批 G 任务 3：让位窗口时长（ms，500-3000，默认 1500）。onBackchannel 命中后 TTS 丢帧持续时间。 */
   yieldMs: number
   /** 批 B：ITN（逆文本规范化：口语数字 → 书面数字；默认 true）。 */
@@ -2785,6 +2791,8 @@ export function MicButton({
   const submitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** 累积模式「静音到点才发」的延迟发送计时（区别于 submitTimerRef 的提交重试计时）。 */
   const autoSendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** Issue #93：已定稿但被新开口取消的自动发送候选（草稿快照）。新段空定稿/短噪声弃段后恢复。 */
+  const autoSendPendingRef = useRef<string | null>(null)
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** 批 G 任务 2：空闲退出前 30 秒提示的预警定时器（到点 setUi({idleWarn:true})）。 */
   const idleWarnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -2852,6 +2860,8 @@ export function MicButton({
       // Issue #15 批 1 / ADR-0012：打断语音抢救默认 true。
       bargeInSalvage: true,
       llmCorrect: false,
+      // Issue #93：采集端降噪（默认开）。
+      noiseSuppression: true,
       yieldMs: 1500,
       // 批 B：5 ASR 字段默认值，与 src/index.ts VOICE_SETTINGS_DEFAULTS 对齐（plan §12 批 B 周全修复）。
       senseITN: true,
@@ -2933,6 +2943,8 @@ export function MicButton({
         // Issue #15 批 1 / ADR-0012：打断语音抢救透传（同 backchannelYield 模式）。
         bargeInSalvage: c.bargeInSalvage !== false,
         llmCorrect: c.llmCorrect === true,
+        // Issue #93：默认开；仅显式 false 才关闭（恢复 AEC 线性路径）。
+        noiseSuppression: c.noiseSuppression !== false,
         // 批 G 任务 3：让位窗口时长（500-3000ms）；类型校验严格 + 默认值兜底。
         yieldMs: typeof c.yieldMs === 'number' && c.yieldMs >= 500 && c.yieldMs <= 3000 ? c.yieldMs : 1500,
         // 批 B：5 ASR 字段透传（host /config handler 在 c2120d9 已透传 4 字段，本批补 senseVoice + 客户端白名单对齐）。
@@ -3095,12 +3107,14 @@ export function MicButton({
     }
   }
 
-  /** 取消「静音到点才发」的延迟发送计时（用户再开口 / 退出 / 被抢占时）。 */
-  const cancelAutoSend = (): void => {
+  /** 取消「静音到点才发」的延迟发送计时（用户再开口 / 退出 / 被抢占时）。
+   *  keepPending：新开口只是暂时压住发送，保留快照以供空定稿/弃段时恢复（Issue #93）。 */
+  const cancelAutoSend = (opts?: { keepPending?: boolean }): void => {
     if (autoSendTimerRef.current) {
       clearTimeout(autoSendTimerRef.current)
       autoSendTimerRef.current = null
     }
+    if (!opts?.keepPending) autoSendPendingRef.current = null
   }
 
   /** Issue #15 批 4：LLM 纠错（可选，llmCorrect 设置默认关）——发送前对整条草稿纠错一次。
@@ -3242,12 +3256,21 @@ export function MicButton({
         // R2 Important-2：在途标记置位点已后移至 runSubmit——RTT 内若别的提交
         // 已真正发出（submitInFlightRef=true），本周期弃（防双发）。
         if (submitInFlightRef.current) return
-        // 有效性复核（审查 I1 + Issue #15 UX-I2）：纠错 RTT 内用户改写草稿/重新
-        // 开口 → 放弃本次发送（文字留草稿可手动发）——不幽灵提交、不用旧
-        // snapshot 覆盖用户文本。退出/打字/抢占/hardBreak 经令牌++废周期；
-        // speech 态 = 用户打断后又在说话，这句留给用户说完一起发。
-        if (draftRef.current.trim() !== draftSnapshot) return
-        if (engineRef.current?.state === 'speech') return
+        // 有效性复核（审查 I1 + Issue #15 UX-I2）：纠错 RTT 内用户改写草稿 →
+        // 放弃本次发送（文字留草稿可手动发）——不幽灵提交、不用旧 snapshot
+        // 覆盖用户文本。退出/打字/抢占/hardBreak 经令牌++废周期。
+        // Issue #93：不再以 engine.state==='speech' 丢弃提交——底噪/回声会让
+        // 引擎长期停在 speech，而草稿未变时这正是应提交的已定稿文本。
+        if (draftRef.current.trim() !== draftSnapshot) {
+          // Issue #93：若差异只是新段尚未定稿的 live partial 尾，保留旧定稿快照；
+          // 该新段随后空定稿/弃段时由 onState 清理并恢复发送；若产出非空定稿，
+          // onSegment 会排新计时并覆盖 pending。真正的用户改写/已定稿新文本不恢复。
+          const stripped = lastPartialRef.current
+            ? composeDraft(draftRef.current, lastPartialRef.current, '').trim()
+            : draftRef.current.trim()
+          if (stripped === draftSnapshot) autoSendPendingRef.current = draftSnapshot
+          return
+        }
         runSubmit(finalText)
       })
       return
@@ -3256,14 +3279,19 @@ export function MicButton({
   }
 
   /** 累积模式：断句（端点已等一个 silenceMs）后再等一个固定附加窗才发；
-   *  期间再开口由 onState('speech') → cancelAutoSend 取消，继续累积。 */
-  const scheduleAutoSend = (): void => {
+   *  期间再开口由 onState('speech')/onPartial 取消计时并保留 pending，
+   *  新段以空定稿/短噪声弃段结束后由 onState('listening'|'wake') 恢复旧 pending（Issue #93）。 */
+  const scheduleAutoSend = (snapshot: string): void => {
     cancelAutoSend()
+    autoSendPendingRef.current = snapshot.trim() || null
     autoSendTimerRef.current = setTimeout(() => {
       autoSendTimerRef.current = null
+      autoSendPendingRef.current = null
       const eng = engineRef.current
-      // 用户仍在说话（30s 滚段后新段已开）→ 不发，文字留草稿，下一段定稿会重新调度。
-      if (eng && (eng.state === 'speech' || eng.holding)) return
+      // Issue #93：不得再因 eng.state==='speech' 丢弃已定稿文本——高底噪/回声会
+      // 让状态永久停在 speech。真实新开口由 onState('speech') / onPartial 取消本计时；
+      // hold 是明确的「继续按住」意图，仍保留门控。
+      if (eng && eng.holding) return
       // 到点前 AI 已开播 / 自动发送被关 → 不发（文字已留在草稿）。
       if (bus.ui.playing) return
       if (bootNow().autoSend === false) {
@@ -3619,6 +3647,8 @@ export function MicButton({
           isPlaying: () => bus.ui.playing || Date.now() < bus.playingTailUntil(),
           // I-18：裸播放态（不含尾窗），预录环/抢救种子以它划句边界。
           isPlayingRaw: () => bus.ui.playing,
+          // Issue #93：采集端降噪配置（宿主默认 true；透传到 getUserMedia）。
+          noiseSuppression: cfg.noiseSuppression !== false,
           // 打断根治阶段二：服务端 Silero VAD 帧级检测下行 → 驱动打断（替代 RMS 能量快
           // 路径）。连续 confirmFrames 次 true（墙钟节拍 100ms/拍，三档确认约 0.3/0.2/0.1s）
           // 判真实人声前沿；仅 AI 朗读中（bus.ui.playing）触发 hardBreak，
@@ -3792,8 +3822,61 @@ export function MicButton({
 
       engine.onState((s) => {
         bus.setUi({ state: s })
-        if (s === 'speech') cancelAutoSend() // 再开口：取消延迟发送，继续累积
-        if (s === 'idle' && !onceRef.current) resetIdle() // once 等待中 stop 也会回到 idle，不该重新计空闲
+        if (s === 'speech') cancelAutoSend({ keepPending: true }) // 再开口：取消延迟发送，继续累积
+        if (s === 'listening' || s === 'wake') {
+          // Issue #93：空定稿/短噪声弃段结束（或带 pending 的新段结束）时做两件事：
+          // 1) 剥掉该段残留的 live partial 尾（ghost 文本；onSegment 未调用时无人清理）；
+          // 2) 若旧定稿的自动发送曾被新开口取消，且当前草稿仍等于旧快照，则恢复计时。
+          // 0ms 延迟确保同一次定稿的同步 restoreState→onSegment 顺序先跑完
+          //（restoreState 在 emit 之前；正常非空定稿的 onSegment 会在本回调前清掉 partial）。
+          setTimeout(() => {
+            if (engineRef.current !== engine) return
+            if (localRef.current !== 'on' || onceRef.current) {
+              autoSendPendingRef.current = null
+              return
+            }
+            if (typeof document !== 'undefined' && document.hidden) {
+              autoSendPendingRef.current = null
+              return
+            }
+            if (engineRef.current?.state === 'speech') return
+            // Issue #93：并发定稿保序发射时（较新的非空定稿等待更早的慢定稿），restoreState
+            // 先于 settle 发 listening，但此刻并非空定稿/弃段；必须等 pendingFinals 清空。
+            // 最后一个定稿 settle 时仍会先 restoreState→并再次触发本回调，不丢恢复机会。
+            if (engineRef.current?.hasPendingFinals?.()) return
+            let recovered = draftRef.current
+            if (lastPartialRef.current) {
+              recovered = composeDraft(recovered, lastPartialRef.current, '')
+            }
+            if (lastPartialRef.current) {
+              // 空定稿/弃段留下的 live partial 尾不算已定稿内容；先清掉再判断快照。
+              lastPartialRef.current = ''
+              draftRef.current = recovered
+              if (!shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
+                try {
+                  actionsRef.current?.setDraft?.(recovered)
+                } catch {
+                  // 写草稿失败不阻断：pending 快照仍会发，草稿只是未清尾
+                }
+              }
+              bus.setUi({ partial: '' })
+            }
+            const pending = autoSendPendingRef.current
+            if (!pending) return
+            // 已有 onSegment 排的新计时（或旧计时）：不要覆盖。
+            if (autoSendTimerRef.current) return
+            // 草稿已被用户改写/新段产出其它内容：不猜，放弃恢复，避免发错文本。
+            if (recovered.trim() !== pending) {
+              autoSendPendingRef.current = null
+              return
+            }
+            scheduleAutoSend(pending)
+          }, 0)
+        }
+        if (s === 'idle') {
+          cancelAutoSend() // 引擎停止/退出：任何尚未发送的待恢复项都作废，防跨会话误发
+          if (!onceRef.current) resetIdle() // once 等待中 stop 也会回到 idle，不该重新计空闲
+        }
       })
       engine.onError((key) => {
         bus.setUi({ error: t(key as 'recognitionFail') })
@@ -3836,9 +3919,14 @@ export function MicButton({
         // 比对进入时捕获的引擎实例（本闭包的创建者），过期即整条忽略。
         if (engineRef.current !== engine || onceRef.current) return
         bus.setUi({ partial: text })
-        // 空 partial（刚起口未解出字）直接返回——不剥 live 尾（批 3 复审 OQ-2：剥了下一拍
+        // 空 partial（刚起口未解出字）不剥 live 尾（批 3 复审 OQ-2：剥了下一拍
         // 又补回，输入框可见闪烁；host partial 为段内累计，空即当前段尚无文本）。
-        if (!text) return
+        // Issue #93：但 state=speech 的空 partial 已证明新段在跑，必须同样取消自动发送
+        // 并保留 pending（否则定时器会在用户仍说话时发半成品；新段空定稿后由 onState 恢复）。
+        if (!text) {
+          if (engineRef.current?.state === 'speech') cancelAutoSend({ keepPending: true })
+          return
+        }
         // Issue #15 批 3（审查 I-2）：提交在途窗口——submitDraftNow 后宿主清草稿/
         // re-render 有时窗，期间新 partial 不得以未清草稿为基（会把已提交文本写回
         // 草稿，steer 的改写守卫还会跳过清草稿 → 残留无自愈）。宿主清草稿落地
@@ -3857,7 +3945,7 @@ export function MicButton({
         // onState('speech') 的取消覆盖不到它——不取消则定时器会把「已定稿前缀+未定稿
         // partial」当半成品发出、新段定稿后再发一次（命令重复）。新段定稿时 onSegment
         // 自然重新 schedule。
-        cancelAutoSend()
+        cancelAutoSend({ keepPending: true })
         const partialActions = actionsRef.current
         if (typeof partialActions?.setDraft !== 'function') return
         const composed = composeDraft(draftRef.current, lastPartialRef.current, text)
@@ -3902,6 +3990,10 @@ export function MicButton({
           }
           return
         }
+        // Issue #93：非空定稿已落草稿，旧 pending 由本段取代；无论本段随后是否重新排计时
+        //（整句被 hold/播放/autoSend=false 拦下、或走 force 直发），旧快照都不得在稍后的
+        // listening/wake 清理中复活，避免旧文本被提前/重复发送。
+        cancelAutoSend()
         if (holdReleaseExitRef.current && meta?.force) {
           // hold 松手那一段（force；按住途中的 30s 滚段不算）：会发送 → 进 once 等待，回复结束再退
           // （不朗读也一样——立刻退会取消纠错 RTT 内的在途提交）；不发送（自动发送关）→ 没有回复可等，直接退。
@@ -3953,8 +4045,9 @@ export function MicButton({
         if (bus.ui.playing) return
         // 自动提交门控：设置关闭时只留草稿，等待用户编辑/发送（once 照样走计时，到点收工）。
         if (bootNow().autoSend === false && bootNow().mode !== 'once') return
-        // 累积模式：静音到点才发（期间再开口 → onState('speech') → cancelAutoSend 继续累积）。
-        scheduleAutoSend()
+        // 累积模式：静音到点才发（期间再开口 → onState('speech')/onPartial 取消并保留 pending；
+        // 新段空定稿/弃段后由 onState 恢复）。快照用于恢复时判断草稿是否已被改写。
+        scheduleAutoSend(nextDraft.trim())
       })
       bus.setUi({ state: 'idle', partial: '', levels: [], botLevels: [], error: null, model: null, ttsNotice: null })
       if (!mountedRef.current) {
@@ -5179,7 +5272,7 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
       `dsh-voice-mode build=${BUILD_TAG}`,
       `state=${b.ui.state}${b.ui.error ? ' error=' + b.ui.error : ''}${b.ui.sseDown ? ' sse=down' : ''}`,
       boot
-        ? `settings silenceMs=${boot.silenceMs} senseVoice=${boot.senseVoice} llmCorrect=${boot.llmCorrect} bargeInSalvage=${boot.bargeInSalvage} mode=${boot.mode} wakeWord=${boot.wakeWord ? 'set' : 'none'}`
+        ? `settings silenceMs=${boot.silenceMs} senseVoice=${boot.senseVoice} noiseSuppression=${boot.noiseSuppression} llmCorrect=${boot.llmCorrect} bargeInSalvage=${boot.bargeInSalvage} mode=${boot.mode} wakeWord=${boot.wakeWord ? 'set' : 'none'}`
         : 'settings=unavailable',
       // telemetry 存的是各阶段绝对时刻（Date.now()）——输出**相邻阶段差值**（与状态条同算法），
       // 不把绝对 epoch 当「ms 耗时」输出（审查 M1）。

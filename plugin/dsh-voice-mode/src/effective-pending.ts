@@ -29,6 +29,7 @@ export const NEXT_ENTRY_FIELD_SPECS: readonly PendingField[] = [
   { key: 'yieldMs', label: 'yieldMsLabel' },
   { key: 'bargeInSalvage', label: 'bargeInSalvageLabel' },
   { key: 'llmCorrect', label: 'llmCorrectLabel' },
+  { key: 'noiseSuppression', label: 'noiseSuppressionLabel' },
   { key: 'idleTimeoutMinutes', label: 'idleTimeoutMinutesLabel' },
 ]
 

@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "cf0a564";
+globalThis.__DSHVM_BUILD_TAG__ = "cd8a67f";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -4002,7 +4002,11 @@ var en = {
   // Issue #15 batch 1 / ADR-0012: barge-in speech salvage.
   descBargeInSalvage: "When you speak to interrupt while the agent is reading aloud, keep what you said from speech onset to break confirmation and merge it into recognition (fixes swallowed break-in speech; off = discard pre-break audio; recommended off only on speakers without echo cancellation)",
   descAsrReplacements: 'User correction wordlist (JSON array [{from:["misheard"],to:"wanted"}], rewritten after transcription; add/remove and import/export in the settings card. The number after each rule is its hit count since the last apply)',
-  descLlmCorrect: "Before sending, run one LLM pass over the whole transcribed text (typos/homophones/punctuation only, meaning preserved; requires a default model configured in the host \u2014 otherwise the original text is sent as-is). On = one extra correction round trip per message: usually under 1 second, at most ~10 seconds; at most 10 times per minute \u2014 when voice mode is off or the limit is hit, the original text is sent. Failed or abnormal output also falls back to the original text",
+  descLlmCorrect: "Before sending, run one LLM pass over the whole transcribed text (typos/homophones/punctuation only, meaning preserved; uses the host default model unless a dedicated correction model is set below \u2014 otherwise the original text is sent as-is). On = one extra correction round trip per message: usually under 1 second, at most ~10 seconds; at most 10 times per minute \u2014 when voice mode is off or the limit is hit, the original text is sent. Failed or abnormal output also falls back to the original text",
+  descLlmCorrectProvider: "Provider dedicated to llmCorrect (used only when both provider and model are filled; leave both empty to use the host default model). Does not change the main conversation model",
+  descLlmCorrectModel: "Model id dedicated to llmCorrect (used only with a provider; a fast lightweight model shortens the pre-send wait)",
+  descLlmCorrectReasoningEffort: "Optional reasoning effort for correction (provider-defined, e.g. low/medium/high/max; empty uses the model default; also applies when set alone)",
+  descNoiseSuppression: "Request browser noise suppression (getUserMedia noiseSuppression) when entering voice mode (on by default; real-device data shows an order-of-magnitude lower noise floor). It changes the capture chain linear echo path; turn it off if you use speakers or custom AEC and see self-interrupts/echo. Applies on the next voice-mode entry",
   descYieldMs: "How long (ms) to drop frames after a yield trigger (500-3000, default 1500; within the window the existing hardBreak takes over if the user really wants to speak; auto-resume after the window expires). Hold-to-talk mode only, during playback",
   descMode: "Interaction mode (toggle: continuous listen + auto-send / hold: press to talk / once: one utterance, then exit after the reply is read aloud)",
   modeToggle: "Continuous listening",
@@ -4021,7 +4025,7 @@ var en = {
   descWakeWord: 'Wake word (default off; e.g. "Hey D"): recognition starts only after you say it, to avoid accidental triggers. You may say it together with your command ("Hey D, check the weather" \u2014 the wake word is stripped and never sent); it must be repeated after each utterance split or barge-in; inactive in hold-to-talk mode (in manual barge-in or when detect falls back to manual, the wake word still works when idle while playback requires holding mic/Ctrl to interrupt). Fault-tolerant matching (homophones / leading fillers); 3-4 characters recommended; not a dedicated KWS engine \u2014 noisy environments may delay or falsely trigger',
   wakePlaceholder: "e.g. Hey D",
   settingsCardDesc: "Local recognition, sentence-by-sentence read-aloud, and barge-in; four settings sections, saved automatically.",
-  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt); \u2461 next recognition \u2014 streaming recognition language / finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
+  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt) / dedicated correction model (provider / model / reasoning effort); \u2461 next recognition \u2014 streaming recognition language / finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / capture noise suppression / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
   effectivePending: "{count} change(s) will apply next time you enter voice mode: {items}",
   valueOn: "On",
   valueOff: "Off",
@@ -4080,6 +4084,13 @@ var en = {
   // Issue #15 batch 1 / ADR-0012: barge-in speech salvage (row title key).
   bargeInSalvageLabel: "Barge-in speech salvage",
   llmCorrectLabel: "LLM correction",
+  llmCorrectProviderLabel: "Correction model provider",
+  llmCorrectModelLabel: "Correction model",
+  llmCorrectReasoningEffortLabel: "Correction reasoning effort",
+  noiseSuppressionLabel: "Capture noise suppression",
+  llmCorrectProviderPlaceholder: "e.g. provider-name (empty = default)",
+  llmCorrectModelPlaceholder: "e.g. model-id (empty = default)",
+  llmCorrectReasoningEffortPlaceholder: "e.g. low / high / max (empty = default)",
   // Yield window (row title key).
   yieldMsLabel: "Yield window",
   // 批 G 任务 2：空闲预警 + 退出提示文案。
@@ -4154,26 +4165,35 @@ var en = {
 };
 
 // src/llm-correct.ts
-async function correctText(ctx, text, lang) {
+var clean = (v) => typeof v === "string" ? v.trim() : "";
+async function correctText(ctx, text, lang, override) {
   const trimmed = String(text ?? "").trim();
   if (!trimmed) return text;
   try {
     const llm = ctx?.get?.("llm");
-    const sel = ctx?.get?.("agentDefaultModel")?.currentSelection?.();
     if (!llm || typeof llm.stream !== "function") return text;
-    if (!sel?.provider || !sel?.model) return text;
+    const overrideProvider = clean(override?.provider);
+    const overrideModel = clean(override?.model);
+    const explicit = overrideProvider && overrideModel;
+    const sel = explicit ? void 0 : ctx?.get?.("agentDefaultModel")?.currentSelection?.();
+    const provider = explicit ? overrideProvider : clean(sel?.provider);
+    const model = explicit ? overrideModel : clean(sel?.model);
+    if (!provider || !model) return text;
+    const reasoningEffort = clean(override?.reasoningEffort);
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(new Error("llm correction timeout")), 1e4);
     const maxAllowed = Math.max(trimmed.length * 3, trimmed.length + 24);
     let out = "";
     try {
-      const stream = llm.stream({
-        provider: sel.provider,
-        model: sel.model,
+      const req = {
+        provider,
+        model,
         system: correctionSystem(lang),
         signal: ac.signal,
         messages: [{ role: "user", content: [{ type: "text", text: trimmed }] }]
-      });
+      };
+      if (reasoningEffort) req.reasoningEffort = reasoningEffort;
+      const stream = llm.stream(req);
       for await (const chunk of stream) {
         if (chunk && chunk.type === "text-delta" && typeof chunk.text === "string") {
           out += chunk.text;
@@ -4797,11 +4817,11 @@ function decodeBase64Audio(data) {
     throw new MimoTtsError("mimo_bad_audio", "audio payload is not valid base64");
   }
   const padLen = raw.length % 4 === 0 ? 0 : 4 - raw.length % 4;
-  const clean = padLen > 0 ? raw + "=".repeat(padLen) : raw;
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
+  const clean2 = padLen > 0 ? raw + "=".repeat(padLen) : raw;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(clean2)) {
     throw new MimoTtsError("mimo_bad_audio", "audio payload is not valid base64");
   }
-  return Buffer.from(clean, "base64");
+  return Buffer.from(clean2, "base64");
 }
 var MimoTtsEngine2 = class {
   voice;
@@ -5159,6 +5179,11 @@ var VOICE_SETTINGS_DEFAULTS = {
   bargeInSalvage: true,
   // Issue #15 批 4：LLM 纠错默认关（默认开=未申报的 I10 豁免+每条多一次 RTT/token）。
   llmCorrect: false,
+  // Issue #93：纠错独立模型（空 = 沿用默认模型）；采集端降噪默认开（可关以恢复 AEC 线性路径）。
+  llmCorrectProvider: "",
+  llmCorrectModel: "",
+  llmCorrectReasoningEffort: "",
+  noiseSuppression: true,
   // E1：在线预设默认空 = 手动（沿用 Config 文件值，零行为变化）。
   openaiPreset: "",
   openaiBaseUrl: "",
@@ -5202,6 +5227,10 @@ var DESC = {
   backchannelYield: en.descBackchannelYield,
   bargeInSalvage: en.descBargeInSalvage,
   llmCorrect: en.descLlmCorrect,
+  llmCorrectProvider: en.descLlmCorrectProvider,
+  llmCorrectModel: en.descLlmCorrectModel,
+  llmCorrectReasoningEffort: en.descLlmCorrectReasoningEffort,
+  noiseSuppression: en.descNoiseSuppression,
   openaiPreset: en.descOpenaiPreset,
   openaiBaseUrl: en.descOpenaiBaseUrl,
   openaiModel: en.descOpenaiModel,
@@ -5266,6 +5295,11 @@ function createVoiceSettingsSchema(defs) {
     llmCorrect: z2.boolean().default(d.llmCorrect).description(
       DESC.llmCorrect
     ),
+    // Issue #93：纠错独立模型（空 = 沿用宿主默认模型）与采集端降噪（默认开，可关）。
+    llmCorrectProvider: z2.string().default(d.llmCorrectProvider).description(DESC.llmCorrectProvider),
+    llmCorrectModel: z2.string().default(d.llmCorrectModel).description(DESC.llmCorrectModel),
+    llmCorrectReasoningEffort: z2.string().default(d.llmCorrectReasoningEffort).description(DESC.llmCorrectReasoningEffort),
+    noiseSuppression: z2.boolean().default(d.noiseSuppression).description(DESC.noiseSuppression),
     // E1：在线预设 id（'' = 手动沿用 Config 文件；已知 id 见 tts-openai.ts OPENAI_PRESETS）。
     openaiPreset: z2.string().default(d.openaiPreset).description(
       DESC.openaiPreset
@@ -5361,6 +5395,11 @@ var Config = z2.object({
   backchannelYield: z2.boolean().default(true),
   // Issue #15 批 4：LLM 纠错默认关。
   llmCorrect: z2.boolean().default(false),
+  // Issue #93：LLM 纠错独立模型（空 = 沿用宿主默认模型）与采集端降噪（默认开，可关）。
+  llmCorrectProvider: z2.string().default(""),
+  llmCorrectModel: z2.string().default(""),
+  llmCorrectReasoningEffort: z2.string().default(""),
+  noiseSuppression: z2.boolean().default(true),
   // Issue #15 批 1 / ADR-0012：打断语音抢救（默认 true，I10 有意豁免）。
   bargeInSalvage: z2.boolean().default(true),
   // I3 + M7（zod 界）：500-3000ms，与 settings schema 一致。
@@ -5401,6 +5440,10 @@ function voiceSettingsFromConfig(config) {
     yieldMs,
     bargeInSalvage,
     llmCorrect,
+    llmCorrectProvider,
+    llmCorrectModel,
+    llmCorrectReasoningEffort,
+    noiseSuppression,
     asrReplacements
   } = config;
   return {
@@ -5434,6 +5477,10 @@ function voiceSettingsFromConfig(config) {
     yieldMs,
     bargeInSalvage,
     llmCorrect,
+    llmCorrectProvider,
+    llmCorrectModel,
+    llmCorrectReasoningEffort,
+    noiseSuppression,
     asrReplacements,
     // E1：预设无 Config 基线（用户覆盖层专属），默认空 = 手动。
     openaiPreset: "",
@@ -5977,6 +6024,7 @@ function apply(ctx, config) {
           backchannelYield: vset.backchannelYield,
           bargeInSalvage: vset.bargeInSalvage,
           llmCorrect: vset.llmCorrect,
+          noiseSuppression: vset.noiseSuppression,
           yieldMs: vset.yieldMs,
           senseITN: vset.senseITN,
           cacheDir: config.cacheDir,
@@ -6088,7 +6136,11 @@ function apply(ctx, config) {
             respondJson2(res, 429, { code: "rate_limited", error: "rate limited", text: trimmed });
             return;
           }
-          void correctText(ctx, trimmed, lang).then((corrected) => {
+          void correctText(ctx, trimmed, lang, {
+            provider: vset.llmCorrectProvider,
+            model: vset.llmCorrectModel,
+            reasoningEffort: vset.llmCorrectReasoningEffort
+          }).then((corrected) => {
             respondJson2(res, 200, { text: corrected });
           }).catch(() => respondJson2(res, 200, { text: trimmed }));
         });

@@ -37,6 +37,6 @@ export const asrStub=`export function createAsrEngine(options) {
     async start(){this.active=true;this.starts++;this.state='listening'},async stop(){this.active=false;this.stops++;this.holding=false},
     beginHeld(){if(this.active)this.holding=true},endHeld(){this.holding=false},async discardSegment(){},forceSend(){},
     onTelemetry(){},onLevel(){},onError(){},onNotice(){},onState(fn){this.stateFn=fn},onPartial(fn){this.partialFn=fn},onSegment(fn){this.segmentFn=fn},
-    echoLevels(){return {floorRms:0,residualRms:0,peakRms:0}},
+    echoLevels(){return {floorRms:0,residualRms:0,peakRms:0}},hasPendingFinals(){return false},
   };globalThis.__micEngine=e;return e
 }`

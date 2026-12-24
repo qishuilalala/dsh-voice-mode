@@ -121,3 +121,6 @@ test/version-guard.test.mjs
 test/replay.test.mjs
 test/slot-resilience.test.mjs
 test/discovery-metadata.test.mjs
+test/issue93-autosend-e2e.test.mjs
+test/issue93-noise-suppression.test.mjs
+test/issue93-settings-wiring.test.mjs
