@@ -2,7 +2,7 @@
 
 | 层 | 脚本 | 说明 |
 | --- | --- | --- |
-| 单测/行为 | `pnpm test`（全部测试文件） | 覆盖设置、ASR、TTS、打断、安全与客户端 DOM 行为；源码直引 TypeScript，需 Node ≥22.18 |
+| 单测/行为 | `pnpm test`（全部测试脚本，`scripts/test-files.txt`：124 个 `*.test.mjs` + 2 个集成脚本） | 覆盖设置、ASR、TTS、打断、安全与客户端 DOM 行为；源码直引 TypeScript，需 Node ≥22.18 |
 | 类型 | `pnpm run typecheck` | host/client 双端；多版本见下 |
 | 兼容 L1/L2 | `scripts/check-anchors.mjs`、`scripts/typecheck-dual.sh` | 注入锚点存在性 + 指定 dsh 版本 host/client 类型 |
 | 冒烟 L3 | `scripts/smoke-runtime.sh` | 宿主启动、端点、麦克风/设置界面、console |

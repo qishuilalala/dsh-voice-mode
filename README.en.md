@@ -166,7 +166,7 @@ For bug reports, enter voice mode and click **Copy diagnostics** in the status b
 | [Chinese user guide](plugin/dsh-voice-mode/README.md) | Full 37-key settings table, online presets & local model config, API routes, permissions, security, development |
 | [English user guide](plugin/dsh-voice-mode/README.en.md) | Full user, configuration, privacy and developer guide |
 | [Compatibility contract](docs/compat-contract.md) | Verified `dsh` version matrix, OS/architecture/browser support and known boundaries |
-| [Documentation index](docs/README.md) | ADRs (0001–0017), compatibility, QA, maintenance state and discovery-entry audit |
+| [Documentation index](docs/README.md) | ADRs (0001–0018), compatibility, QA, maintenance state and discovery-entry audit |
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Build from source, checks, issue reports and release process |
 | [SECURITY.md](SECURITY.md) | Security policy, data boundaries and private vulnerability reports |

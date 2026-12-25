@@ -166,7 +166,7 @@ flowchart LR
 | [插件完整文档（中文）](plugin/dsh-voice-mode/README.md) | 全量 37 项设置表、在线预设与本地模型配置、API 路由、权限与数据流声明、开发说明 |
 | [English Documentation](plugin/dsh-voice-mode/README.en.md) | Full user, configuration, privacy, and developer guide in English |
 | [兼容契约](docs/compat-contract.md) | 已验证 `dsh` 版本矩阵、操作系统/架构/浏览器支持情况与未覆盖说明 |
-| [文档总索引](docs/README.md) | 架构决策（ADR 0001–0017）、兼容契约、QA、维护状态与分发入口审查 |
+| [文档总索引](docs/README.md) | 架构决策（ADR 0001–0018）、兼容契约、QA、维护状态与分发入口审查 |
 | [CHANGELOG.md](CHANGELOG.md) | 各版本变更记录 |
 | [贡献指南](CONTRIBUTING.md) | 源码构建、自动化检查、问题报告与发布检查 |
 | [SECURITY.md](SECURITY.md) | 安全策略、数据边界与私密漏洞报告方式 |

@@ -6,7 +6,7 @@
 | --- | --- |
 | [STATE](rules/STATE.md) | 当前版本、线上运行态、开放风险与下一步 |
 | [CONTEXT](../CONTEXT.md) | 开发者心智模型、关键不变量、代码地图 |
-| [ADR](adr/README.md) | 仍在约束实现的架构决策（0001–0017） |
+| [ADR](adr/README.md) | 仍在约束实现的架构决策（0001–0018） |
 | [兼容契约](compat-contract.md) | 已验证 dsh 版本、平台边界与复验方法 |
 | [QA](qa/README.md) | 真机最小清单、测试分层、离线门禁 |
 | [findings](findings/README.md) | 尚未闭环的重大审查/验证记录 |
