@@ -1,4 +1,4 @@
-# 当前恢复点（2026-12-24）
+# 当前恢复点（2026-12-26）
 
 > 只记录现在有效的事实和下一步；历史、过程与证据留在 Git 历史。任务完成后重写本文件，不追加流水账。
 
@@ -23,4 +23,4 @@
 - 用户：根 [README](../../README.md)、[插件说明](../../plugin/dsh-voice-mode/README.md) / [English](../../plugin/dsh-voice-mode/README.en.md)
 - 开发：根 [CONTEXT](../../CONTEXT.md)、[贡献指南](../../CONTRIBUTING.md)、[文档索引](../README.md)
 - 分发： [分发与可发现性](../distribution.md)。npm 0.7.62 已核验（229 字符双语描述、36 关键词、tarball sha512 与 registry integrity 一致、tarball 双产物 BUILD_TAG=7310da9；仓库当前 lib 由 PR #91 重建（构建提交 `a920a1c`，BUILD_TAG=a920a1c））；外部目录/商店不在本仓库跟踪或提交。
-- 测试：`cd plugin/dsh-voice-mode && pnpm run typecheck && pnpm test`；真机与离线门禁分别见 [must-verify-manually](../qa/must-verify-manually.md)、[offline-gates](../qa/offline-gates.md)。
+- 测试：`cd plugin/dsh-voice-mode && pnpm install --frozen-lockfile && pnpm run build && pnpm run typecheck && pnpm test`（干净 checkout 须先 build 生成 `lib/.msedge-tts.meta.json`）；真机与离线门禁分别见 [must-verify-manually](../qa/must-verify-manually.md)、[offline-gates](../qa/offline-gates.md)。
