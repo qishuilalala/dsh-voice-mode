@@ -1753,11 +1753,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       wakeDrainWaiters()
       stopRequested = false // Fix8：新一次启动清除取消标记
       startSeq++ // 防双路开麦：推进启动序号（startRecorder 入口捕获 mySeq，返回时按差序放弃旧启动）
-      // Important-2（R2）：捕获本次启动的世代——startRecorder 抛错时，若期间已发生过
-      // 新启动（stop→start 快速重进），不得把新会话的 'wake'/'listening' 踩成 'idle'
-      // （状态条误显退出但新会话在收音）。可达链：A 的 addModule 因 ctxA 被 stopRecorder
-      // 关闭而 reject → 回退路径在 null ctx 上抛 → 若无守卫，A 的 catch 踩 B 的状态。
-      // 与 stop() 的 myStopSeq 同构。
+      // 旧启动的 addModule 可能被 stop 中断。重进时保护新引擎状态，避免旧 catch 写回 idle。
       const myStartSeq = startSeq
       segmentEpoch++
       discardGen++ // 弃段令牌推进：作废在途定稿（新会话不得 emit 上一会话的文本）

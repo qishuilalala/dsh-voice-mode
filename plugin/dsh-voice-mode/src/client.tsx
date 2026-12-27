@@ -3411,16 +3411,12 @@ export function MicButton({
     autoSendPendingRef.current = snapshot
     autoSendTimerRef.current = setTimeout(() => {
       autoSendTimerRef.current = null
-      autoSendPendingRef.current = null
       const eng = engineRef.current
-      if (eng?.hasPendingFinals?.()) {
-        // 有新段在等识别结果，非空定稿会重排计时，空定稿由 onState 恢复。
-        autoSendPendingRef.current = snapshot
-        return
-      }
+      // 在途时保留快照。后句非空重排计时，空句由 onState 恢复。
+      if (eng?.hasPendingFinals?.()) return
+      autoSendPendingRef.current = null
       // #93 底噪能维持 speech。新开口由 onState/onPartial 取消计时。
       if (eng && eng.holding) return
-      // 到点前 AI 已开播 / 自动发送被关 → 不发（文字已留在草稿）。
       if (bus.ui.playing) return
       if (bootNow().autoSend === false) {
         // once + 不自动发送：说完这一段就收工，文字留在草稿里给用户改/发。
@@ -4115,14 +4111,19 @@ export function MicButton({
           }
           return
         }
-        preview = undefined
         if (onceRef.current) return // 本轮已提交，关麦后的残段不能进入下一稿。
         resetIdle()
         submitInFlightRef.current = false // Issue #15 批 3（审查 I-2）：新段=新提交周期
         bus.setUi({ partial: '' }) // 定稿即清实时字幕（防旧 partial 遮蔽思考/朗读状态条）
-        // I17：空定稿不得进入 beginOnceWait（不会提交新回合，否则干等 30s noStart 兜底）；
-        // hold 松手产生的空定稿直接清标记并短延迟退出。
         if (!trimmed) {
+          // onState 的空段清理在下一拍。先撤下本段实际写入的临时稿，绝不剥掉用户的同名尾字。
+          if (preview && meta?.force) {
+            if (!protectedInput() && draftRef.current === preview.draft) {
+              writeFinal('', composeDraft(preview.draft, preview.tail, ''))
+            }
+            lastPartialRef.current = ''
+            preview = undefined
+          }
           // 连续按住时前句已写入，末句识别为空。仅恢复这一次明确的松手意图。
           if (meta?.force && heldDraft && !engine.holding && !engine.hasPendingFinals?.()) {
             const saved = heldDraft
@@ -4146,6 +4147,7 @@ export function MicButton({
           return
         }
         heldDraft = null
+        preview = undefined
         // 新定稿取代旧的提交意图。写入失败不能提交之前的草稿。
         cancelAutoSend()
         cancelPendingSubmit()

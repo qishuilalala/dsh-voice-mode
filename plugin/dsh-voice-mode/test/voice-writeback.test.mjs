@@ -278,17 +278,23 @@ test('按住说话关掉自动发送，按钮和操作提示跟随实际的松�
   assert.equal(x.input.draft, '这条我自己发')
 })
 
-for (const edited of [false, true]) {
-  test('连续松手最后一句为空，前一句只在没有改稿时发送 · edited=' + edited, async t => {
+for (const [edited, partial] of [[false, false], [true, false], [false, true], [true, true]]) {
+  test(`连续松手末句空，前句仅在没有改稿时发送 · edited=${edited}, partial=${partial}`, async t => {
     const x = await mount(t)
     await x.configure({ mode: 'hold' })
     x.mic.hasPendingFinals = () => true
     await x.finish('上一句', { force: true })
     assert.deepEqual(x.submitted, [])
-    if (edited) { x.input.draft = '改稿'; await x.r.render() }
+    if (partial) {
+      x.mic.partialFn('临时字')
+      await x.r.render()
+      assert.equal(x.input.draft, '上一句 临时字')
+    }
+    if (edited) { x.input.draft = '改稿 临时字'; await x.r.render() }
     x.mic.hasPendingFinals = () => false
     await x.finish('', { force: true })
     assert.deepEqual(x.submitted, edited ? [] : ['上一句'])
+    if (edited) assert.equal(x.input.draft, '改稿 临时字')
     await x.finish('', { force: true })
     assert.deepEqual(x.submitted, edited ? [] : ['上一句'])
   })
