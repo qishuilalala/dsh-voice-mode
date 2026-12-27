@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # runtime 冒烟（防回归 I-3）：在隔离 DSH_HOME 上 boot 指定 dsh 核心 + voice-mode，
 # 验证 host 端点（/voice-mode、/voice-mode/config、/voice-mode/models/status），
-# 并在 playwright-core 可用时用 headless chromium 验证客户端 mic 按钮 + console 0 error。
+# 并用 headless chromium 验证客户端 mic 按钮 + console 0 error。
 #
 # 用法：bash scripts/smoke-runtime.sh <dsh-core-bin.js> [port]
 #   dsh-core-bin.js：目标 dsh 的 lib/bin.js 绝对路径（0.1.1 与 0.1.2 各自准备一份）。
@@ -20,6 +20,13 @@ fi
 BIN="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 PORT="${2:-3120}"
 [ -f "$BIN" ] || { echo "✗ dsh 核心不存在: $BIN"; exit 2; }
+
+node -e "require.resolve('playwright-core')" >/dev/null 2>&1 || {
+  echo "✗ 客户端冒烟需要 playwright-core" >&2; exit 2
+}
+if [ -n "${DSHVM_ELECTRON:-}" ] && ! command -v xvfb-run >/dev/null 2>&1; then
+  echo "✗ 桌面端冒烟需要 xvfb-run" >&2; exit 2
+fi
 
 # 插件来源：默认 link 本仓库；DSHVM_SPEC=0.7.17（或 npm tarball 路径）则按「别人全新安装」的方式装发布包验证。
 # 链接路径必须是原生格式：Git Bash/MSYS 下 $PWD 是 /c/... 形式，pnpm 在 Windows 上
@@ -189,35 +196,19 @@ check "/voice-mode/config"    "$BASE/voice-mode/config"     'ttsEngine'
 check "/voice-mode/models/status" "$BASE/voice-mode/models/status" 'asr'
 
 # 客户端冒烟（mic 按钮 + console 0 error）：需要 playwright-core + chromium
-if node -e "require.resolve('playwright-core')" >/dev/null 2>&1; then
-  echo "== 客户端冒烟（headless chromium）=="
-  if node scripts/smoke-client.mjs "$URL"; then
-    : # 通过
-  else
-    fail=1
-  fi
-  echo "== 客户端冒烟（中文界面：mic 文案语言）=="
-  if node scripts/smoke-client.mjs "$URL" --locale=zh-CN; then
-    : # 通过
-  else
-    fail=1
-  fi
-  echo "== 设置页冒烟（卡片入口 + 写入生效 + 刷新保留 + 国际化）=="
-  if DSH_HOME="$DSH_HOME" node scripts/smoke-settings.mjs "$URL"; then
-    : # 通过
-  else
-    fail=1
-  fi
-else
-  echo "   （跳过客户端冒烟：playwright-core 未安装）"
-fi
+echo "== 客户端冒烟（headless chromium）=="
+node scripts/smoke-client.mjs "$URL" || fail=1
+echo "== 客户端冒烟（中文界面：mic 文案语言）=="
+node scripts/smoke-client.mjs "$URL" --locale=zh-CN || fail=1
+echo "== 设置页冒烟（卡片入口 + 写入生效 + 刷新保留 + 国际化）=="
+DSH_HOME="$DSH_HOME" node scripts/smoke-settings.mjs "$URL" || fail=1
 
 # DSHVM_VOICE_CHAIN=1：语音全链路冒烟（真实语音→采集→/asr→识别；需本机已缓存 VITS/zipformer 模型）。
 #   与 DSHVM_ELECTRON 同设时改在桌面端外壳里跑（xvfb-run）。
 if [ -n "${DSHVM_VOICE_CHAIN:-}" ]; then
   echo "== 语音全链路冒烟（真实语音→识别）=="
   env -u DSHVM_ELECTRON node scripts/smoke-voice-chain.mjs "$URL" || fail=1
-  if [ -n "${DSHVM_ELECTRON:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
+  if [ -n "${DSHVM_ELECTRON:-}" ]; then
     echo "== 语音全链路冒烟（桌面端外壳内）=="
     xvfb-run -a node scripts/smoke-voice-chain.mjs "$URL" || fail=1
   fi
@@ -229,14 +220,10 @@ if [ -n "${DSHVM_ELECTRON:-}" ] && [ "$(printf '%s\n' 0.1.7-alpha.1 "$CORE_VER" 
   echo "== 桌面端外壳冒烟：跳过（dsh $CORE_VER < 0.1.7，桌面端自 0.1.7 起才有）=="
 elif [ -n "${DSHVM_ELECTRON:-}" ]; then
   echo "== 桌面端外壳冒烟（Electron + dsh-app://）=="
-  if command -v xvfb-run >/dev/null 2>&1; then
-    # 官方桌面端的静态首页取自打包的 dsh-web-frontend/dist；在被测核心里找到同一份
-    WEB_INDEX="$(find -L "$(dirname "$BIN")/../../.." -maxdepth 6 -path '*dsh-web-frontend/dist/index.html' 2>/dev/null | head -1)"
-    [ -n "$WEB_INDEX" ] && export DSHVM_WEB_DIST="$(dirname "$WEB_INDEX")"
-    xvfb-run -a node scripts/smoke-desktop-shell.mjs "$URL" || fail=1
-  else
-    echo "   （跳过：缺 xvfb-run）"
-  fi
+  # 官方桌面端的静态首页取自打包的 dsh-web-frontend/dist；在被测核心里找到同一份
+  WEB_INDEX="$(find -L "$(dirname "$BIN")/../../.." -maxdepth 6 -path '*dsh-web-frontend/dist/index.html' 2>/dev/null | head -1)"
+  [ -n "$WEB_INDEX" ] && export DSHVM_WEB_DIST="$(dirname "$WEB_INDEX")"
+  xvfb-run -a node scripts/smoke-desktop-shell.mjs "$URL" || fail=1
 fi
 
 # DSHVM_TTS_SMOKE=1：朗读引擎冒烟（vits/kokoro 真实合成；需本机已缓存模型，否则首次合成会下载）。

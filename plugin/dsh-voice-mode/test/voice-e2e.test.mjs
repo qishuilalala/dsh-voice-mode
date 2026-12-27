@@ -92,6 +92,7 @@ test('云朗读失败提示必须由浏览器验证，未启用闭环或参数�
 test('UTF-8 下 runtime 冒烟能进入安装，安装失败必须非零退出并回收目录', { skip: process.platform === 'win32' }, t => {
   const opts = isolated(t)
   const runtime = fileURLToPath(new URL('../scripts/smoke-runtime.sh', import.meta.url))
+  opts.env.NODE_PATH = fileURLToPath(new URL('../node_modules', import.meta.url))
   writeFileSync(join(opts.cwd, 'pnpm'), '#!/bin/sh\necho simulated-install-error >&2\nexit 7\n', { mode: 0o755 })
   const run = spawnSync('bash', [runtime, smoke], {
     ...opts, env: { ...opts.env, LC_ALL: 'en_US.UTF-8', TMPDIR: opts.cwd },
@@ -130,5 +131,27 @@ test('朗读冒烟必须确认切到目标引擎，失败不能拿上个引擎�
     assert.equal(run.status, failure ? 1 : 0, run.stdout + run.stderr)
     assert.equal(run.stdout.match(/preview=/g)?.length, failure ? 1 : 2)
     assert.equal(run.stdout.includes('preview=kokoro'), !failure)
+  }
+})
+
+test('客户端验收缺 Playwright 或要求桌面端却缺 xvfb 时不启动宿主也不报通过', { skip: process.platform === 'win32' }, t => {
+  const opts = isolated(t)
+  const runtime = fileURLToPath(new URL('../scripts/smoke-runtime.sh', import.meta.url))
+  writeFileSync(join(opts.cwd, 'pnpm'), '#!/bin/sh\nexit 7\n', { mode: 0o755 })
+  for (const desktop of [false, true]) {
+    const env = { ...opts.env }
+    if (desktop) {
+      env.NODE_PATH = fileURLToPath(new URL('../node_modules', import.meta.url))
+      env.DSHVM_ELECTRON = 'electron'
+      // 仅提供预检所需程序，CI 主机即使装有 Xvfb 也能稳定模拟缺失。
+      env.PATH = opts.cwd
+      for (const tool of ['dirname', 'basename', 'grep', 'node']) {
+        writeFileSync(join(opts.cwd, tool), '#!/bin/sh\nexport PATH=' + JSON.stringify(process.env.PATH) + '\nexec ' + tool + ' "$@"\n', { mode: 0o755 })
+      }
+    }
+    const run = spawnSync('/bin/bash', [runtime, smoke], { ...opts, env })
+    assert.equal(run.status, 2, run.stderr + run.stdout)
+    assert.match(run.stderr, desktop ? /xvfb-run/ : /playwright-core/)
+    assert.doesNotMatch(run.stdout, /冒烟通过/)
   }
 })

@@ -1,8 +1,7 @@
 /**
  * 冒烟资源边界回归：不启动真实 dsh，不联网。
- * 不在 npm test 链内：仅适用于 Linux，并断言 smoke-runtime.sh 的 systemd scope
- * 资源隔离与强制回收合同；当前脚本尚不具备这些实现，macOS 会明确跳过。
- * 本测试以桩替代 systemd-run，不要求真实 systemd 服务；保留断言，待对应实现恢复后验收。
+ * npm test 在 Linux 上验证 scope 资源隔离与强制回收，其他平台明确跳过。
+ * 本测试以桩替代 systemd-run、浏览器和宿主，客户端脚本必须真实走到三次调用。
  * 手动运行（插件目录）：node test/smoke-runtime.test.mjs [待验证的 smoke-runtime.sh 路径]
  */
 import assert from 'node:assert/strict'
@@ -33,7 +32,8 @@ stub('systemd-run', 'printf "%s\\n" "$@" > "$TRACE"; exit 37')
 stub('pnpm', 'mkdir -p node_modules/dsh-voice-mode; touch node_modules/dsh-voice-mode/package.json')
 stub('node', `
 case "$1" in
-  -e) exit 1 ;;
+  -e) [[ "$2" == *playwright-core* ]]; exit $? ;;
+  scripts/smoke-client.mjs|scripts/smoke-settings.mjs) echo "$1" >> "$CLIENT_TRACE"; exit 0 ;;
   -p) echo 0.2.2-rc.1; exit 0 ;;
 esac
 echo "$BASHPID" > "$HOST_PID_FILE"
@@ -49,7 +49,7 @@ case "$*" in
 esac`)
 const env = {
   ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: join(dir, 'tmp'),
-  TRACE: join(dir, 'scope.args'), HOST_PID_FILE: join(dir, 'host.pid'),
+  CLIENT_TRACE: join(dir, 'client.args'), TRACE: join(dir, 'scope.args'), HOST_PID_FILE: join(dir, 'host.pid'),
 }
 const run = (extra = {}) => spawnSync('bash', [resolve(script), join(dir, 'core.js'), '3155'], {
   cwd: dir, env: { ...env, ...extra }, encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL',
@@ -67,6 +67,8 @@ try {
   const normal = run()
   hostPid = Number(readFileSync(env.HOST_PID_FILE, 'utf8'))
   assert.equal(normal.status, 0, normal.stdout + normal.stderr)
+  assert.deepEqual(readFileSync(env.CLIENT_TRACE, 'utf8').trim().split('\n'),
+    ['scripts/smoke-client.mjs', 'scripts/smoke-client.mjs', 'scripts/smoke-settings.mjs'])
   assert.equal(alive(hostPid), false, '忽略 TERM 的宿主也必须被回收')
   const failed = run({ FAIL_CURL: '1' })
   hostPid = Number(readFileSync(env.HOST_PID_FILE, 'utf8'))
