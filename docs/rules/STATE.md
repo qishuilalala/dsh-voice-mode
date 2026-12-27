@@ -4,9 +4,9 @@
 
 ## 版本与运行态
 
-- **最新正式版**：`v0.7.63`（2026-12-27；兼容 dsh `0.4.0-alpha.3`、`0.4.0-rc.1`，矩阵 12/39/36；发布提交/tag/npm 待发版后回填）。
+- **最新正式版**：`v0.7.63`（2026-12-27；兼容 dsh `0.4.0-alpha.3` 与 `0.4.0-rc.1`，矩阵 12/39/36；发布提交 `5fa6c5b`，tag `v0.7.63` 指向 lib 提交 `4eb1512`；npm `latest=0.7.63`、`gitHead=4eb1512`，GitHub Release 已生成）。
 - **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.4.0-rc.1`（矩阵 12/39/36）；细节见 [兼容契约](../compat-contract.md)。构建使用 `vendor` 内锁定的 `@voice-mode/core@0.1.0`；`lib/` 与源码分提交。
-- **线上运行态**：2026-12-24 14:58:06 重启 dsh.service（旧 PID 2810479，2026-12-24 14:48:08 启动；新 PID 2814089，2026-12-24 14:58:06 启动），加载 v0.7.62 + PR #91 重建产物（`buildTag=a920a1c`），dsh 核心仍 `0.3.0-rc.1`；本地 `plugin/dsh-voice-mode/node_modules` 已按锁文件对齐（`@deepseek-ai/cordis 4.2.1`、`@deepseek-ai/schemastery 3.20.1`、`@types/react 19.3.4`、`playwright-core 1.66.1`、`typescript 7.1.2`）；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `buildTag=a920a1c`、`autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`；`/settings` 为 `managedBy=plugin`，用户覆盖（mode=hold、silenceMs=1500、shortcut=Ctrl+Shift+V、ttsEngine=mimo 等）全部保留，新字段 `llmCorrectProvider/Model/ReasoningEffort` 为 `""`；启动日志严重错误计数 0；client bundle rev `54b92883f0c0` 含 `hasPendingFinals`、`ECHO_TAIL_MS=400` 且 `BUILD_TAG=a920a1c`；本次重启由独立 transient 单元执行，会话经 `session-auto-resume` 恢复。
+- **线上运行态**：2026-12-27 09:20:05 重启 dsh.service（旧 PID 2814089，2026-12-24 14:58:06 启动；新 PID 3657672，2026-12-27 09:20:06 启动），加载 v0.7.63（`buildTag=5fa6c5b`），dsh 核心仍 `0.3.0-rc.1`；本地 `plugin/dsh-voice-mode/node_modules` 已按锁文件对齐（`@deepseek-ai/cordis 4.2.1`、`@deepseek-ai/schemastery 3.20.1`、`@types/react 19.3.4`、`playwright-core 1.66.1`、`typescript 7.1.2`）；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `buildTag=5fa6c5b`、`autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`；`/settings` 为 `managedBy=plugin`，用户覆盖（mode=hold、silenceMs=1500、shortcut=Ctrl+Shift+V、ttsEngine=mimo 等）全部保留，新字段 `llmCorrectProvider/Model/ReasoningEffort` 为 `""`；启动日志严重错误计数 0；client bundle rev `80c342792563` 含 `hasPendingFinals`、`ECHO_TAIL_MS=400` 且 `BUILD_TAG=5fa6c5b`；本次重启由独立 transient 单元执行，会话经 `session-auto-resume` 恢复。
 - **开发依赖（2026-12-24）**：PR #91 合并（`@deepseek-ai/cordis 4.2.1`、`@deepseek-ai/schemastery 3.20.1`、`@types/react 19.3.4`、`playwright-core 1.66.1`，`lib` 已重建且本地 node_modules 已按 `pnpm install --frozen-lockfile` 对齐）；PR #92 合并（TypeScript `7.1.2`，6 个 AST 守卫测试改走 `typescript/sync` + `typescript/ast` 兼容包装 `test/ts-ast.mjs`）；两项均已通过 CI/Scan。
 - **回滚锚点**：上一正式版本 `v0.7.62`，当前正式版本 `v0.7.63`。
 
@@ -22,5 +22,5 @@
 
 - 用户：根 [README](../../README.md)、[插件说明](../../plugin/dsh-voice-mode/README.md) / [English](../../plugin/dsh-voice-mode/README.en.md)
 - 开发：根 [CONTEXT](../../CONTEXT.md)、[贡献指南](../../CONTRIBUTING.md)、[文档索引](../README.md)
-- 分发： [分发与可发现性](../distribution.md)。npm 0.7.62 已核验（229 字符双语描述、36 关键词、tarball sha512 与 registry integrity 一致、tarball 双产物 BUILD_TAG=7310da9；仓库当前 lib 由 PR #91 重建（构建提交 `a920a1c`，BUILD_TAG=a920a1c））；外部目录/商店不在本仓库跟踪或提交。
+- 分发： [分发与可发现性](../distribution.md)。npm 0.7.63 已核验（229 字符双语描述、36 关键词、tarball sha512 与 registry integrity 一致、tarball 双产物 BUILD_TAG=4eb1512；仓库当前 lib 的 BUILD_TAG=5fa6c5b）；外部目录/商店不在本仓库跟踪或提交。
 - 测试：`cd plugin/dsh-voice-mode && pnpm install --frozen-lockfile && pnpm run build && pnpm run typecheck && pnpm test`（干净 checkout 须先 build 生成 `lib/.msedge-tts.meta.json`）；真机与离线门禁分别见 [must-verify-manually](../qa/must-verify-manually.md)、[offline-gates](../qa/offline-gates.md)。
