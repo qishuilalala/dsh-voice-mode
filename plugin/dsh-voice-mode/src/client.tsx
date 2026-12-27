@@ -36,6 +36,7 @@ import {
   isPrimaryPress,
   pointerUpAction,
   menuFocusIndex,
+  nextWritebackStrategy,
   onceFinished,
   registerScopeDispose,
   reportFocus,
@@ -2410,7 +2411,15 @@ interface MicProps extends VoiceSlotActions {
   sessionId?: string
   useSession?: <T>(sel: (s: any) => T) => T
   useInput?: <T>(sel: (s: any) => T) => T
-  inputActions?: { submit?: () => void; setDraft?: (text: string) => void }
+  /** 宿主 InputActions 的收窄视图：只声明本插件实际用到的成员。 */
+  inputActions?: {
+    submit?: () => void
+    setDraft?: (text: string) => void
+    /** 抓住当前光标位置与草稿版本，供 insertText 做版本校验（Issue #65 修复）。 */
+    captureInsertion?: () => { start: number; end: number; draftRev: number }
+    /** 在 span 处插入文本且不替换后续编辑与引用芯片（Issue #65 修复）。 */
+    insertText?: (text: string, span: { start: number; end: number; draftRev: number }) => boolean
+  }
 }
 
 /** host /config 的运行时引导参数（客户端每次进入语音模式重新拉取）。 */
@@ -2788,6 +2797,39 @@ export function MicButton({
   /** I-7：进入纪元——每次 enterMode / cancelPending 递增，在途的 enterMode 据此判断自己是否已被取消。 */
   const enterEpochRef = useRef(0)
   const actionsRef = useRef(inputActions)
+  // Issue #65：引用/附件是非文本态（quotes/attachmentIds 独立于 draft 字符串）。
+  // setDraft(纯文本) 会把 Lexical 的引用卡片/图片附件洗成纯文本+破图，因此有引用/
+  // 附件时改走宿主 insertText——它按「光标位置 + 草稿版本」插入，不替换引用芯片。
+  const quoteRef = useRef(0)
+  const attachRef = useRef(0)
+  /** 识别回填写草稿（Issue #65 修复）。
+   *
+   *  无引用/附件：整篇替换纯文本（保留 partial 尾替换语义，原行为）。
+   *  有引用/附件：改用 insertText，在光标处插入而不触碰引用卡片与附件。
+   *  insertText 要求 span.draftRev 与当前草稿版本一致，故每次调用前现抓；
+   *  返回 false 表示草稿在抓取后已变（用户正在打字）或提交在途，本次放弃写入，
+   *  状态条仍有预览，不丢字。 */
+  const writeDraft = React.useCallback((text: string): boolean => {
+    const actions = actionsRef.current
+    const strategy = nextWritebackStrategy({
+      quoteCount: quoteRef.current,
+      attachCount: attachRef.current,
+      canSetDraft: typeof actions?.setDraft === 'function',
+      canInsertText:
+        typeof actions?.captureInsertion === 'function' && typeof actions?.insertText === 'function',
+    })
+    if (strategy === 'skip') return false
+    try {
+      if (strategy === 'setDraft') {
+        actions!.setDraft!(text)
+        return true
+      }
+      const span = actions!.captureInsertion!()
+      return actions!.insertText!(text, span)
+    } catch {
+      return false
+    }
+  }, [])
   const submitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** 累积模式「静音到点才发」的延迟发送计时（区别于 submitTimerRef 的提交重试计时）。 */
   const autoSendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -3950,8 +3992,11 @@ export function MicButton({
         if (typeof partialActions?.setDraft !== 'function') return
         const composed = composeDraft(draftRef.current, lastPartialRef.current, text)
         if (!composed) return
-        // Issue #65 + I17：引用/附件非空时跳过回填，且必须在写 lastPartialRef 之前早退，
-        // 避免从未写入草稿的 partial 被记录为 tail 误剥真实草稿末尾。
+        // Issue #65 + I17：引用/附件非空时，partial 阶段仍跳过回填——partial 的语义是
+        // 「剥掉上次写入的尾、再拼新尾」，本质是整段替换；而 insertText 只会向前插入，
+        // 逐帧调用会不断追加重影。定稿时改由 writeDraft 走 insertText 一次写入（见下）。
+        // 早退必须在写 lastPartialRef 之前，避免从未写入草稿的 partial 被记成 tail、
+        // 误剥真实草稿末尾。
         if (shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) return
         lastPartialRef.current = text.trim()
         try {
@@ -3969,7 +4014,6 @@ export function MicButton({
         resetIdle()
         submitInFlightRef.current = false // Issue #15 批 3（审查 I-2）：新段=新提交周期
         bus.setUi({ partial: '' }) // 定稿即清实时字幕（防旧 partial 遮蔽思考/朗读状态条）
-        const actions = actionsRef.current
         const trimmed = text.trim()
         // 跨会话切换或卸载后迟到的收口定稿：绝不写进新会话输入框或触发提交，改为按原 sid 暂存。
         if (!mountedRef.current || sidRef.current !== sid) {
@@ -4011,18 +4055,12 @@ export function MicButton({
         // 尾不匹配 → composeDraft 自愈从定稿新起。
         let nextDraft = composeDraft(draftRef.current, lastPartialRef.current, trimmed)
         lastPartialRef.current = ''
-        // Issue #65：引用/附件非空时跳过定稿回填（同 onPartial 门控，防洗引用卡片）。
-        if (!shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
-          try {
-            // M9：删 else-if 死分支——与 if 条件字面重复，永不可达。
-            if (typeof actions?.setDraft === 'function') actions.setDraft(nextDraft)
-          } catch {
-            try {
-              actions?.setDraft?.(trimmed)
-            } catch {
-              // 提交失败：文字已留在草稿（Q16）
-            }
-          }
+        // Issue #65：引用/附件非空时不再跳过——改由 writeDraft 走 insertText，
+        // 在光标处插入定稿文本且不动引用卡片与图片附件。无引用时仍是 setDraft。
+        if (!writeDraft(nextDraft)) {
+          // insertText 版本校验失败（草稿在插入前被改动）：退回整段定稿文本再试一次。
+          // 仍失败则放弃，状态条保留预览，不丢字。
+          writeDraft(trimmed)
         }
         // 切标签页被动收口或当前页面处于后台：文字已稳妥进草稿并给出提示，绝不在后台自动发送半截句子。
         if (meta?.flushed || (typeof document !== 'undefined' && document.hidden)) {
@@ -4582,15 +4620,11 @@ export function MicButton({
   const liveDraft = useInputHook((s: any) => (s?.draft as string) ?? '') ?? ''
   const draftRef = useRef('')
   draftRef.current = liveDraft
-  // Issue #65：宿主引用/附件是非文本态（quotes/attachmentIds 独立于 draft 字符串；
-  // setDraft(纯文本) 会把 Lexical 的引用卡片/图片附件洗成纯文本+破图）。
-  // 识别回填（onPartial/onSegment）前若引用/附件非空则跳过 setDraft——状态条保留
-  // 预览，不丢字；提交路径（用户意图）不受影响，引用随提交发送。
+  // Issue #65：引用/附件计数实时同步进 ref，供 writeDraft 在事件回调里读最新值
+  // （回调不随渲染重建，ref 是唯一可靠的事实源）。
   const liveQuoteCount = useInputHook((s: any) => (s?.quotes as unknown[] | undefined)?.length ?? 0) ?? 0
   const liveAttachCount = useInputHook((s: any) => (s?.attachmentIds as unknown[] | undefined)?.length ?? 0) ?? 0
-  const quoteRef = useRef(0)
   quoteRef.current = liveQuoteCount
-  const attachRef = useRef(0)
   attachRef.current = liveAttachCount
   // Issue #15 批 3：partial 回填的尾记录——定稿时从草稿末尾剥掉它再拼定稿文本
   // （composeDraft 的 tail 参数；防 partial 被 double-append）。

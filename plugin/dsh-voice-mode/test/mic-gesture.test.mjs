@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { applyTurnEvent, auxClickPending, cancelPayload, clampMenuRect, createScopeBridge, decayConfirmCount, eqPaintMode, focusFailureAction, handleReplaced, isAuxClickToIgnore, isEditingShortcut, isGestureEnd, isPrimaryPress, menuFocusIndex, pointerUpAction, onceFinished, registerScopeDispose, reportFocus, shouldReleaseStopLine, shouldSkipDraftWriteback, takeToggleSlot } from '../src/mic-gesture.ts'
+import { applyTurnEvent, auxClickPending, cancelPayload, clampMenuRect, createScopeBridge, decayConfirmCount, eqPaintMode, focusFailureAction, handleReplaced, isAuxClickToIgnore, isEditingShortcut, isGestureEnd, isPrimaryPress, menuFocusIndex, nextWritebackStrategy, pointerUpAction, onceFinished, registerScopeDispose, reportFocus, shouldReleaseStopLine, shouldSkipDraftWriteback, takeToggleSlot } from '../src/mic-gesture.ts'
 import { createHttpScope } from '../src/settings-http-scope.ts'
 
 let passed = 0
@@ -389,13 +389,63 @@ t('接线：MicMenu 的二次钳制走 clampMenuRect（旧的内联算式已下�
 })
 t('引用态保护：引用/附件非空时跳过识别回填（Issue #65）', () => {
   assert.equal(shouldSkipDraftWriteback(0, 0), false, '无引用无附件应正常回填')
-  assert.equal(shouldSkipDraftWriteback(1, 0), true, '有引用应跳过回填（防洗引用卡片）')
-  assert.equal(shouldSkipDraftWriteback(0, 2), true, '有附件应跳过回填（防图片变破图）')
-  assert.equal(shouldSkipDraftWriteback(1, 1), true, '两者都有更应跳过')
+  assert.equal(shouldSkipDraftWriteback(1, 0), true, '有引用不得走 setDraft（防洗引用卡片）')
+  assert.equal(shouldSkipDraftWriteback(0, 2), true, '有附件不得走 setDraft（防图片变破图）')
+  assert.equal(shouldSkipDraftWriteback(1, 1), true, '两者都有更不得走 setDraft')
 })
-t('接线：onPartial/onSegment 回填前查引用门控（Issue #65）', () => {
+
+t('回填通道选择：有引用时改走 insertText 而非跳过（Issue #65 修复）', () => {
+  const base = { canSetDraft: true, canInsertText: true }
+  assert.equal(
+    nextWritebackStrategy({ ...base, quoteCount: 0, attachCount: 0 }),
+    'setDraft',
+    '无引用无附件仍走 setDraft（保留 partial 尾替换语义）',
+  )
+  assert.equal(
+    nextWritebackStrategy({ ...base, quoteCount: 1, attachCount: 0 }),
+    'insertText',
+    '有引用改走 insertText，插入而不洗引用卡片',
+  )
+  assert.equal(
+    nextWritebackStrategy({ ...base, quoteCount: 0, attachCount: 1 }),
+    'insertText',
+    '有附件改走 insertText，插入而不动附件',
+  )
+  assert.equal(
+    nextWritebackStrategy({ ...base, quoteCount: 2, attachCount: 3 }),
+    'insertText',
+    '两者都有同样走 insertText',
+  )
+})
+
+t('回填通道降级：宿主没有 insertText 时退回跳过，不误用 setDraft', () => {
+  assert.equal(
+    nextWritebackStrategy({ quoteCount: 1, attachCount: 0, canSetDraft: true, canInsertText: false }),
+    'skip',
+    '有引用且无 insertText：必须跳过，绝不能退回会洗引用的 setDraft',
+  )
+  assert.equal(
+    nextWritebackStrategy({ quoteCount: 0, attachCount: 0, canSetDraft: false, canInsertText: true }),
+    'skip',
+    '无引用但 setDraft 缺失：跳过（老宿主收窄槽位）',
+  )
+})
+
+t('接线：onPartial 仍按引用门控跳过，onSegment 改走 writeDraft（Issue #65 修复）', () => {
   const body = readFileSync(new URL('../src/client.tsx', import.meta.url), 'utf8')
-  assert.ok(body.includes('shouldSkipDraftWriteback(quoteRef.current, attachRef.current)'), '识别回填未走引用门控')
+  assert.ok(
+    body.includes('shouldSkipDraftWriteback(quoteRef.current, attachRef.current)'),
+    'onPartial 的引用门控被移除——partial 逐帧插入会产生重影',
+  )
+  assert.ok(body.includes('writeDraft(nextDraft)'), 'onSegment 未走 writeDraft 通道选择')
+  assert.ok(
+    body.includes('nextWritebackStrategy('),
+    'writeDraft 未按引用/附件数量选择通道',
+  )
+  assert.ok(
+    body.includes('captureInsertion') && body.includes('insertText!('),
+    'writeDraft 未调用宿主 insertText 路径',
+  )
 })
 
 // --------------------------------------------------------------------------

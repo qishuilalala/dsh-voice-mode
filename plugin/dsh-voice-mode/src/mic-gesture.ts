@@ -642,9 +642,34 @@ export function pushCaptionHistory(history: readonly string[], text: string, max
  *  宿主引用/附件是非文本态（quotes/attachmentIds 独立于 draft 字符串）；
  *  宿主 setDraft(纯文本) 会把 Lexical 的引用卡片/图片附件洗成纯文本与破图。
  *  引用或附件非空时，识别回填（onPartial/onSegment）必须跳过 setDraft——
- *  状态条保留预览，不丢字；提交路径（用户意图）不受此门控，引用随提交发送。 */
+ *  状态条保留预览，不丢字；提交路径（用户意图）不受此门控，引用随提交发送。
+ *
+ *  注意：这只是「不能用 setDraft」的判定，不是「不能回填」的判定。
+ *  宿主另有 insertText(text, span)，文档写明「without replacing subsequent
+ *  edits or reference chips」，引用/附件非空时应当改走它（见 nextWritebackStrategy）。 */
 export function shouldSkipDraftWriteback(quoteCount: number, attachCount: number): boolean {
   return quoteCount > 0 || attachCount > 0
+}
+
+/** 识别回填该走哪条宿主通道（Issue #65 修复，纯判定，无 DOM 依赖）。
+ *
+ *  - `setDraft`：无引用/附件，整篇替换纯文本，保留原有 partial 尾替换语义；
+ *  - `insertText`：有引用/附件，退化为此前「跳过、只留状态条预览」的替代方案——
+ *    在光标处插入而不触碰引用芯片与附件；
+ *  - `skip`：宿主未提供 insertText（老版本或收窄槽位），退回旧行为，不丢字。
+ */
+export type WritebackStrategy = 'setDraft' | 'insertText' | 'skip'
+
+export function nextWritebackStrategy(input: {
+  quoteCount: number
+  attachCount: number
+  canSetDraft: boolean
+  canInsertText: boolean
+}): WritebackStrategy {
+  if (!shouldSkipDraftWriteback(input.quoteCount, input.attachCount)) {
+    return input.canSetDraft ? 'setDraft' : 'skip'
+  }
+  return input.canInsertText ? 'insertText' : 'skip'
 }
 
 export const FIRST_USE_HINT_BASE = 'dshvm-first-use-hint-seen'

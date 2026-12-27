@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "5fa6c5b";
+globalThis.__DSHVM_BUILD_TAG__ = "1af8bb7";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -3499,6 +3499,12 @@ function pushCaptionHistory(history, text, max = CAPTION_HISTORY_MAX) {
 }
 function shouldSkipDraftWriteback(quoteCount, attachCount) {
   return quoteCount > 0 || attachCount > 0;
+}
+function nextWritebackStrategy(input) {
+  if (!shouldSkipDraftWriteback(input.quoteCount, input.attachCount)) {
+    return input.canSetDraft ? "setDraft" : "skip";
+  }
+  return input.canInsertText ? "insertText" : "skip";
 }
 var FIRST_USE_HINT_BASE = "dshvm-first-use-hint-seen";
 function firstUseHintKey(mode, base = FIRST_USE_HINT_BASE) {
@@ -9237,6 +9243,28 @@ function MicButton({
   const hostEnteredRef = (0, import_react3.useRef)(false);
   const enterEpochRef = (0, import_react3.useRef)(0);
   const actionsRef = (0, import_react3.useRef)(inputActions);
+  const quoteRef = (0, import_react3.useRef)(0);
+  const attachRef = (0, import_react3.useRef)(0);
+  const writeDraft = React2.useCallback((text) => {
+    const actions = actionsRef.current;
+    const strategy = nextWritebackStrategy({
+      quoteCount: quoteRef.current,
+      attachCount: attachRef.current,
+      canSetDraft: typeof actions?.setDraft === "function",
+      canInsertText: typeof actions?.captureInsertion === "function" && typeof actions?.insertText === "function"
+    });
+    if (strategy === "skip") return false;
+    try {
+      if (strategy === "setDraft") {
+        actions.setDraft(text);
+        return true;
+      }
+      const span = actions.captureInsertion();
+      return actions.insertText(text, span);
+    } catch {
+      return false;
+    }
+  }, []);
   const submitTimerRef = (0, import_react3.useRef)(null);
   const autoSendTimerRef = (0, import_react3.useRef)(null);
   const autoSendPendingRef = (0, import_react3.useRef)(null);
@@ -10125,7 +10153,6 @@ function MicButton({
         resetIdle();
         submitInFlightRef.current = false;
         bus.setUi({ partial: "" });
-        const actions = actionsRef.current;
         const trimmed = text.trim();
         if (!mountedRef.current || sidRef.current !== sid) {
           if (trimmed) {
@@ -10156,15 +10183,8 @@ function MicButton({
         }
         let nextDraft = composeDraft(draftRef.current, lastPartialRef.current, trimmed);
         lastPartialRef.current = "";
-        if (!shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
-          try {
-            if (typeof actions?.setDraft === "function") actions.setDraft(nextDraft);
-          } catch {
-            try {
-              actions?.setDraft?.(trimmed);
-            } catch {
-            }
-          }
+        if (!writeDraft(nextDraft)) {
+          writeDraft(trimmed);
         }
         if (meta?.flushed || typeof document !== "undefined" && document.hidden) {
           cancelAutoSend();
@@ -10602,9 +10622,7 @@ function MicButton({
   draftRef.current = liveDraft;
   const liveQuoteCount = useInputHook((s) => s?.quotes?.length ?? 0) ?? 0;
   const liveAttachCount = useInputHook((s) => s?.attachmentIds?.length ?? 0) ?? 0;
-  const quoteRef = (0, import_react3.useRef)(0);
   quoteRef.current = liveQuoteCount;
-  const attachRef = (0, import_react3.useRef)(0);
   attachRef.current = liveAttachCount;
   const lastPartialRef = (0, import_react3.useRef)("");
   const submitInFlightRef = (0, import_react3.useRef)(false);
