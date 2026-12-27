@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "0872d6a";
+globalThis.__DSHVM_BUILD_TAG__ = "0c6b083";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -1326,104 +1326,7 @@ import sherpa_onnx from "sherpa-onnx";
 // src/model-integrity.ts
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
-import { join as join2 } from "node:path";
-
-// scripts/model-tree.mjs
-import { randomUUID } from "node:crypto";
-import { readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-var MANIFEST = ".model-tree.json";
-var KOKORO_TREE = {
-  subdir: "espeak-ng-data",
-  sentinel: "espeak-ng-data/phontab",
-  minFiles: 355,
-  requiredFiles: ["phonindex", "phondata", "intonations"].map((name2) => "espeak-ng-data/" + name2)
-};
-function isSafeModelRel(rel, subdir) {
-  if (typeof rel !== "string" || !rel.startsWith(subdir + "/")) return false;
-  if (rel.includes("\\") || rel.includes("\0")) return false;
-  return !rel.split("/").some((seg) => seg === "" || seg === "." || seg === "..");
-}
-var isDataFile = (rel) => !rel.endsWith(".part") && !rel.includes("/.");
-function modelTreeIndex(files, { subdir, minFiles = 1, sentinel, requiredFiles = [] }, previous) {
-  const sizes = /* @__PURE__ */ new Map();
-  for (const file of files) {
-    const rel = file?.rel;
-    if (!isSafeModelRel(rel, subdir) || !isDataFile(rel)) continue;
-    const size = file.size ?? previous?.get(rel);
-    if (size !== void 0 && (!Number.isSafeInteger(size) || size <= 0)) return null;
-    sizes.set(rel, size);
-  }
-  if (!sizes.size || sizes.size < minFiles || sentinel && !sizes.has(sentinel)) return null;
-  if (!requiredFiles.every((rel) => sizes.has(rel))) return null;
-  return sizes;
-}
-function remoteModelTree(listing, options, previous) {
-  const files = options.revision ? listing.filter((e) => e.type === "file").map((e) => ({ rel: e.path, size: e.size })) : (listing.siblings ?? []).map((f) => ({ rel: f.rfilename, size: f.size }));
-  return modelTreeIndex(files, options, previous);
-}
-async function treeFileSize(path, expected) {
-  const st = await stat(path).catch(() => null);
-  return st?.isFile() && st.size > 0 && (expected === void 0 || st.size === expected) ? st.size : 0;
-}
-async function snapshot(repoDir, sizes) {
-  const files = [];
-  for (const [rel, expected] of sizes) {
-    const size = await treeFileSize(join(repoDir, rel), expected);
-    if (!size) return null;
-    files.push({ rel, size });
-  }
-  return files;
-}
-async function legacyComplete(options) {
-  const { repoDir, subdir, sentinel, minFiles } = options;
-  if (!sentinel || !minFiles || !await treeFileSize(join(repoDir, sentinel))) return false;
-  const pending = [subdir];
-  const files = [];
-  while (pending.length) {
-    const dir = pending.pop();
-    const entries = await readdir(join(repoDir, dir), { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      const rel = dir + "/" + entry.name;
-      if (!isDataFile(rel)) continue;
-      if (entry.isDirectory()) pending.push(rel);
-      else if (entry.isFile()) {
-        const size = await treeFileSize(join(repoDir, rel));
-        if (size) files.push({ rel, size });
-      }
-    }
-  }
-  return !!modelTreeIndex(files, options);
-}
-async function localModelTree(options) {
-  const { repoDir, subdir } = options;
-  let files;
-  try {
-    files = JSON.parse(await readFile(join(repoDir, subdir, MANIFEST), "utf8"))?.files;
-  } catch (error) {
-    return { complete: error.code === "ENOENT" && await legacyComplete(options), sizes: null };
-  }
-  if (!Array.isArray(files) || !files.every((f) => Number.isSafeInteger(f?.size))) return { complete: false, sizes: null };
-  const sizes = modelTreeIndex(files, options);
-  const complete = !!sizes && sizes.size === files.length && !!await snapshot(repoDir, sizes);
-  return { complete, sizes };
-}
-async function saveModelTree({ repoDir, subdir }, sizes) {
-  const files = await snapshot(repoDir, sizes);
-  if (!files) return false;
-  const path = join(repoDir, subdir, MANIFEST);
-  const tmp = path + "." + randomUUID() + ".part";
-  try {
-    await writeFile(tmp, JSON.stringify({ files }));
-    await rename(tmp, path);
-    return true;
-  } catch {
-    await unlink(tmp).catch(() => void 0);
-    return false;
-  }
-}
-
-// src/model-integrity.ts
 var verifiedCache = /* @__PURE__ */ new Map();
 var cacheKey = (st) => `${st.size}:${st.ino}:${st.ctimeMs}`;
 async function sha256OfFile(path) {
@@ -1437,7 +1340,6 @@ async function sha256OfFile(path) {
   });
   return hash.digest("hex");
 }
-var hasVerifiedFile = (path) => verifiedCache.has(path);
 function rememberFile(path, st, expected) {
   verifiedCache.set(path, `${cacheKey(st)}:${expected}`);
 }
@@ -1447,14 +1349,13 @@ async function verifyFile(path, st, expected) {
   rememberFile(path, st, expected);
   return true;
 }
-function localModelStatus(dir, specs, kokoro) {
+function localModelStatus(dir, specs) {
   let signature = "";
   let valid;
-  let treeReady;
   let checking;
   const read = (name2) => {
     try {
-      const st = statSync(join2(dir, name2));
+      const st = statSync(join(dir, name2));
       return st.isFile() ? st : void 0;
     } catch {
       return void 0;
@@ -1466,35 +1367,29 @@ function localModelStatus(dir, specs, kokoro) {
     const key = stats.map((st) => st ? cacheKey(st) : "-").join("/");
     if (signature !== key) {
       signature = key;
-      valid = treeReady = checking = void 0;
+      valid = checking = void 0;
     }
-    const complete = files.every((f) => f.size > 0) && (!kokoro || KOKORO_TREE.requiredFiles.every((name2) => (read(name2)?.size ?? 0) > 0));
+    const complete = files.every((f) => f.size > 0);
     if (!complete) {
-      treeReady = checking = void 0;
+      checking = void 0;
       return { files, ready: false, loading: false };
     }
-    if (canScan && !checking && valid !== false && (kokoro || valid === void 0)) {
+    if (canScan && !checking && valid === void 0) {
       const check = (async () => {
-        if (!valid) {
-          for (const [i, spec] of specs.entries()) {
-            const st = stats[i];
-            if (!st || !await verifyFile(join2(dir, spec.file), st, spec.sha256)) return false;
-          }
+        for (const [i, spec] of specs.entries()) {
+          const st = stats[i];
+          if (!st || !await verifyFile(join(dir, spec.file), st, spec.sha256)) return false;
         }
         return true;
       })();
       checking = check;
-      void check.then(async (ok) => {
+      void check.then((ok) => {
         if (checking !== check) return;
         valid = ok;
-        const tree = ok && (!kokoro || (await localModelTree({ ...KOKORO_TREE, repoDir: dir }).catch(() => null))?.complete === true);
-        if (checking === check) {
-          treeReady = tree;
-          checking = void 0;
-        }
+        checking = void 0;
       });
     }
-    return { files, ready: valid === true && treeReady === true, loading: !!checking && treeReady === void 0 };
+    return { files, ready: valid === true, loading: !!checking };
   };
 }
 
@@ -1502,6 +1397,19 @@ function localModelStatus(dir, specs, kokoro) {
 import { createWriteStream } from "node:fs";
 import { mkdir, rename as rename2, stat as stat2, unlink as unlink2 } from "node:fs/promises";
 import { join as join3 } from "node:path";
+
+// scripts/model-tree.mjs
+import { randomUUID } from "node:crypto";
+import { readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { join as join2 } from "node:path";
+var KOKORO_TREE = {
+  subdir: "espeak-ng-data",
+  sentinel: "espeak-ng-data/phontab",
+  minFiles: 355,
+  requiredFiles: ["phonindex", "phondata", "intonations"].map((name2) => "espeak-ng-data/" + name2)
+};
+
+// src/models.ts
 var HOST_PRIMARY = "https://huggingface.co";
 var HOST_FALLBACK = "https://hf-mirror.com";
 var ALLOWED_MODEL_HOSTNAMES = ["huggingface.co", "hf.co", "hf-mirror.com"];
@@ -1694,162 +1602,6 @@ async function downloadVerified(opts) {
     if (st) rememberFile(localPath, st, spec.sha256);
     return true;
   }
-}
-async function ensureModelTree(opts) {
-  const { repo, repoDir, subdir, primaryHost, allowCustomHost, broadcast } = opts;
-  const hosts = [...new Set([primaryHost, HOST_PRIMARY, HOST_FALLBACK].filter(Boolean))];
-  const subRoot = join3(repoDir, subdir);
-  const local = await localModelTree(opts);
-  if (local.complete) return true;
-  await mkdir(subRoot, { recursive: true }).catch(() => void 0);
-  const listing = opts.revision ? "/tree/" + opts.revision + "?recursive=true" : "?blobs=true";
-  let tree = null;
-  for (const host of hosts) {
-    if (opts.signal?.aborted) break;
-    const listAc = new AbortController();
-    const onListAbort = () => listAc.abort(opts.signal?.reason);
-    if (opts.signal?.aborted) onListAbort();
-    else opts.signal?.addEventListener("abort", onListAbort, { once: true });
-    const listIdle = makeIdleWatch(listAc, opts.idleTimeoutMs ?? MODEL_BODY_IDLE_TIMEOUT_MS);
-    try {
-      const res = await fetchWithHeadersTimeout(host + "/api/models/" + repo + listing, {
-        headers: { "user-agent": "dsh-voice-mode" }
-      }, listAc);
-      if (!redirectHostAllowed(res.url, allowCustomHost)) {
-        await res.body?.cancel().catch(() => void 0);
-        continue;
-      }
-      if (res.ok) {
-        listIdle.kick();
-        tree = remoteModelTree(await res.json(), opts, local.sizes);
-        if (tree) break;
-      } else {
-        await res.body?.cancel().catch(() => void 0);
-      }
-    } catch {
-      if (opts.signal?.aborted) break;
-    } finally {
-      listIdle.stop();
-      opts.signal?.removeEventListener("abort", onListAbort);
-    }
-  }
-  if (!tree) return false;
-  let allOk = true;
-  let done = 0;
-  const queue = [...tree];
-  const total = queue.length;
-  const worker = async () => {
-    for (; ; ) {
-      const entry = queue.shift();
-      if (!entry) return;
-      const [rel, expected] = entry;
-      const localPath = join3(repoDir, rel);
-      const partPath = localPath + ".part";
-      if (await treeFileSize(localPath, expected)) {
-        done++;
-        continue;
-      }
-      if (rel === opts.sentinel && (rel === KOKORO_TREE.sentinel || hasVerifiedFile(localPath))) {
-        allOk = false;
-        continue;
-      }
-      await mkdir(join3(repoDir, rel.slice(0, rel.lastIndexOf("/"))), { recursive: true }).catch(() => void 0);
-      let ok = false;
-      for (const host of hosts) {
-        try {
-          const encodedRel = rel.split("/").map(encodeURIComponent).join("/");
-          const url = host + "/" + repo + "/resolve/" + (opts.revision ?? "main") + "/" + encodedRel;
-          const ac = new AbortController();
-          const onAbort = () => ac.abort(opts.signal?.reason);
-          if (opts.signal?.aborted) onAbort();
-          else opts.signal?.addEventListener("abort", onAbort, { once: true });
-          const idle = makeIdleWatch(ac, opts.idleTimeoutMs ?? MODEL_BODY_IDLE_TIMEOUT_MS);
-          try {
-            const res = await fetchWithHeadersTimeout(url, { headers: { "user-agent": "dsh-voice-mode" }, redirect: "follow" }, ac);
-            if (!redirectHostAllowed(res.url, allowCustomHost)) {
-              await res.body?.cancel().catch(() => void 0);
-              continue;
-            }
-            if (res.status !== 200) {
-              await res.body?.cancel().catch(() => void 0);
-              continue;
-            }
-            idle.kick();
-            const reader = res.body?.getReader();
-            if (!reader) continue;
-            const sink = createWriteStream(partPath);
-            let size = 0;
-            await new Promise((resolve, reject) => {
-              let failed = false;
-              let wakeDrain = null;
-              sink.on("error", (e) => {
-                if (failed) return;
-                failed = true;
-                ac.abort(e);
-                wakeDrain?.();
-                wakeDrain = null;
-                void reader.cancel(e).catch(() => void 0);
-                reject(e);
-              });
-              sink.on("finish", resolve);
-              void (async () => {
-                try {
-                  for (; ; ) {
-                    if (failed) return;
-                    const r = await reader.read();
-                    if (r.done || failed) break;
-                    idle.kick();
-                    size += r.value.byteLength;
-                    if (!sink.write(r.value)) {
-                      await new Promise((r2) => {
-                        if (failed) {
-                          r2();
-                          return;
-                        }
-                        wakeDrain = r2;
-                        sink.once("drain", () => {
-                          wakeDrain = null;
-                          r2();
-                        });
-                      });
-                      if (failed) return;
-                      idle.kick();
-                    }
-                  }
-                  if (!failed) sink.end();
-                } catch (e) {
-                  if (!failed) {
-                    failed = true;
-                    sink.destroy(e);
-                    void reader.cancel(e).catch(() => void 0);
-                    reject(e);
-                  }
-                }
-              })();
-            });
-            if (size > 0 && (expected === void 0 || size === expected)) {
-              await rename2(partPath, localPath);
-              ok = true;
-              break;
-            }
-          } finally {
-            idle.stop();
-            opts.signal?.removeEventListener("abort", onAbort);
-          }
-        } catch {
-          if (opts.signal?.aborted) break;
-        }
-      }
-      if (ok) {
-        done++;
-        broadcast("asr-progress", { file: rel, percent: Math.round(done / total * 100) });
-      } else {
-        allOk = false;
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: 8 }, () => worker()));
-  return allOk && saveModelTree(opts, tree);
 }
 
 // src/asr-host.ts
@@ -3472,7 +3224,6 @@ var KOKORO_SHARED_FILES = [
   { file: "tokens.txt", sha256: "931ab2df2400cd65d580a22402024c2347ced8ae9ea300e545144b1aacc48e14" },
   { file: "lexicon-us-en.txt", sha256: "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14" },
   { file: "lexicon-zh.txt", sha256: "11111d8cd695fba2ace1367a1d0a708b586e6ef5c1f9be91da5d7eef129b651c" },
-  { file: "espeak-ng-data/phontab", sha256: "886f3fa402cb0ba73d483aa8ad000af47a6b7cc06293c75a97913fba68a530f6" },
   { file: "date-zh.fst", sha256: "eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718" },
   { file: "number-zh.fst", sha256: "743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd" },
   { file: "phone-zh.fst", sha256: "1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7" }
@@ -3481,7 +3232,6 @@ var kokoroWorkerPaths = (dir, modelFile) => ({
   model: join5(dir, modelFile),
   voices: join5(dir, "voices.bin"),
   tokens: join5(dir, "tokens.txt"),
-  dataDir: join5(dir, "espeak-ng-data"),
   lexicon: [join5(dir, "lexicon-us-en.txt"), join5(dir, "lexicon-zh.txt")].join(","),
   date: join5(dir, "date-zh.fst"),
   phone: join5(dir, "phone-zh.fst"),
@@ -3534,7 +3284,7 @@ function createSherpaLocalEngine(options) {
   let speed = 1;
   let ready = null;
   let engineLoading = false;
-  const localStatus = localModelStatus(repoDir, spec.files, options.kind === "kokoro");
+  const localStatus = localModelStatus(repoDir, spec.files);
   let engineError;
   let engineErrorCode;
   let nextId = 1;
@@ -3596,20 +3346,6 @@ function createSherpaLocalEngine(options) {
               });
               if (closed) return;
               if (!ok) throw new Error("local TTS model download/verify failed: " + f.file);
-            }
-            if (options.kind === "kokoro") {
-              const treeOk = await ensureModelTree({
-                repo: repoName,
-                repoDir,
-                ...KOKORO_TREE,
-                revision: spec.files[0].revision,
-                primaryHost: modelHost(),
-                allowCustomHost,
-                broadcast: trackedBroadcast,
-                signal: dlAbort.signal
-              });
-              if (closed) return;
-              if (!treeOk) throw new Error("local TTS model download failed: espeak-ng-data");
             }
             if (!child) {
               const runtime = options.kind === "kokoro" ? resolveNativeRuntime() : { env: process.env };
@@ -3873,6 +3609,8 @@ var en = {
   sendFailKept: "Send failed; text kept in draft",
   draftNotInserted: "Speech could not be inserted. Nothing was sent. Copy the text below or try again.",
   retryDraft: "Insert into draft",
+  copyDraft: "Copy text",
+  copyDraftFailed: "Copy failed \u2014 select the text below manually.",
   discardDraft: "Discard transcript",
   micDenied: "Microphone denied: allow mic access for this site",
   micBusy: "Microphone is in use by another program \u2014 close it and retry",
@@ -3897,6 +3635,7 @@ var en = {
   titleToggle: "Continuous listening \xB7 hold and release Ctrl while speaking to send now; Esc stops playback, click or double-Esc exits",
   titleToggleMac: "Continuous listening \xB7 hold and release \u2303 Control while speaking to send now; Esc stops playback, click or double-Esc exits",
   titleOnce: "One-shot mode \xB7 speak once to auto-send, exits after the reply finishes reading; click or double-Esc to exit",
+  titleOnceDraft: "One-shot mode \xB7 auto-send is off: keeps your draft and exits after speech; click or double-Esc to exit",
   titleEnter: "Enter voice mode",
   titleEnterHold: "Hold to talk: press and hold the mic directly to speak ({release}), or use the shortcut to enter",
   titleShortcutSuffix: " (shortcut: {keys})",
@@ -3908,6 +3647,8 @@ var en = {
   barHoldMac: "Hold to talk \xB7 hold the mic button or \u2303 Control to speak, {release} (Esc cancels)",
   barHolding: "Recording \u2014 {release} (slide up or press Esc to cancel)",
   barOnce: "One-shot \xB7 speak your request; sends on pause and exits after reading",
+  barOnceDraft: "One-shot \xB7 auto-send is off: keeps your draft and exits after speech",
+  holdNotRecorded: "The microphone was not ready yet \u2014 this hold-to-talk attempt was not recorded. Please try again.",
   barListening: "Voice mode \xB7 listening\u2026",
   wakeWord: "Wake word",
   sayWake: 'Say "{wake}" to start',
@@ -4131,6 +3872,7 @@ var en = {
   firstUseHold: "Hold the mic button or Ctrl to speak, {release}; press Esc or slide up to cancel",
   firstUseHoldMac: "Hold the mic button or \u2303 Control (Ctrl, not \u2318 Command) to speak, {release}; Esc cancels",
   firstUseOnce: "Speak one request \u2014 it sends after a pause and exits once the reply finishes reading",
+  firstUseOnceDraft: "Speak one request \u2014 it keeps your draft and exits after speech (auto-send is off)",
   firstUseWake: 'Say the wake word "{wake}" to start speaking (or say it together with your request)',
   modeInlineToggle: "Speak directly after entering \u2014 pauses auto-send; hold and release Ctrl while speaking to send now",
   modeInlineToggleMac: "Speak directly after entering \u2014 pauses auto-send; hold and release \u2303 Control while speaking to send now",

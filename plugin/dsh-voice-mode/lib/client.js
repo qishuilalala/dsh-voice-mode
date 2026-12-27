@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "0872d6a";
+globalThis.__DSHVM_BUILD_TAG__ = "0c6b083";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -1508,9 +1508,10 @@ function createAsrEngine(settings, sessionId) {
       if (trimmed) {
         holdTrimmed = true;
         if (uploadedSamples > 0) {
+          const trimmedEpoch = segmentEpoch;
           uploadedSamples = 0;
           segmentEpoch++;
-          void resetHostStream();
+          void resetHostStream(trimmedEpoch);
         }
       }
       if (segmentMs > MAX_SEGMENT_MS) finalizeSegment();
@@ -2070,6 +2071,7 @@ function createAsrEngine(settings, sessionId) {
       if (!active || !holdActive) return;
       holdActive = false;
       if (cancel) {
+        const cancelledEpoch = segmentEpoch;
         segmentEpoch++;
         holdTrimmed = false;
         segment = [];
@@ -2083,6 +2085,7 @@ function createAsrEngine(settings, sessionId) {
         speechActive = false;
         utteranceEndAt = null;
         forcePending = false;
+        void resetHostStream(cancelledEpoch);
         setState(wakeEnabled ? "wake" : "listening");
         return;
       }
@@ -2344,6 +2347,8 @@ var zh = {
   sendFailKept: "\u53D1\u9001\u5931\u8D25\uFF0C\u5DF2\u4FDD\u7559\u5728\u8349\u7A3F",
   draftNotInserted: "\u8BED\u97F3\u672A\u5199\u5165\uFF0C\u672A\u53D1\u9001\u3002\u53EF\u590D\u5236\u4E0B\u65B9\u6587\u5B57\u6216\u91CD\u8BD5\u3002",
   retryDraft: "\u91CD\u65B0\u586B\u5165\u8349\u7A3F",
+  copyDraft: "\u590D\u5236\u6587\u5B57",
+  copyDraftFailed: "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u4E0B\u65B9\u6587\u5B57\u3002",
   discardDraft: "\u4E22\u5F03\u8FD9\u6BB5\u8BED\u97F3\u6587\u5B57",
   micDenied: "\u9EA6\u514B\u98CE\u88AB\u62D2\u7EDD\uFF1A\u8BF7\u5728\u6D4F\u89C8\u5668\u5730\u5740\u680F\u5141\u8BB8\u9EA6\u514B\u98CE\u6743\u9650",
   micBusy: "\u9EA6\u514B\u98CE\u88AB\u5176\u4ED6\u7A0B\u5E8F\u5360\u7528\uFF1A\u8BF7\u5173\u95ED\u5360\u7528\u7A0B\u5E8F\u540E\u91CD\u8BD5",
@@ -2368,6 +2373,7 @@ var zh = {
   titleToggle: "\u6301\u7EED\u8046\u542C\u4E2D \xB7 \u8BF4\u8BDD\u65F6\u6309\u4F4F Ctrl \u677E\u5F00\u53EF\u7ACB\u5373\u53D1\u9001\uFF1B\u5355\u51FB Esc \u505C\u8BFB\uFF0C\u70B9\u51FB\u6216\u53CC\u51FB Esc \u9000\u51FA",
   titleToggleMac: "\u6301\u7EED\u8046\u542C\u4E2D \xB7 \u8BF4\u8BDD\u65F6\u6309\u4F4F \u2303 Control \u677E\u5F00\u53EF\u7ACB\u5373\u53D1\u9001\uFF1B\u5355\u51FB Esc \u505C\u8BFB\uFF0C\u70B9\u51FB\u6216\u53CC\u51FB Esc \u9000\u51FA",
   titleOnce: "\u8BF4\u5B8C\u5C31\u5173 \xB7 \u8BF4\u5B8C\u81EA\u52A8\u53D1\u9001\uFF0C\u56DE\u590D\u6717\u8BFB\u5B8C\u6BD5\u81EA\u52A8\u9000\u51FA\uFF1B\u5355\u51FB\u9EA6\u514B\u98CE\u6216\u53CC\u51FB Esc \u9000\u51FA",
+  titleOnceDraft: "\u8BF4\u5B8C\u5C31\u5173 \xB7 \u81EA\u52A8\u53D1\u9001\u5DF2\u5173\uFF1A\u8BF4\u5B8C\u4FDD\u7559\u8349\u7A3F\u5E76\u9000\u51FA\uFF1B\u5355\u51FB\u9EA6\u514B\u98CE\u6216\u53CC\u51FB Esc \u9000\u51FA",
   titleEnter: "\u8FDB\u5165\u8BED\u97F3\u5BF9\u8BDD\u6A21\u5F0F",
   titleEnterHold: "\u6309\u4F4F\u8BF4\u8BDD\uFF1A\u76F4\u63A5\u6309\u4F4F\u9EA6\u514B\u98CE\u5373\u53EF\u8BF4\u8BDD\uFF08{release}\uFF09\uFF0C\u6216\u6309\u5FEB\u6377\u952E\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F",
   titleShortcutSuffix: "\uFF08\u5FEB\u6377\u952E\uFF1A{keys}\uFF09",
@@ -2379,6 +2385,8 @@ var zh = {
   barHoldMac: "\u6309\u4F4F\u8BF4\u8BDD \xB7 \u6309\u4F4F\u9EA6\u514B\u98CE\u6309\u94AE\u6216\u957F\u6309 \u2303 Control \u8BF4\u8BDD\uFF0C{release}\uFF08Esc \u53D6\u6D88\uFF09",
   barHolding: "\u6B63\u5728\u6536\u97F3\uFF0C{release}\uFF08\u4E0A\u6ED1\u6216\u6309 Esc \u53D6\u6D88\uFF09",
   barOnce: "\u8BF4\u5B8C\u5C31\u5173 \xB7 \u76F4\u63A5\u8BF4\u51FA\u4E00\u53E5\uFF0C\u505C\u987F\u81EA\u52A8\u53D1\u9001\uFF0C\u8BFB\u5B8C\u81EA\u52A8\u9000\u51FA",
+  barOnceDraft: "\u8BF4\u5B8C\u5C31\u5173 \xB7 \u81EA\u52A8\u53D1\u9001\u5DF2\u5173\uFF1A\u8BF4\u5B8C\u4FDD\u7559\u8349\u7A3F\u5E76\u9000\u51FA",
+  holdNotRecorded: "\u9EA6\u514B\u98CE\u5C1A\u672A\u5C31\u7EEA\uFF0C\u672C\u6B21\u6309\u4F4F\u8BF4\u8BDD\u6CA1\u6709\u5F55\u5230\uFF0C\u8BF7\u91CD\u8BD5\u3002",
   barListening: "\u8BED\u97F3\u6A21\u5F0F \xB7 \u8046\u542C\u4E2D\u2026",
   wakeWord: "\u5524\u9192\u8BCD",
   sayWake: "\u8BF4\u300C{wake}\u300D\u5F00\u59CB",
@@ -2605,6 +2613,7 @@ var zh = {
   firstUseHold: "\u6309\u4F4F\u9EA6\u514B\u98CE\u6309\u94AE\u6216\u957F\u6309 Ctrl \u8BF4\u8BDD\uFF0C{release}\uFF1B\u6309 Esc \u6216\u4E0A\u6ED1\u53EF\u53D6\u6D88\u672C\u53E5",
   firstUseHoldMac: "\u6309\u4F4F\u9EA6\u514B\u98CE\u6309\u94AE\uFF0C\u6216\u957F\u6309\u952E\u76D8\u5DE6\u4E0B\u89D2 \u2303 Control\uFF08Ctrl\uFF0C\u975E \u2318 Command\uFF09\u8BF4\u8BDD\uFF0C{release}\uFF1BEsc \u53D6\u6D88",
   firstUseOnce: "\u76F4\u63A5\u8BF4\u51FA\u4E00\u53E5\uFF0C\u505C\u987F\u81EA\u52A8\u53D1\u9001\uFF0CAI \u6717\u8BFB\u5B8C\u81EA\u52A8\u9000\u51FA\u8BED\u97F3\u6A21\u5F0F",
+  firstUseOnceDraft: "\u76F4\u63A5\u8BF4\u51FA\u4E00\u53E5\uFF0C\u505C\u987F\u540E\u4FDD\u7559\u8349\u7A3F\u5E76\u9000\u51FA\u8BED\u97F3\u6A21\u5F0F\uFF08\u81EA\u52A8\u53D1\u9001\u5DF2\u5173\u95ED\uFF09",
   firstUseWake: "\u5148\u8BF4\u5524\u9192\u8BCD\u300C{wake}\u300D\u5F00\u542F\u8BC6\u522B\uFF08\u4E5F\u53EF\u8FDE\u7740\u6307\u4EE4\u4E00\u8D77\u8BF4\uFF09",
   modeInlineToggle: "\u8FDB\u5165\u540E\u76F4\u63A5\u5F00\u53E3\u8BF4\u8BDD\uFF0C\u505C\u987F\u81EA\u52A8\u53D1\u9001\uFF1B\u8BF4\u8BDD\u65F6\u6309\u4F4F Ctrl \u677E\u5F00\u53EF\u7ACB\u5373\u53D1\u9001",
   modeInlineToggleMac: "\u8FDB\u5165\u540E\u76F4\u63A5\u5F00\u53E3\u8BF4\u8BDD\uFF0C\u505C\u987F\u81EA\u52A8\u53D1\u9001\uFF1B\u8BF4\u8BDD\u65F6\u6309\u4F4F \u2303 Control \u677E\u5F00\u53EF\u7ACB\u5373\u53D1\u9001",
@@ -2804,6 +2813,8 @@ var en = {
   sendFailKept: "Send failed; text kept in draft",
   draftNotInserted: "Speech could not be inserted. Nothing was sent. Copy the text below or try again.",
   retryDraft: "Insert into draft",
+  copyDraft: "Copy text",
+  copyDraftFailed: "Copy failed \u2014 select the text below manually.",
   discardDraft: "Discard transcript",
   micDenied: "Microphone denied: allow mic access for this site",
   micBusy: "Microphone is in use by another program \u2014 close it and retry",
@@ -2828,6 +2839,7 @@ var en = {
   titleToggle: "Continuous listening \xB7 hold and release Ctrl while speaking to send now; Esc stops playback, click or double-Esc exits",
   titleToggleMac: "Continuous listening \xB7 hold and release \u2303 Control while speaking to send now; Esc stops playback, click or double-Esc exits",
   titleOnce: "One-shot mode \xB7 speak once to auto-send, exits after the reply finishes reading; click or double-Esc to exit",
+  titleOnceDraft: "One-shot mode \xB7 auto-send is off: keeps your draft and exits after speech; click or double-Esc to exit",
   titleEnter: "Enter voice mode",
   titleEnterHold: "Hold to talk: press and hold the mic directly to speak ({release}), or use the shortcut to enter",
   titleShortcutSuffix: " (shortcut: {keys})",
@@ -2839,6 +2851,8 @@ var en = {
   barHoldMac: "Hold to talk \xB7 hold the mic button or \u2303 Control to speak, {release} (Esc cancels)",
   barHolding: "Recording \u2014 {release} (slide up or press Esc to cancel)",
   barOnce: "One-shot \xB7 speak your request; sends on pause and exits after reading",
+  barOnceDraft: "One-shot \xB7 auto-send is off: keeps your draft and exits after speech",
+  holdNotRecorded: "The microphone was not ready yet \u2014 this hold-to-talk attempt was not recorded. Please try again.",
   barListening: "Voice mode \xB7 listening\u2026",
   wakeWord: "Wake word",
   sayWake: 'Say "{wake}" to start',
@@ -3062,6 +3076,7 @@ var en = {
   firstUseHold: "Hold the mic button or Ctrl to speak, {release}; press Esc or slide up to cancel",
   firstUseHoldMac: "Hold the mic button or \u2303 Control (Ctrl, not \u2318 Command) to speak, {release}; Esc cancels",
   firstUseOnce: "Speak one request \u2014 it sends after a pause and exits once the reply finishes reading",
+  firstUseOnceDraft: "Speak one request \u2014 it keeps your draft and exits after speech (auto-send is off)",
   firstUseWake: 'Say the wake word "{wake}" to start speaking (or say it together with your request)',
   modeInlineToggle: "Speak directly after entering \u2014 pauses auto-send; hold and release Ctrl while speaking to send now",
   modeInlineToggleMac: "Speak directly after entering \u2014 pauses auto-send; hold and release \u2303 Control while speaking to send now",
@@ -3355,6 +3370,29 @@ function shouldWritePartial(state) {
 }
 function needsInsert(input) {
   return !!(input?.quotes?.length || input?.occurrences?.length || input?.claim || input?.draft?.includes("> "));
+}
+function tailSpanFor(current, written, occurrences = []) {
+  if (!written?.tail || !written.draft.endsWith(written.tail)) return null;
+  if (!current.startsWith(written.draft)) return null;
+  const end = written.draft.length;
+  const start = end - written.tail.length;
+  const suffix = current.slice(end);
+  if (suffix) {
+    const quote = suffix.startsWith("> ");
+    const chip = occurrences.some((o) => o && o.offset === end && typeof o.clipboardText === "string" && suffix.startsWith(o.clipboardText));
+    if (!quote && !chip) return null;
+  }
+  return { start, end };
+}
+function replaceTail(actions, span, text, attachments) {
+  if (!actions?.captureInsertion || !actions.insertText) return null;
+  try {
+    const current = actions.captureInsertion();
+    if (!actions.insertText(text, { start: span.start, end: span.end, draftRev: current.draftRev })) return null;
+    return { text, revision: draftRevision(actions), attachments };
+  } catch {
+    return null;
+  }
 }
 function draftRevision(actions) {
   try {
@@ -7435,6 +7473,18 @@ var isSpeechFalseRun = 0;
 var lastReenterAt = 0;
 var MAX_STASHED_DRAFTS = 16;
 var stashedSessionDrafts = /* @__PURE__ */ new Map();
+var stashedTailCleanups = /* @__PURE__ */ new Map();
+function rememberTailCleanup(sessionId, preview) {
+  if (!sessionId || !preview?.tail) return;
+  stashedTailCleanups.delete(sessionId);
+  stashedTailCleanups.set(sessionId, preview);
+  while (stashedTailCleanups.size > MAX_STASHED_DRAFTS) {
+    const oldest = stashedTailCleanups.keys().next().value;
+    if (oldest === void 0) break;
+    stashedTailCleanups.delete(oldest);
+  }
+}
+var EMPTY_OCCURRENCES = [];
 var draftListeners = /* @__PURE__ */ new Set();
 function stashSessionDraft(sessionId, text, manual = false, preview) {
   const clean2 = text.trim();
@@ -9699,6 +9749,36 @@ function MicButton({
     if (typeof saved === "string") return !protectedInput() && draftRef.current.trim() === saved.trim();
     return saved.revision !== void 0 && saved.revision === draftRevision(actionsRef.current) && saved.attachments === attachmentsRef.current;
   };
+  const removeWrittenTail = (written) => {
+    if (!written?.tail || editingLocked()) return false;
+    const span = tailSpanFor(draftRef.current, written, occurrencesRef.current);
+    if (!span) return false;
+    const actions = actionsRef.current;
+    if (actions?.captureInsertion && actions.insertText) {
+      const start = span.start > 0 && draftRef.current[span.start - 1] === " " ? span.start - 1 : span.start;
+      if (!replaceTail(actions, { start, end: span.end }, "", attachmentsRef.current)) return false;
+      draftRef.current = draftRef.current.slice(0, start) + draftRef.current.slice(span.end);
+      return true;
+    }
+    if (protectedInput() || typeof actions?.setDraft !== "function") return false;
+    try {
+      const next = composeDraft(draftRef.current, written.tail, "");
+      actions.setDraft(next);
+      draftRef.current = next;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const replaceWrittenTail = (written, text) => {
+    if (!written?.tail || editingLocked()) return null;
+    const span = tailSpanFor(draftRef.current, written, occurrencesRef.current);
+    if (!span) return null;
+    const out = replaceTail(actionsRef.current, span, text, attachmentsRef.current);
+    if (!out) return null;
+    draftRef.current = draftRef.current.slice(0, span.start) + text + draftRef.current.slice(span.end);
+    return out;
+  };
   const submitDraftNow = (expectedText) => {
     cancelPendingSubmit();
     const actions = actionsRef.current;
@@ -10227,6 +10307,7 @@ function MicButton({
       } catch {
       }
       let spokenAttachments;
+      let preview;
       engine.onState((s) => {
         if (engineRef.current !== engine) return;
         bus.setUi({ state: s });
@@ -10248,13 +10329,18 @@ function MicButton({
             if (engineRef.current?.state === "speech") return;
             if (engineRef.current?.hasPendingFinals?.()) return;
             spokenAttachments = void 0;
-            let recovered = draftRef.current;
             if (lastPartialRef.current) {
-              recovered = composeDraft(recovered, lastPartialRef.current, "");
-            }
-            if (lastPartialRef.current) {
+              const written = preview;
+              const recovered = composeDraft(draftRef.current, lastPartialRef.current, "");
               lastPartialRef.current = "";
-              if (protectedInput() || writeFinal("", recovered) === null) {
+              preview = void 0;
+              if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null;
+              if (protectedInput()) {
+                if (!removeWrittenTail(written)) {
+                  cancelAutoSend();
+                  return;
+                }
+              } else if (writeFinal("", recovered) === null) {
                 cancelAutoSend();
                 return;
               }
@@ -10283,11 +10369,17 @@ function MicButton({
         if (engineRef.current !== engine) return;
         if (key === "backchannelDropped") {
           if (lastPartialRef.current) {
+            const written = preview;
             const composed = composeDraft(draftRef.current, lastPartialRef.current, "");
             lastPartialRef.current = "";
-            if (!shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
+            preview = void 0;
+            if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null;
+            if (protectedInput()) {
+              removeWrittenTail(written);
+            } else {
               try {
                 actionsRef.current?.setDraft?.(composed);
+                draftRef.current = composed;
               } catch {
               }
             }
@@ -10302,7 +10394,6 @@ function MicButton({
         const next = cur.length < WAVE_BARS ? [...cur, l] : [...cur.slice(1), l];
         bus.setUi({ levels: next });
       });
-      let preview;
       let heldDraft = null;
       engine.onPartial((text) => {
         if (engineRef.current !== engine || onceRef.current) return;
@@ -10328,6 +10419,7 @@ function MicButton({
           draftRef.current = composed;
           lastPartialRef.current = text.trim();
           preview = { draft: composed, tail: lastPartialRef.current };
+          currentPreviewRef.current = { sid, preview };
         } catch {
         }
       });
@@ -10342,16 +10434,20 @@ function MicButton({
           return;
         }
         if (onceRef.current) return;
+        const written = preview;
         resetIdle();
         submitInFlightRef.current = false;
         bus.setUi({ partial: "" });
         if (!trimmed) {
-          if (preview && meta?.force) {
-            if (!protectedInput() && draftRef.current === preview.draft) {
-              writeFinal("", composeDraft(preview.draft, preview.tail, ""));
+          if (written && meta?.force) {
+            if (protectedInput()) {
+              removeWrittenTail(written);
+            } else if (draftRef.current === written.draft) {
+              writeFinal("", composeDraft(written.draft, written.tail, ""));
             }
             lastPartialRef.current = "";
             preview = void 0;
+            if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null;
           }
           if (meta?.force && heldDraft && !engine.holding && !engine.hasPendingFinals?.()) {
             const saved = heldDraft;
@@ -10375,6 +10471,7 @@ function MicButton({
         }
         heldDraft = null;
         preview = void 0;
+        if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null;
         cancelAutoSend();
         cancelPendingSubmit();
         correctCycleRef.current++;
@@ -10383,7 +10480,15 @@ function MicButton({
         const changedToRich = lastPartialRef.current !== "" && protectedInput();
         const composed = composeDraft(draftRef.current, lastPartialRef.current, trimmed);
         lastPartialRef.current = "";
-        const nextDraft = attachmentsChanged || changedToRich || stashedSessionDrafts.has(sid) ? null : writeFinal(trimmed, composed);
+        let nextDraft;
+        if (attachmentsChanged || stashedSessionDrafts.has(sid)) {
+          if (changedToRich) removeWrittenTail(written);
+          nextDraft = null;
+        } else if (changedToRich) {
+          nextDraft = replaceWrittenTail(written, trimmed);
+        } else {
+          nextDraft = writeFinal(trimmed, composed);
+        }
         if (nextDraft === null) {
           retainFinal(sid, trimmed);
           if (!engine.holding && !engine.hasPendingFinals?.() && (holdReleaseExitRef.current || bootNow().mode === "once")) {
@@ -10448,7 +10553,7 @@ function MicButton({
         const wake = cfg.wakeWord.trim();
         const guide = cfg.mode === "hold" ? t(IS_MAC ? "firstUseHoldMac" : "firstUseHold", {
           release: t(cfg.autoSend === false ? "releaseToDraft" : "releaseToSend")
-        }) : wake ? t("firstUseWake", { wake }) : cfg.mode === "once" ? t("firstUseOnce") : t("firstUseToggle");
+        }) : wake ? t("firstUseWake", { wake }) : cfg.mode === "once" ? cfg.autoSend === false ? t("firstUseOnceDraft") : t("firstUseOnce") : t("firstUseToggle");
         bus.setNotice(guide);
       }
       if (pendingHoldRef.current) {
@@ -10461,7 +10566,7 @@ function MicButton({
           engineRef.current?.endHeld(true);
           if (holdReleaseExitRef.current) {
             clearHoldExit();
-            void exitModeRef.current("manual");
+            void exitModeRef.current("manual").then(() => bus.setNotice(t("holdNotRecorded")));
           }
         }
       }
@@ -10514,12 +10619,23 @@ function MicButton({
     prevSidRef.current = sessionId;
     sidRef.current = sessionId;
     if (prevSid && prevSid !== sessionId) {
+      if (currentPreviewRef.current?.sid === prevSid) {
+        rememberTailCleanup(prevSid, currentPreviewRef.current.preview);
+      }
+      currentPreviewRef.current = null;
       enterEpochRef.current++;
       lastPartialRef.current = "";
       if (localRef.current !== "off") void exitModeRef.current("manual", prevSid);
     }
     setUnwritten(null);
     if (!sessionId) return;
+    const saved = stashedSessionDrafts.get(sessionId);
+    const staleTail = stashedTailCleanups.get(sessionId);
+    if (staleTail) {
+      const fastRestore = saved && !saved.manual && saved.preview && !protectedInput() && draftRef.current === saved.preview.draft;
+      if (!fastRestore) removeWrittenTail(staleTail);
+      stashedTailCleanups.delete(sessionId);
+    }
     const showPending = (sid) => {
       if (sid !== sessionId) return;
       const saved2 = stashedSessionDrafts.get(sid);
@@ -10530,7 +10646,6 @@ function MicButton({
       correctCycleRef.current++;
       setUnwritten({ sid, text: saved2.text });
     };
-    const saved = stashedSessionDrafts.get(sessionId);
     if (saved) {
       const preview = saved.preview;
       const modified = preview && (protectedInput() || draftRef.current !== preview.draft);
@@ -10895,6 +11010,9 @@ function MicButton({
   const draftRef = (0, import_react3.useRef)("");
   draftRef.current = liveDraft;
   const liveQuoteCount = useInputHook((s) => needsInsert(s) ? 1 : 0) ?? 0;
+  const liveOccurrences = useInputHook((s) => Array.isArray(s?.occurrences) ? s.occurrences : EMPTY_OCCURRENCES) ?? EMPTY_OCCURRENCES;
+  const occurrencesRef = (0, import_react3.useRef)(liveOccurrences);
+  occurrencesRef.current = liveOccurrences;
   const attachmentIds = useInputHook((s) => JSON.stringify(s?.attachmentIds ?? [])) ?? "[]";
   const attachmentsRef = (0, import_react3.useRef)(attachmentIds);
   attachmentsRef.current = attachmentIds;
@@ -10903,6 +11021,7 @@ function MicButton({
   const attachRef = (0, import_react3.useRef)(0);
   attachRef.current = attachmentIds === "[]" ? 0 : 1;
   const lastPartialRef = (0, import_react3.useRef)("");
+  const currentPreviewRef = (0, import_react3.useRef)(null);
   const submitInFlightRef = (0, import_react3.useRef)(false);
   const correctCycleRef = (0, import_react3.useRef)(0);
   const livePhase = useInputHook((s) => s?.phase ?? "") ?? "";
@@ -11223,7 +11342,7 @@ function MicButton({
   const shortcutDisp = formatShortcutForDisplay(bootNow().shortcut, IS_MAC);
   const composerDisp = formatShortcutForDisplay(bootNow().composerShortcut, IS_MAC);
   const shortcutSuffix = shortcutDisp && composerDisp ? t("titleShortcutComposerSuffix", { keys: shortcutDisp, composerKeys: composerDisp }) : shortcutDisp ? t("titleShortcutSuffix", { keys: shortcutDisp }) : composerDisp ? t("titleShortcutSuffix", { keys: composerDisp }) : "";
-  const title = bus.ui.error ? String(bus.ui.error) : reading ? t("stopReading") : on ? `${holdMode ? IS_MAC ? t("titleHoldMac", { release }) : t("titleHold", { release }) : bootNow().mode === "once" ? t("titleOnce") : IS_MAC ? t("titleToggleMac") : t("titleToggle")}${shortcutDisp ? t("titleShortcutSuffix", { keys: shortcutDisp }) : ""}` : `${holdMode ? t("titleEnterHold", { release }) : t("titleEnter")}${shortcutSuffix}`;
+  const title = bus.ui.error ? String(bus.ui.error) : reading ? t("stopReading") : on ? `${holdMode ? IS_MAC ? t("titleHoldMac", { release }) : t("titleHold", { release }) : bootNow().mode === "once" ? bootNow().autoSend === false ? t("titleOnceDraft") : t("titleOnce") : IS_MAC ? t("titleToggleMac") : t("titleToggle")}${shortcutDisp ? t("titleShortcutSuffix", { keys: shortcutDisp }) : ""}` : `${holdMode ? t("titleEnterHold", { release }) : t("titleEnter")}${shortcutSuffix}`;
   return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "dshvm-mic-group", "data-dshvm": "mic-group", children: [
       unwritten && unwritten.sid === sessionId && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "dshvm-recovery", role: "status", "aria-live": "polite", children: [
@@ -11237,6 +11356,14 @@ function MicButton({
           stashedSessionDrafts.delete(unwritten.sid);
           setUnwritten(null);
         }, children: t("retryDraft") }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", onClick: () => {
+          const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : void 0;
+          if (!clipboard?.writeText) {
+            bus.setNotice(t("copyDraftFailed"));
+            return;
+          }
+          void clipboard.writeText(unwritten.text).catch(() => bus.setNotice(t("copyDraftFailed")));
+        }, children: t("copyDraft") }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", onClick: () => {
           stashedSessionDrafts.delete(unwritten.sid);
           setUnwritten(null);
@@ -11428,7 +11555,7 @@ function VoiceStatusBar({ bus, sessionId }) {
   if (!isActive || b.ui.boot?.showStatusBar === false) return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_jsx_runtime2.Fragment, {});
   const manualBargeIn = b.ui.boot?.bargeInMode === "manual" || b.ui.bargeInDetectFallback === true;
   const release = t(b.ui.mode === "hold" && b.ui.boot?.autoSend === false ? "releaseToDraft" : "releaseToSend");
-  const stateText = b.ui.state === "loading-model" ? t("loadingModel") : b.ui.state === "transcribing" ? transcribingSec >= 2 ? t("recognizingSec").replace("{sec}", String(transcribingSec)) : t("recognizing") : b.ui.holding ? t("barHolding", { release }) : b.ui.state === "wake" ? t("sayWake").replace("{wake}", b.ui.wakeWord || t("wakeWord")) : b.ui.state === "speech" ? b.ui.mode === "hold" ? t("holdDots") : t("listening") : b.ui.playing ? manualBargeIn ? IS_MAC ? t("readingManualMac") : t("readingManual") : t("reading") : b.ui.turn === "agent-speaking" ? b.ui.ttsNotice || t("thinking") : b.ui.mode === "hold" ? IS_MAC ? t("barHoldMac", { release }) : t("barHold", { release }) : b.ui.mode === "once" ? t("barOnce") : t("barListening");
+  const stateText = b.ui.state === "loading-model" ? t("loadingModel") : b.ui.state === "transcribing" ? transcribingSec >= 2 ? t("recognizingSec").replace("{sec}", String(transcribingSec)) : t("recognizing") : b.ui.holding ? t("barHolding", { release }) : b.ui.state === "wake" ? t("sayWake").replace("{wake}", b.ui.wakeWord || t("wakeWord")) : b.ui.state === "speech" ? b.ui.mode === "hold" ? t("holdDots") : t("listening") : b.ui.playing ? manualBargeIn ? IS_MAC ? t("readingManualMac") : t("readingManual") : t("reading") : b.ui.turn === "agent-speaking" ? b.ui.ttsNotice || t("thinking") : b.ui.mode === "hold" ? IS_MAC ? t("barHoldMac", { release }) : t("barHold", { release }) : b.ui.mode === "once" ? b.ui.boot.autoSend === false ? t("barOnceDraft") : t("barOnce") : t("barListening");
   const bars = Array.from({ length: WAVE_BARS }, (_, i) => b.ui.levels[i] ?? 0);
   const botBars = Array.from({ length: WAVE_BARS }, (_, i) => b.ui.botLevels[i] ?? 0);
   const telParts = [];

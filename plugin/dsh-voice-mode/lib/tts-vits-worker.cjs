@@ -59,7 +59,6 @@ async function createEngine() {
           model: initPaths.model,
           voices: initPaths.voices,
           tokens: initPaths.tokens,
-          dataDir: initPaths.dataDir,
           lexicon: initPaths.lexicon
         },
         // 2 线程：留核给主进程的 ASR 解码（4 线程满核会饿死识别，
