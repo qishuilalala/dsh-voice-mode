@@ -16,10 +16,10 @@ import { fork, type ChildProcess } from 'node:child_process'
 import { NativeRuntimeUnavailableError, resolveNativeRuntime } from './tts-runtime.ts'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { statSync } from 'node:fs'
+import { localModelStatus } from './model-integrity.ts'
 import { ensureModelFile, ensureModelTree, type ModelFileSpec } from './models.ts'
-import { KOKORO_TREE, localModelTree } from '../scripts/model-tree.mjs'
-import type { TtsEngine, TtsEngineStatus, TtsFileStatus } from './tts-queue.ts'
+import { KOKORO_TREE } from '../scripts/model-tree.mjs'
+import type { TtsEngine, TtsEngineStatus } from './tts-queue.ts'
 import { parseEmotionTags } from './emotion.ts'
 
 export const TTS_MODEL_REPO = 'csukuangfj/sherpa-onnx-vits-zh-ll'
@@ -269,18 +269,7 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
   let ready: Promise<void> | null = null
   /** 引擎/模型现状（设置面板轮询）：加载中 / 最近错误。 */
   let engineLoading = false
-  // status() 是同步接口。关键文件立即检查，整树异步扫描，同一时刻复用一次检查。
-  let treeReady: boolean | undefined
-  let treeCheck: Promise<boolean> | undefined
-  const fileStatus = (name: string): TtsFileStatus => {
-    try {
-      const st = statSync(join(repoDir, name))
-      return { name, exists: st.isFile(), size: st.size }
-    } catch {
-      return { name, exists: false, size: 0 }
-    }
-  }
-  const nonempty = (file: TtsFileStatus): boolean => file.exists && file.size > 0
+  const localStatus = localModelStatus(repoDir, spec.files, options.kind === 'kokoro')
   let engineError: string | undefined
   /** 稳定错误码（目前仅 kokoro_needs_node）；供设置面板按界面语言翻译。 */
   let engineErrorCode: string | undefined
@@ -384,8 +373,6 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
               signal: dlAbort.signal,
             })
             if (closed) return // R15：整树补全窗内 close → 不 fork（同上）
-            treeCheck = undefined // 让较早开始的状态扫描失效
-            treeReady = treeOk
             if (!treeOk) throw new Error('local TTS model download failed: espeak-ng-data')
           }
           // 2) 子进程：加载模型并合成（同步 CPU 在子进程内，不阻塞主线程；
@@ -500,25 +487,8 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
       }
     },
     status(): TtsEngineStatus {
-      // 本地引擎：按 spec 清单统计当前模型文件现状（存在/字节），用于设置面板展示。
-      // local.ready = 全部必需模型文件已就绪（缓存完整）；引擎 ready = 子进程已 init。
-      const files = spec.files.map(f => fileStatus(f.file))
-      const filesReady = files.every(nonempty)
-      if (options.kind === 'kokoro') {
-        if (!filesReady || !KOKORO_TREE.requiredFiles.every(name => nonempty(fileStatus(name)))) {
-          treeReady = undefined
-          treeCheck = undefined
-        } else if (!treeCheck && !starting && !closed) {
-          const check = localModelTree({ ...KOKORO_TREE, repoDir }).then(result => result.complete, () => false)
-          treeCheck = check
-          void check.then(complete => {
-            if (treeCheck !== check) return
-            treeReady = complete
-            treeCheck = undefined
-          })
-        }
-      }
-      const loading = engineLoading || (treeReady === undefined && !!treeCheck)
+      const local = localStatus(!starting && !closed)
+      const loading = engineLoading || local.loading
       return {
         engine: options.kind,
         ready: childInit === true,
@@ -528,10 +498,10 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
         progress: downloadProgress ?? undefined,
         local: {
           repo: repoName,
-          ready: filesReady && (options.kind !== 'kokoro' || treeReady === true),
+          ready: local.ready,
           loading,
           error: engineError,
-          files,
+          files: local.files,
         },
       }
     },

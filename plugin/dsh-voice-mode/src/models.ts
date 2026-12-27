@@ -8,7 +8,8 @@
  *    白名单之外的域名一律拒绝；自定义镜像需显式 allowCustomModelHost；
  *  - 校验失败（篡改/损坏）跨全部上游重试后仍然失败时，fail-loud 上报。
  */
-import { createHash } from 'node:crypto'
+import { hasVerifiedFile, rememberFile, sha256OfFile, verifyFile } from './model-integrity.ts'
+export { sha256OfFile } from './model-integrity.ts'
 import { createWriteStream } from 'node:fs'
 import { mkdir, rename, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -91,28 +92,6 @@ export function redirectHostAllowed(finalUrl: string, allowCustomHost: boolean):
 }
 
 /**
- * I-10：SHA256 校验结果缓存（path → size+mtime+sha，仅缓存「已匹配 spec」的正结果）。
- * 每次 barge-in 杀子进程后 ensureReady 都会重走 ensureModelFile；239MB 全量哈希在 host
- * 主线程分块执行 0.6–1.6s（期间 /asr、SSE 心跳、LLM 流抖动）。文件 size+ino+ctime 不变即视为未被改动
- * （用 ctime 而非 mtime：utimes / cp -p / 解压能回填 mtime，改不了 ctime）。
- */
-const verifiedCache = new Map<string, string>()
-const cacheKey = (st: { size: number; ino: number; ctimeMs: number }): string => `${st.size}:${st.ino}:${st.ctimeMs}`
-
-/** 流式计算文件 SHA256。 */
-export async function sha256OfFile(path: string): Promise<string> {
-  const hash = createHash('sha256')
-  const { createReadStream } = await import('node:fs')
-  await new Promise<void>((resolve, reject) => {
-    const stream = createReadStream(path)
-    stream.on('data', (c: Buffer) => hash.update(c))
-    stream.on('error', reject)
-    stream.on('end', () => resolve())
-  })
-  return hash.digest('hex')
-}
-
-/**
  * 上游请求超时（毫秒）：**只约束「响应头到达前」**。
  *
  * 模型下载可合法地慢——310MB 主模型在 ~250KB/s 慢网上需 ~20 分钟（ensureModelFile
@@ -169,13 +148,7 @@ export async function ensureModelFile(opts: EnsureModelOptions): Promise<boolean
   // 1) 已有文件：校验哈希；不匹配 → 删除重下（篡改/损坏自愈）。
   const existing = await stat(localPath).catch(() => null)
   if (existing?.isFile()) {
-    // I-10：size+mtime 未变且此前已校验通过 → 跳过全量哈希。
-    if (verifiedCache.get(localPath) === `${cacheKey(existing)}:${spec.sha256}`) return true
-    const ok = (await sha256OfFile(localPath).catch(() => '')) === spec.sha256
-    if (ok) {
-      verifiedCache.set(localPath, `${cacheKey(existing)}:${spec.sha256}`)
-      return true
-    }
+    if (await verifyFile(localPath, existing, spec.sha256)) return true
     await unlink(localPath).catch(() => undefined)
   }
 
@@ -328,7 +301,7 @@ async function downloadVerified(opts: {
   }
   await rename(partPath, localPath)
   const st = await stat(localPath).catch(() => null)
-  if (st) verifiedCache.set(localPath, `${cacheKey(st)}:${spec.sha256}`) // I-10
+  if (st) rememberFile(localPath, st, spec.sha256) // I-10
   return true
   }
 }
@@ -415,7 +388,7 @@ export async function ensureModelTree(opts: {
         continue
       }
       // 已验 SHA 的哨兵只允许 ensureModelFile 写入，不能用仅核对大小的树下载覆盖。
-      if (rel === opts.sentinel && (rel === KOKORO_TREE.sentinel || verifiedCache.has(localPath))) {
+      if (rel === opts.sentinel && (rel === KOKORO_TREE.sentinel || hasVerifiedFile(localPath))) {
         allOk = false
         continue
       }

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureModelFile, ensureModelTree } from '../src/models.ts'
 import { createSherpaLocalEngine } from '../src/tts-local.ts'
+import { localModelStatus } from '../src/model-integrity.ts'
 import { KOKORO_TREE } from '../scripts/model-tree.mjs'
 
 const FILES = ['d/a', 'd/b', 'd/sub/c']
@@ -188,7 +189,7 @@ await t('旧 Kokoro 缓存的隐藏文件和额外文件不能补足缺失的语
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-await t('本地朗读状态拒绝空文件和不完整的 Kokoro 树，完整缓存可离线确认', async () => {
+await t('本地朗读状态拒绝空文件和摘要不符的权重，状态查询只读', async () => {
   for (const kind of ['kokoro', 'vits']) {
     const dir = mkdtempSync(join(tmpdir(), 'dm-tree-'))
     const engine = createSherpaLocalEngine({ kind, cacheDir: dir, modelHost: () => '', allowCustomHost: false, broadcast() {} })
@@ -197,11 +198,6 @@ await t('本地朗读状态拒绝空文件和不完整的 Kokoro 树，完整缓
       calls.length = 0
       const { repo, files } = engine.status().local
       const data = join(dir, repo, KOKORO_TREE.subdir)
-      const waitReady = async expected => {
-        const deadline = Date.now() + 3000
-        while (engine.status().local.ready !== expected && Date.now() < deadline) await new Promise(r => setTimeout(r, 10))
-        assert.equal(engine.status().local.ready, expected)
-      }
       mkdirSync(data, { recursive: true })
       for (const file of files) writeFileSync(join(dir, repo, file.name), '')
       assert.equal(engine.status().local.ready, false)
@@ -209,24 +205,53 @@ await t('本地朗读状态拒绝空文件和不完整的 Kokoro 树，完整缓
       if (kind === 'kokoro') {
         assert.equal(engine.status().local.ready, false, '只有 phontab 不足以运行 Kokoro')
         for (const f of voices) writeFileSync(join(data, f), 'x')
-        await waitReady(true)
       }
-      assert.equal(engine.status().local.ready, true)
-      assert.equal(engine.status().ready, false, '本地文件齐全不代表子进程已启动')
-      if (kind === 'kokoro') {
-        writeFileSync(join(data, 'voice1'), '')
-        await waitReady(false)
-        writeFileSync(join(data, 'voice1'), 'x')
-        await waitReady(true)
-        rmSync(join(data, 'phonindex'))
-        assert.equal(engine.status().local.ready, false)
-      }
+      const deadline = Date.now() + 3000
+      while (engine.status().local.loading && Date.now() < deadline) await new Promise(r => setTimeout(r, 10))
+      assert.equal(engine.status().local.loading, false)
+      assert.equal(engine.status().local.ready, false, '文件齐全但权重内容错误，不得上报已就绪')
+      assert.equal(engine.status().ready, false)
+      for (const file of files) assert.equal(readFileSync(join(dir, repo, file.name), 'utf8'), 'x', '查询状态不得更改缓存')
       assert.deepEqual(calls, [])
     } finally {
       await engine.close()
       rmSync(dir, { recursive: true, force: true })
     }
   }
+})
+
+await t('已知摘要的小型权重和完整语音表可离线就绪，文件改变后失效', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dm-tree-'))
+  try {
+    online = false
+    calls.length = 0
+    const data = join(dir, KOKORO_TREE.subdir)
+    const model = join(dir, 'model.onnx')
+    const status = localModelStatus(dir, [{ file: 'model.onnx', sha256: createHash('sha256').update('weights').digest('hex') }], true)
+    const waitReady = async expected => {
+      const deadline = Date.now() + 3000
+      while ((status().loading || status().ready !== expected) && Date.now() < deadline) await new Promise(r => setTimeout(r, 10))
+      assert.equal(status().ready, expected)
+    }
+    mkdirSync(data, { recursive: true })
+    writeFileSync(model, 'weights')
+    assert.equal(status().ready, false)
+    for (const f of voices) writeFileSync(join(data, f), 'x')
+    writeFileSync(join(data, 'phontab'), 'x')
+    await waitReady(true)
+    writeFileSync(join(data, 'voice1'), '')
+    await waitReady(false)
+    writeFileSync(join(data, 'voice1'), 'x')
+    await waitReady(true)
+    writeFileSync(model, 'corrupt')
+    assert.equal(status().ready, false)
+    await waitReady(false)
+    writeFileSync(model, 'weights')
+    await waitReady(true)
+    rmSync(join(data, 'phonindex'))
+    assert.equal(status().ready, false)
+    assert.deepEqual(calls, [])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 console.log(`model-tree-offline：${passed} 项通过，0 项失败`)
