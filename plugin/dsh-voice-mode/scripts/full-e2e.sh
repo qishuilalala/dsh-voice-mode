@@ -19,8 +19,16 @@ set -euo pipefail
 BIN="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 PORT="${2:-3141}"
 PROMPT="${PROMPT:-请用中文简短回复：你好。}"
-COOKIE_FILE="$(mktemp /tmp/vm-e2e-cookies-XXXXXX.txt)"
 [ -f "$BIN" ] || { echo "✗ dsh 核心不存在: $BIN"; exit 2; }
+
+# 缺少浏览器闭环或本地素材时，在准备凭据和调用 LLM 之前停止。
+if [ -n "${DSHVM_TTS_DOWN:-}" ] && { [ -z "${DSHVM_VOICE_LOOP:-}" ] || [ -n "${DSHVM_VC_ALWAYS:-}" ]; }; then
+  echo "✗ DSHVM_TTS_DOWN 需要 DSHVM_VOICE_LOOP=1，且不能与 DSHVM_VC_ALWAYS 同用"
+  exit 2
+fi
+if [ -n "${DSHVM_VOICE_LOOP:-}" ]; then
+  node "$(dirname "$0")/smoke-voice-chain.mjs" --check-models
+fi
 
 # --- 端口预检：被占则明确报错（避免 boot 后 curl 连接失败的 confusing 现象）---
 if ss -tln 2>/dev/null | grep -qE "127\.0\.0\.1:$PORT([^0-9]|$)"; then
@@ -56,6 +64,7 @@ export DEEPSEEK_API_KEY
 # pwd -P：macOS 的 /tmp、/var 是指向 /private 的符号链接，宿主按真实路径校验预置工作区，路径不一致则静默不选中（mic 不渲染）
 WORK=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/dsh-vm-e2e-XXXXXX")" && pwd -P)
 DSH_HOME="$WORK/home"
+COOKIE_FILE="$WORK/cookies.txt"
 BOOTLOG="$WORK/boot.log"
 NODE_PID=""
 LOG="$WORK/e2e.log"
@@ -67,7 +76,7 @@ cleanup() {
   if [ -n "$NODE_PID" ]; then
     kill -- "-$NODE_PID" 2>/dev/null || kill "$NODE_PID" 2>/dev/null || true
   fi
-  rm -rf "$WORK" "$COOKIE_FILE"
+  rm -rf "$WORK"
 }
 trap cleanup EXIT
 
@@ -142,7 +151,7 @@ EOF
 # --- boot dsh 核心（setsid 独立进程组，trap 可整体回收） ---
 # BOOT_ARGS 可覆盖默认启动参数（旧版本 CLI 形态不同：如 0.0.1 系为 `--profile web`
 # 且无 `--no-open`，此时传 BOOT_ARGS="--profile web --port $PORT --host 127.0.0.1"）。
-echo "== boot dsh 核心（port $PORT）=="
+echo "== boot dsh 核心（port ${PORT}）=="
 # shellcheck disable=SC2086
 # DSHVM_VC_ONCE=1：语音闭环改用 once 模式，额外验证回复读完后自动退出。
 # DSHVM_VC_ALWAYS=1：改测「总是朗读」——不进语音模式发打字消息，验证回复被朗读、点按钮停止朗读。
@@ -165,7 +174,7 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 [ -z "$URL" ] && { echo "✗ 60s 内未等到 URL"; tail -30 "$BOOTLOG"; exit 1; }
-echo "   boot 成功: $URL"
+echo "   宿主已启动"
 
 # --- 就绪等待（URL 出现 ≠ 服务可接受连接；此前偶发 EXIT=7 即此竞态）---
 # 轮询 /voice-mode 直到返回 HTTP 码（任何码都算活着，000 才算没好）。
@@ -258,14 +267,19 @@ fi
 
 # DSHVM_VOICE_LOOP=1：语音完整闭环（真实语音→识别→自动发送→真 LLM 回复→朗读帧到达客户端；需本机已缓存 VITS/zipformer 模型）
 # --multi N / DSHVM_VC_MULTI=N / DSHVM_MULTI=N：同一语音会话连续 N 轮（smoke-voice-chain 侧三处统一，argv 优先）。
+voice_passed=0
 if [ -n "${DSHVM_VOICE_LOOP:-}" ]; then
   echo "== 语音完整闭环（真 LLM）=="
   if [ -n "${DSHVM_MULTI:-}" ] && [ -z "${DSHVM_VC_MULTI:-}" ]; then export DSHVM_VC_MULTI="$DSHVM_MULTI"; fi
-  node "$(dirname "$0")/smoke-voice-chain.mjs" "$URL" --loop ${DSHVM_TTS_DOWN:+--tts-down} ${DSHVM_VC_ONCE:+--once} ${DSHVM_VC_ALWAYS:+--always} ${DSHVM_VC_MULTI:+--multi "$DSHVM_VC_MULTI"} || fail=1
+  if node "$(dirname "$0")/smoke-voice-chain.mjs" "$URL" --loop ${DSHVM_TTS_DOWN:+--tts-down} ${DSHVM_VC_ONCE:+--once} ${DSHVM_VC_ALWAYS:+--always} ${DSHVM_VC_MULTI:+--multi "$DSHVM_VC_MULTI"}; then
+    voice_passed=1
+  else
+    fail=1
+  fi
 fi
 
 if [ -n "${DSHVM_TTS_DOWN:-}" ]; then
-  [ "$fail" -eq 0 ] && { echo "✓ full-e2e(tts-down) PASS: 云端朗读整体不可用时，客户端给出可行动提示"; exit 0; }
+  [ "$fail" -eq 0 ] && [ "$voice_passed" -eq 1 ] && { echo "✓ full-e2e(tts-down) PASS: 云端朗读整体不可用时，客户端给出可行动提示"; exit 0; }
   echo "✗ full-e2e(tts-down) FAIL"; exit 1
 fi
 

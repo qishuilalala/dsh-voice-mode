@@ -21,7 +21,7 @@ importers:
         specifier: ^18.2.0
         version: 18.2.0
       sherpa-onnx:
-        specifier: ^2.0.3
+        specifier: 2.0.4
         version: 2.0.4
       sherpa-onnx-node:
         specifier: 2.0.4

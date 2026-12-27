@@ -19,9 +19,25 @@ echo "== 打包产物：$(basename "$TGZ")"
 check() { # <目录> <安装器名>
   local d="$1" name="$2"
   [ -e "$d/node_modules/msedge-tts" ] && { echo "✗ [$name] 运行时依赖里仍有 msedge-tts（应已内联）"; return 1; }
-  for f in lib/index.js lib/index.d.ts lib/msedge-tts.cjs lib/client.js locale/en.json locale/zh.json icon.svg THIRD_PARTY_NOTICES.md; do
+  for f in lib/index.js lib/index.d.ts lib/msedge-tts.cjs lib/client.js scripts/prefetch.mjs scripts/model-tree.mjs locale/en.json locale/zh.json icon.svg THIRD_PARTY_NOTICES.md; do
     [ -f "$d/node_modules/dsh-voice-mode/$f" ] || { echo "✗ [$name] 包内缺 $f"; return 1; }
   done
+  # 从已安装插件的实际路径解析依赖，兼容 pnpm 的隔离布局与 npm 的提升布局。
+  (cd "$d" && node <<'NODE'
+const { createRequire } = require('node:module')
+const pkg = require.resolve('dsh-voice-mode/package.json')
+const fromPlugin = createRequire(pkg)
+const { dependencies } = fromPlugin(pkg)
+const version = dependencies['sherpa-onnx-node']
+for (const name of ['sherpa-onnx', 'sherpa-onnx-node']) {
+  const installed = fromPlugin(name + '/package.json').version
+  if (!/^\d+\.\d+\.\d+$/.test(version) || dependencies[name] !== version || installed !== version) {
+    throw new Error(name + ' 声明 ' + dependencies[name] + '，实装 ' + installed + '，应精确锁定 ' + version)
+  }
+}
+console.log('  sherpa-onnx / sherpa-onnx-node 实装 ' + version)
+NODE
+  ) || { echo "✗ [$name] 运行时依赖版本不一致"; return 1; }
   # 入口模块必须能加载；并显式加载内联的 CJS 并取到 MsEdgeTTS（第三方依赖已全部内联，无需额外安装）
   (cd "$d" && node -e "require('./node_modules/dsh-voice-mode/lib/msedge-tts.cjs').MsEdgeTTS || process.exit(4)" && node -e "import('dsh-voice-mode').then(m => { if (!m.apply || !m.Config) process.exit(3) }).catch(e => { console.error(e.message); process.exit(2) })") \
     || { echo "✗ [$name] import('dsh-voice-mode') 失败"; return 1; }
@@ -33,7 +49,9 @@ NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]")"
 if [ "$NODE_MAJOR" -lt 22 ]; then
   # pnpm 11 自身要求 Node ≥22（低版本直接拒绝启动）；pnpm 安装路径由 Node ≥22 的运行覆盖，此处只验 npm + 入口可加载
   echo "== pnpm：跳过（Node $NODE_MAJOR < 22，pnpm 11 不支持；由 Node ≥22 的运行覆盖）"
+  installers=npm
 else
+installers='pnpm + npm'
 echo "== pnpm（严格 build 脚本策略，最贴近 dsh 插件管理器）"
 mkdir -p "$WORK/pnpm" && (cd "$WORK/pnpm" && echo '{"name":"t","private":true}' > package.json && pnpm add "$TGZ" --registry "$REG" >"$WORK/pnpm.log" 2>&1) \
   && check "$WORK/pnpm" pnpm || { echo "✗ [pnpm] 安装失败："; tail -8 "$WORK/pnpm.log" 2>/dev/null; fail=1; }
@@ -41,4 +59,4 @@ fi
 echo "== npm"
 mkdir -p "$WORK/npm" && (cd "$WORK/npm" && echo '{"name":"t","private":true}' > package.json && npm install "$TGZ" --registry "$REG" --no-audit --no-fund >"$WORK/npm.log" 2>&1) \
   && check "$WORK/npm" npm || { echo "✗ [npm] 安装失败："; tail -8 "$WORK/npm.log" 2>/dev/null; fail=1; }
-[ "$fail" -eq 0 ] && echo "✓✓ 全新安装验证通过（pnpm + npm）" || { echo "✗✗ 全新安装验证失败"; exit 1; }
+[ "$fail" -eq 0 ] && echo "✓✓ 全新安装验证通过（${installers}）" || { echo "✗✗ 全新安装验证失败"; exit 1; }

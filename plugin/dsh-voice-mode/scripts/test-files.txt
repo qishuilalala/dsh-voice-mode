@@ -125,3 +125,5 @@ test/issue93-autosend-e2e.test.mjs
 test/issue93-noise-suppression.test.mjs
 test/issue93-settings-wiring.test.mjs
 test/voice-writeback.test.mjs
+test/prefetch-tree.test.mjs
+test/voice-e2e.test.mjs

@@ -7,15 +7,16 @@
  *   --use-file-for-fake-audio-capture 当麦克风输入（循环播放）。会话：经 dsh RPC（session/create）创建真实会话。
  * --loop：完整闭环（需宿主有 LLM 凭据，如 full-e2e.sh 的隔离实例）：说话 → 识别 → 自动发送 → LLM 回复 → 朗读音频帧到达客户端、无 tts-error。
  * 用法：node scripts/smoke-voice-chain.mjs <宿主启动 URL> [--loop]   环境变量：DSHVM_ELECTRON=<electron> 时在桌面端外壳里跑（需 xvfb-run）
- *        DSHVM_MODEL_CACHE=<模型缓存目录>（默认 ~/.cache/dsh-voice-mode/models）；缺 VITS/zipformer 模型则跳过
+ *        DSHVM_MODEL_CACHE=<模型缓存目录>（默认 ~/.cache/dsh-voice-mode/models）；缺 VITS/zipformer 模型时退出 2
+ *        node scripts/smoke-voice-chain.mjs --check-models 仅检查本地素材。
  * 仅适用 dsh ≥0.1.7（桌面端外壳路径；Chromium 路径对 ≥0.1.5 的 RPC 形态通用）。
  */
-import { chromium, _electron as electron } from 'playwright-core'
 import { createRequire } from 'node:module'
 import { existsSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { verifyCachedModel } from './prefetch.mjs'
 
 const url = process.argv[2]
 const loop = process.argv.includes('--loop')
@@ -32,19 +33,33 @@ const multiArgVal = multiArgIdx >= 0 ? Number(process.argv[multiArgIdx + 1]) : N
 const multiTurns = Number.isInteger(multiArgVal) && multiArgVal > 0 ? multiArgVal
   : (Number(process.env.DSHVM_VC_MULTI) || Number(process.env.DSHVM_MULTI) || 1)
 if (!url) { console.error('用法: node scripts/smoke-voice-chain.mjs <宿主启动 URL>'); process.exit(2) }
+if (ttsDown && (!loop || always)) {
+  console.error('✗ --tts-down 需要 --loop，且不能与 --always 同用')
+  process.exit(2)
+}
 const here = dirname(fileURLToPath(import.meta.url))
 const cache = process.env.DSHVM_MODEL_CACHE || join(homedir(), '.cache', 'dsh-voice-mode', 'models')
-const V = join(cache, 'csukuangfj', 'sherpa-onnx-vits-zh-ll')
-const Z = join(cache, 'csukuangfj', 'sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30')
-if (!existsSync(join(V, 'model.onnx')) || !existsSync(join(Z, 'encoder.int8.onnx'))) {
-  console.log(`  - 跳过：本机未缓存 VITS / zipformer 模型（${cache}）`); process.exit(0)
+const vits = 'csukuangfj/sherpa-onnx-vits-zh-ll'
+const required = {
+  [vits]: ['model.onnx', 'lexicon.txt', 'tokens.txt', 'date.fst', 'phone.fst', 'number.fst'],
+  'csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30': ['encoder.int8.onnx', 'decoder.onnx', 'joiner.int8.onnx', 'tokens.txt'],
 }
+for (const [repo, files] of Object.entries(required)) {
+  for (const file of files) {
+    if (await verifyCachedModel(cache, repo, file)) continue
+    console.error(`  ✗ 语音冒烟未执行，VITS / zipformer 文件缺失或 SHA256 校验失败：${join(cache, repo, file)}`)
+    process.exit(2)
+  }
+}
+if (url === '--check-models') process.exit(0)
+const { chromium, _electron: electron } = await import('playwright-core')
 let failed = false
 const ok = (m) => console.log(`  ✓ ${m}`)
 const bad = (m) => { console.error(`  ✗ ${m}`); failed = true }
 
 // 1) 合成真实语音 → wav（前后各留静音，让端点检测有停顿；整段循环播放）
 const sherpa = createRequire(join(here, '..', 'package.json'))('sherpa-onnx')
+const V = join(cache, vits)
 const tts = sherpa.createOfflineTts({
   model: { vits: { model: join(V, 'model.onnx'), lexicon: join(V, 'lexicon.txt'), tokens: join(V, 'tokens.txt') }, numThreads: 1, debug: 0, provider: 'cpu' },
   ruleFsts: ['date.fst', 'phone.fst', 'number.fst'].map((f) => join(V, f)).join(','), ruleFars: '', maxNumSentences: 1,
@@ -74,7 +89,7 @@ if (process.env.DSHVM_ELECTRON) {
   const app = await electron.launch({ executablePath: process.env.DSHVM_ELECTRON, args: ['--no-sandbox', ...fakeAudio, join(here, 'desktop-shell', 'main.cjs'), url] })
   page = await app.firstWindow(); closer = () => app.close()
 } else {
-  const exe = ['/root/.cache/ms-playwright/chromium-1237/chrome-linux64/chrome', '/root/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome'].find(existsSync)
+  const exe = process.env.PLAYWRIGHT_CHROMIUM || ['/root/.cache/ms-playwright/chromium-1237/chrome-linux64/chrome', '/root/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome'].find(existsSync)
   const browser = await chromium.launch({ headless: true, ...(exe ? { executablePath: exe } : {}), args: ['--use-fake-ui-for-media-stream', ...fakeAudio] })
   const ctx = await browser.newContext({ permissions: ['microphone'], viewport: { width: 1400, height: 900 } })
   page = await ctx.newPage(); closer = () => browser.close()

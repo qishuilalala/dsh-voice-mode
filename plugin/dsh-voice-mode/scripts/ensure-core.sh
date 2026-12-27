@@ -45,7 +45,7 @@ if [ -f "$BIN" ]; then
     echo "$BIN"
     exit 0
   fi
-  echo "(!) $DIR 存在但版本为 $INSTALLED_VER（要 $VER），重建..." >&2
+  echo "(!) $DIR 存在但版本为 ${INSTALLED_VER}（要 ${VER}），重建..." >&2
   rm -rf "$DIR"
 fi
 

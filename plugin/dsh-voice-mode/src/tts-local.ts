@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { statSync } from 'node:fs'
 import { ensureModelFile, ensureModelTree, type ModelFileSpec } from './models.ts'
+import { KOKORO_TREE, localModelTree } from '../scripts/model-tree.mjs'
 import type { TtsEngine, TtsEngineStatus, TtsFileStatus } from './tts-queue.ts'
 import { parseEmotionTags } from './emotion.ts'
 
@@ -268,6 +269,18 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
   let ready: Promise<void> | null = null
   /** 引擎/模型现状（设置面板轮询）：加载中 / 最近错误。 */
   let engineLoading = false
+  // status() 是同步接口。关键文件立即检查，整树异步扫描，同一时刻复用一次检查。
+  let treeReady: boolean | undefined
+  let treeCheck: Promise<boolean> | undefined
+  const fileStatus = (name: string): TtsFileStatus => {
+    try {
+      const st = statSync(join(repoDir, name))
+      return { name, exists: st.isFile(), size: st.size }
+    } catch {
+      return { name, exists: false, size: 0 }
+    }
+  }
+  const nonempty = (file: TtsFileStatus): boolean => file.exists && file.size > 0
   let engineError: string | undefined
   /** 稳定错误码（目前仅 kokoro_needs_node）；供设置面板按界面语言翻译。 */
   let engineErrorCode: string | undefined
@@ -363,17 +376,16 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
             const treeOk = await ensureModelTree({
               repo: repoName,
               repoDir,
-              subdir: 'espeak-ng-data',
+              ...KOKORO_TREE,
+              revision: spec.files[0].revision,
               primaryHost: modelHost(),
               allowCustomHost,
               broadcast: trackedBroadcast,
               signal: dlAbort.signal,
-              // I-3：本地完整则 0 网络；无清单的旧缓存以哨兵 + 文件数兜底。
-              // 取上游整树文件数（HF API 实测 int8/fp32 均 355）：低于它一律联网补全，半成品树不会被误判完整。
-              sentinel: 'espeak-ng-data/phontab',
-              minFiles: 355,
             })
             if (closed) return // R15：整树补全窗内 close → 不 fork（同上）
+            treeCheck = undefined // 让较早开始的状态扫描失效
+            treeReady = treeOk
             if (!treeOk) throw new Error('local TTS model download failed: espeak-ng-data')
           }
           // 2) 子进程：加载模型并合成（同步 CPU 在子进程内，不阻塞主线程；
@@ -490,30 +502,34 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
     status(): TtsEngineStatus {
       // 本地引擎：按 spec 清单统计当前模型文件现状（存在/字节），用于设置面板展示。
       // local.ready = 全部必需模型文件已就绪（缓存完整）；引擎 ready = 子进程已 init。
-      const files = spec.files.map((f: ModelFileSpec): TtsFileStatus => {
-        const p = join(repoDir, f.file)
-        let exists = false
-        let size = 0
-        try {
-          const st = statSync(p)
-          exists = st.isFile()
-          size = st.size
-        } catch {
-          // 文件不存在：exists=false
+      const files = spec.files.map(f => fileStatus(f.file))
+      const filesReady = files.every(nonempty)
+      if (options.kind === 'kokoro') {
+        if (!filesReady || !KOKORO_TREE.requiredFiles.every(name => nonempty(fileStatus(name)))) {
+          treeReady = undefined
+          treeCheck = undefined
+        } else if (!treeCheck && !starting && !closed) {
+          const check = localModelTree({ ...KOKORO_TREE, repoDir }).then(result => result.complete, () => false)
+          treeCheck = check
+          void check.then(complete => {
+            if (treeCheck !== check) return
+            treeReady = complete
+            treeCheck = undefined
+          })
         }
-        return { name: f.file, exists, size }
-      })
+      }
+      const loading = engineLoading || (treeReady === undefined && !!treeCheck)
       return {
         engine: options.kind,
         ready: childInit === true,
-        loading: engineLoading,
+        loading,
         error: engineError,
         errorCode: engineErrorCode,
         progress: downloadProgress ?? undefined,
         local: {
           repo: repoName,
-          ready: files.every((f) => f.exists),
-          loading: engineLoading,
+          ready: filesReady && (options.kind !== 'kokoro' || treeReady === true),
+          loading,
           error: engineError,
           files,
         },

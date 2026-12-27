@@ -36,6 +36,15 @@ function requests(file) {
 const SELF_RELATIVE = (id) => id.startsWith('./') || id.startsWith('../')
 
 console.log('依赖声明')
+t('sherpa-onnx 的 WASM 和原生依赖精确锁定同一版本，安装结果与声明一致', () => {
+  const version = pkg.dependencies['sherpa-onnx-node']
+  assert.match(version, /^\d+\.\d+\.\d+$/)
+  for (const name of ['sherpa-onnx', 'sherpa-onnx-node']) {
+    assert.equal(pkg.dependencies[name], version, name + ' 必须精确锁定同一版本')
+    const installed = JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8'))
+    assert.equal(installed.version, version, name + ' 实装版本与声明不符')
+  }
+})
 t('运行时依赖里没有 msedge-tts（已内联），它在 devDependencies（构建期）', () => {
   assert.ok(!('msedge-tts' in (pkg.dependencies ?? {})))
   assert.ok('msedge-tts' in (pkg.devDependencies ?? {}))

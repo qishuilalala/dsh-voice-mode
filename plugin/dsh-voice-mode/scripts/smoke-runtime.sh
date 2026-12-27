@@ -50,7 +50,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-echo "== 初始化隔离 profile（DSH_HOME=$DSH_HOME）=="
+echo "== 初始化隔离 profile（DSH_HOME=${DSH_HOME}）=="
 mkdir -p "$DSH_HOME/profiles/web"
 cat > "$DSH_HOME/profiles/web/package.json" <<EOF
 {
@@ -121,7 +121,7 @@ if [ ! -e "$DSH_HOME/profiles/web/node_modules/dsh-voice-mode/package.json" ]; t
   tail -20 "$WORK/pnpm.log"; exit 1
 fi
 
-echo "== boot dsh 核心（port $PORT）=="
+echo "== boot dsh 核心（port ${PORT}）=="
 # DSHVM_HOST_CMD：宿主进程的启动命令（默认 node）。桌面端宿主是 Electron 的 RunAsNode 子进程，可设为
 #   DSHVM_HOST_CMD="env ELECTRON_RUN_AS_NODE=1 <electron> --expose-internals" 以贴近桌面端运行时。
 DSH_HOME="$DSH_HOME" ${DSHVM_HOST_CMD:-node} "$BIN" web --port "$PORT" --host 127.0.0.1 --no-open >"$BOOTLOG" 2>&1 &
@@ -138,15 +138,15 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 [ -z "$URL" ] && { echo "✗ 60s 内未等到 URL"; tail -20 "$BOOTLOG"; exit 1; }
-echo "   boot 成功: $URL"
+echo "   宿主已启动"
 
 # dsh 0.2.3+ 宿主强制浏览器 token 鉴权：boot URL 带 ?token=…，先换取 cookie，后续请求复用该 jar。
 # 旧核心的 URL 无 token 参数 → 此段整体跳过，行为与历史一致。
 COOKIE_JAR=""
 BOOT_TOKEN="$(printf '%s' "$URL" | sed -n 's/.*[?&]token=\([^&#]*\).*/\1/p')"
 if [ -n "$BOOT_TOKEN" ]; then
-  COOKIE_JAR="$(mktemp)"
-  trap 'rm -f "$COOKIE_JAR"' EXIT
+  # 沿用 WORK 的统一清理，保留回收宿主与工作区的 EXIT trap。
+  COOKIE_JAR="$WORK/cookies.txt"
   curl -s -o /dev/null -c "$COOKIE_JAR" --max-time 10 "$URL" || true
   echo "   宿主要求 token 鉴权：已换取会话 cookie"
 fi
@@ -247,4 +247,4 @@ if [ -n "${DSHVM_TTS_SMOKE:-}" ]; then
   node scripts/smoke-tts-engines.mjs "$URL" $EL_FLAG || fail=1
 fi
 
-[ "$fail" -eq 0 ] && echo "✓ runtime 冒烟通过（host + client，dsh 核心: $BIN）" || { echo "✗ runtime 冒烟有失败项"; exit 1; }
+[ "$fail" -eq 0 ] && echo "✓ runtime 冒烟通过（host + client，dsh 核心: ${BIN}）" || { echo "✗ runtime 冒烟有失败项"; exit 1; }

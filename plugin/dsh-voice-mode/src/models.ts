@@ -10,8 +10,10 @@
  */
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, rename, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { KOKORO_TREE, localModelTree, remoteModelTree, saveModelTree, treeFileSize } from '../scripts/model-tree.mjs'
+export { isSafeModelRel } from '../scripts/model-tree.mjs'
 
 /** 官方模型源（默认）。 */
 export const HOST_PRIMARY = 'https://huggingface.co'
@@ -333,65 +335,25 @@ async function downloadVerified(opts: {
 
 /**
  * 确保某仓库子目录内的全部文件存在（如 Kokoro 的 espeak-ng-data：按目录分发的 ~355 个
- * 语音表文件，无独立 SHA 清单）。与 ensureModelFile 不同：树文件靠「下载成功 + size>0」
- * 判定，不逐一校验 SHA（均为官方仓库的非权重资产；权重类仍走 ensureModelFile 强校验）。
+ * 语音表文件，无独立 SHA 清单）。核对文件数、哨兵和已知文件大小；
+ * 权重和 phontab 等有 SHA 清单的文件仍先走 ensureModelFile 强校验。
  * 任一文件在所有上游失败时返回 false（上层可退避重试）。
  */
-/**
- * 模型树条目路径校验：条目名来自远端 API（siblings.rfilename），不可信。
- * 必须落在 subdir/ 之下，且不含 `..` / `.` / 空段 / 反斜杠 / NUL，防止经 join(repoDir, rel) 写出缓存目录。
- */
-export function isSafeModelRel(rel: string, subdir: string): boolean {
-  if (!rel.startsWith(subdir + '/')) return false
-  if (rel.includes('\\') || rel.includes('\0')) return false
-  return !rel.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')
-}
-
-/** 树清单文件名（整树成功后写入：[{rel,size}]，下次启动逐文件 stat 即可判完整）。 */
-const TREE_MANIFEST = '.model-tree.json'
-
-/** 递归统计 dir 下的真实文件数（跳过 .part 与清单）。 */
-async function countTreeFiles(dir: string): Promise<number> {
-  const ents = await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => [])
-  return ents.filter((e) => e.isFile() && !e.name.endsWith('.part') && e.name !== TREE_MANIFEST).length
-}
-
-async function treeCompleteLocally(repoDir: string, subdir: string, sentinel?: string, minFiles?: number): Promise<boolean> {
-  const subRoot = join(repoDir, subdir)
-  const raw = await readFile(join(subRoot, TREE_MANIFEST), 'utf8').catch(() => null)
-  if (raw !== null) {
-    try {
-      const m = JSON.parse(raw) as { files?: Array<{ rel: string; size: number }> }
-      const files = m.files ?? []
-      if (files.length > 0) {
-        for (const f of files) {
-          const st = await stat(join(repoDir, f.rel)).catch(() => null)
-          if (!st?.isFile() || st.size !== f.size) return false
-        }
-        return true
-      }
-    } catch {
-      // 清单损坏：当作无清单，走兜底/联网
-    }
-  }
-  if (!sentinel || !minFiles) return false
-  if (!(await stat(join(repoDir, sentinel)).catch(() => null))?.isFile()) return false
-  return (await countTreeFiles(subRoot)) >= minFiles
-}
-
 export async function ensureModelTree(opts: {
   repo: string
   repoDir: string
   subdir: string
+  revision?: string
   primaryHost: string
   allowCustomHost: boolean
   broadcast: (event: string, payload: unknown) => void
   /** I-2：取消信号 / body 空闲看门狗毫秒数（同 ensureModelFile）。 */
   signal?: AbortSignal
   idleTimeoutMs?: number
-  /** I-3：无清单（旧缓存）时的兜底——哨兵文件存在且树内文件数 ≥ minFiles 视为完整。 */
+  /** 本地清单、旧缓存和远端列表均须满足哨兵和最少文件数要求。 */
   sentinel?: string
   minFiles?: number
+  requiredFiles?: string[]
 }): Promise<boolean> {
   const { repo, repoDir, subdir, primaryHost, allowCustomHost, broadcast } = opts
   const hosts = [...new Set([primaryHost, HOST_PRIMARY, HOST_FALLBACK].filter(Boolean))]
@@ -399,10 +361,12 @@ export async function ensureModelTree(opts: {
   const subRoot = join(repoDir, subdir)
   // I-3：本地已完整 → 0 网络。旧实现每次（含 barge-in 杀子进程后的冷启动）都先打 HF 列举 API，
   // 离线即失败，而 187MB 缓存其实完好。
-  if (await treeCompleteLocally(repoDir, subdir, opts.sentinel, opts.minFiles)) return true
+  const local = await localModelTree(opts)
+  if (local.complete) return true
   await mkdir(subRoot, { recursive: true }).catch(() => undefined)
 
-  let tree: string[] = []
+  const listing = opts.revision ? '/tree/' + opts.revision + '?recursive=true' : '?blobs=true'
+  let tree: ReturnType<typeof remoteModelTree> = null
   for (const host of hosts) {
     if (opts.signal?.aborted) break
     const listAc = new AbortController()
@@ -411,7 +375,7 @@ export async function ensureModelTree(opts: {
     else opts.signal?.addEventListener('abort', onListAbort, { once: true })
     const listIdle = makeIdleWatch(listAc, opts.idleTimeoutMs ?? MODEL_BODY_IDLE_TIMEOUT_MS)
     try {
-      const res = await fetchWithHeadersTimeout(host + '/api/models/' + repo + '?blobs=true', {
+      const res = await fetchWithHeadersTimeout(host + '/api/models/' + repo + listing, {
         headers: { 'user-agent': 'dsh-voice-mode' },
       }, listAc)
       if (!redirectHostAllowed(res.url, allowCustomHost)) {
@@ -420,9 +384,8 @@ export async function ensureModelTree(opts: {
       }
       if (res.ok) {
         listIdle.kick()
-        const j = (await res.json()) as { siblings?: Array<{ rfilename?: string }> }
-        tree = (j.siblings ?? []).map((s) => s.rfilename ?? '').filter((f) => isSafeModelRel(f, subdir))
-        if (tree.length > 0) break
+        tree = remoteModelTree(await res.json(), opts, local.sizes)
+        if (tree) break
       } else {
         await res.body?.cancel().catch(() => undefined)
       }
@@ -434,20 +397,26 @@ export async function ensureModelTree(opts: {
       opts.signal?.removeEventListener('abort', onListAbort)
     }
   }
-  if (tree.length === 0) return false
+  if (!tree) return false
 
   let allOk = true
   let done = 0
   const queue = [...tree]
+  const total = queue.length
   const worker = async (): Promise<void> => {
     for (;;) {
-      const rel = queue.shift()
-      if (rel === undefined) return
+      const entry = queue.shift()
+      if (!entry) return
+      const [rel, expected] = entry
       const localPath = join(repoDir, rel)
       const partPath = localPath + '.part'
-      const localSt = await stat(localPath).catch(() => null)
-      if (localSt?.isFile() && localSt.size > 0) {
+      if (await treeFileSize(localPath, expected)) {
         done++
+        continue
+      }
+      // 已验 SHA 的哨兵只允许 ensureModelFile 写入，不能用仅核对大小的树下载覆盖。
+      if (rel === opts.sentinel && (rel === KOKORO_TREE.sentinel || verifiedCache.has(localPath))) {
+        allOk = false
         continue
       }
       await mkdir(join(repoDir, rel.slice(0, rel.lastIndexOf('/'))), { recursive: true }).catch(() => undefined)
@@ -456,7 +425,7 @@ export async function ensureModelTree(opts: {
         try {
           // I6 修复：逐路径段编码，保留目录分隔符 `/`（原 encodeURIComponent(rel) 会编成 %2F 致 404）。
           const encodedRel = rel.split('/').map(encodeURIComponent).join('/')
-          const url = host + '/' + repo + '/resolve/main/' + encodedRel
+          const url = host + '/' + repo + '/resolve/' + (opts.revision ?? 'main') + '/' + encodedRel
           const ac = new AbortController()
           const onAbort = (): void => ac.abort(opts.signal?.reason)
           if (opts.signal?.aborted) onAbort()
@@ -519,7 +488,7 @@ export async function ensureModelTree(opts: {
               }
             })()
           })
-          if (size > 0) {
+          if (size > 0 && (expected === undefined || size === expected)) {
             await rename(partPath, localPath)
             ok = true
             break
@@ -535,7 +504,7 @@ export async function ensureModelTree(opts: {
       }
       if (ok) {
         done++
-        broadcast('asr-progress', { file: rel, percent: Math.round((done / tree.length) * 100) })
+        broadcast('asr-progress', { file: rel, percent: Math.round((done / total) * 100) })
       } else {
         allOk = false
       }
@@ -544,15 +513,5 @@ export async function ensureModelTree(opts: {
   // 限并发：表文件小而多，8 路足够。
   await Promise.all(Array.from({ length: 8 }, () => worker()))
   // I-3：整树成功后才写清单（逐文件 size），下次启动本地 stat 即判完整，0 网络。
-  if (allOk) {
-    const files: Array<{ rel: string; size: number }> = []
-    for (const rel of tree) {
-      const st = await stat(join(repoDir, rel)).catch(() => null)
-      if (st?.isFile()) files.push({ rel, size: st.size })
-    }
-    if (files.length === tree.length) {
-      await writeFile(join(subRoot, TREE_MANIFEST), JSON.stringify({ files })).catch(() => undefined)
-    }
-  }
-  return allOk
+  return allOk && saveModelTree(opts, tree)
 }

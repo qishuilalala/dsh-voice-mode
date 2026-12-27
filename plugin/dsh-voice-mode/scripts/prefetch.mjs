@@ -2,16 +2,19 @@
 /**
  * dsh-voice-mode 模型预下载（prefetch）：安装后、首次使用前预热
  * ASR（zipformer2 中文 ~160MB + 英文 Kroko ~71MB / VAD ~2MB / SenseVoice ~228MB）与本地 TTS
- * （vits-zh-ll ~130MB / kokoro int8 ~109MB）模型缓存，全部带 SHA256 校验
- * （与运行时 src/asr-host.ts / src/tts-local.ts 清单一致）。
+ * （vits-zh-ll ~130MB / kokoro int8 ~109MB）模型缓存。按运行时清单校验 SHA256，
+ * 另核实 espeak-ng-data 整树的文件数和大小。
  *
  * 用法：node scripts/prefetch.mjs [--cache-dir <path>]
  */
 import { createHash } from 'node:crypto'
-import { createWriteStream, createReadStream } from 'node:fs'
+import { createWriteStream, createReadStream, existsSync, realpathSync } from 'node:fs'
 import { mkdir, rename, stat, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { fileURLToPath } from 'node:url'
+import { KOKORO_TREE, localModelTree, remoteModelTree, saveModelTree, treeFileSize } from './model-tree.mjs'
 
 // ---- 与 src/asr-host.ts / src/tts-local.ts 同步的模型常量（改动时需一致）----
 const MODELS = {
@@ -80,14 +83,10 @@ const KOKORO_REPOS = [
   {
     repo: 'csukuangfj/kokoro-int8-multi-lang-v1_1',
     rev: '155831f1b4ba23b1f5c058be6a61df90cefb2a37',
-    main: 'model.int8.onnx',
-    sha: 'bda15858163726a492d02a9a727bc263551b86ac77f90812c4b30ff41d380e26',
   },
   {
     repo: 'csukuangfj/kokoro-multi-lang-v1_1',
     rev: '914313412b607d95400bcd12446233fbd1248801',
-    main: 'model.onnx',
-    sha: 'acc4adc175b9d9986106cd20060329673ad5a2e12ef3c557d2d3745b694f8b38',
   },
 ]
 const EN_ASR_REV = '572aaf4e2e0c603c3fc2a574d096e755a178faa1'
@@ -102,9 +101,6 @@ const defaultCacheDir = () =>
     ? join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'dsh-voice-mode', 'models')
     : join(homedir(), '.cache', 'dsh-voice-mode', 'models')
 
-const argCache = process.argv.indexOf('--cache-dir')
-const cacheDir = argCache !== -1 ? process.argv[argCache + 1] ?? defaultCacheDir() : defaultCacheDir()
-
 function sha256OfFile(path) {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256')
@@ -113,6 +109,14 @@ function sha256OfFile(path) {
     stream.on('error', reject)
     stream.on('end', () => resolve(hash.digest('hex')))
   })
+}
+
+// 供语音冒烟复用同一份摘要。仅读本地文件，不触发下载或修复。
+export async function verifyCachedModel(cacheDir, repo, file) {
+  const expected = MODELS[repo]?.[file]
+  const path = join(cacheDir, repo, file)
+  if (!expected || !await treeFileSize(path)) return false
+  return await sha256OfFile(path).catch(() => '') === expected
 }
 
 async function downloadFile(repo, repoDir, file, expectedSha) {
@@ -184,102 +188,80 @@ async function downloadFile(repo, repoDir, file, expectedSha) {
   return false
 }
 
-let ok = true
-for (const [repo, files] of Object.entries(MODELS)) {
-  const repoDir = join(cacheDir, repo)
-  console.log(`模型仓库：${repo}（缓存 ${repoDir}）`)
-  await mkdir(repoDir, { recursive: true })
-  for (const [file, sha] of Object.entries(files)) {
-    if (!(await downloadFile(repo, repoDir, file, sha))) ok = false
+// Kokoro 中英朗读模型：权重、词典和 phontab 先逐文件验 SHA，再按相同 revision 补齐语音表。
+async function prefetchTree({ repo, rev }, repoDir) {
+  const opts = { ...KOKORO_TREE, repoDir, revision: rev }
+  const local = await localModelTree(opts)
+  if (local.complete) return true
+  const headers = { 'user-agent': 'dsh-voice-mode/prefetch' }
+  const hosts = [HOST_PRIMARY, HOST_FALLBACK]
+  let tree = null
+  for (const host of hosts) {
+    try {
+      const res = await fetch(`${host}/api/models/${repo}/tree/${rev}?recursive=true`, { headers })
+      if (!res.ok) { await res.body?.cancel(); continue }
+      tree = remoteModelTree(await res.json(), opts, local.sizes)
+      if (tree) break
+    } catch {
+      // 换下一个镜像
+    }
   }
-}
-
-// --- Kokoro 中英朗读模型：文件多（含 espeak-ng-data 全目录），走 HF 树枚举批量下载。
-//     int8（默认，CPU 友好）与 fp32（音质更好）两档，主模型文件不同、支持文件同源。 ---
-for (const kokoro of KOKORO_REPOS) {
-  const { repo, main, sha, rev } = kokoro
-  const repoDir = join(cacheDir, repo)
-  const SENTINELS = {
-    [main]: sha,
-    'voices.bin': 'e64a5a581d8c2a350d848f51c3121657cd83aa07ed6109172177345874a7244c',
-    'tokens.txt': '931ab2df2400cd65d580a22402024c2347ced8ae9ea300e545144b1aacc48e14',
-    'lexicon-us-en.txt': '7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14',
-    'lexicon-zh.txt': '11111d8cd695fba2ace1367a1d0a708b586e6ef5c1f9be91da5d7eef129b651c',
-    'espeak-ng-data/phontab': '886f3fa402cb0ba73d483aa8ad000af47a6b7cc06293c75a97913fba68a530f6',
+  if (!tree) {
+    console.error(`  ✗ ${repo} 的语音表清单无效或不足 ${opts.minFiles} 个文件`)
+    return false
   }
-  const sentinelOk = await Promise.all(Object.entries(SENTINELS).map(async ([f, sha2]) => (await sha256OfFile(join(repoDir, f)).catch(() => '')) === sha2))
-  if (!sentinelOk.every(Boolean)) {
-    console.log(`Kokoro 模型（${repo}）：文件不全，走 HF 树枚举下载`)
-    let tree = null
-    let treeHost = HOST_FALLBACK
-    for (const host of [HOST_PRIMARY, HOST_FALLBACK]) {
-      try {
-        const treeRes = await fetch(`${host}/api/models/${repo}/tree/${rev}?recursive=true`, { headers: { 'user-agent': 'dsh-voice-mode/prefetch' } })
-        if (treeRes.ok) {
-          tree = await treeRes.json()
-          treeHost = host
+  const queue = [...tree]
+  let done = 0
+  async function worker() {
+    while (queue.length) {
+      const [rel, size] = queue.shift()
+      const path = join(repoDir, rel)
+      if (await treeFileSize(path, size)) { done++; continue }
+      // phontab 只能由前面的 SHA 校验流程写入，禁止用未验签的内容覆盖。
+      if (rel === opts.sentinel) continue
+      const part = path + '.part'
+      await mkdir(dirname(path), { recursive: true })
+      for (const host of hosts) {
+        try {
+          const res = await fetch(`${host}/${repo}/resolve/${rev}/${encodeRelPath(rel)}`, { headers })
+          if (res.status !== 200 || !res.body) { await res.body?.cancel(); continue }
+          await pipeline(res.body, createWriteStream(part))
+          if (!await treeFileSize(part, size)) continue
+          await rename(part, path)
+          done++
           break
-        }
-      } catch {
-        // 换下一个镜像
-      }
-    }
-    if (tree) {
-      const files = (tree ?? []).map((x) => x.path).filter((p) => !p.endsWith('/') && !['.gitattributes', 'README.md', 'LICENSE'].includes(p))
-      await mkdir(repoDir, { recursive: true })
-      let doneCount = 0
-      const queue = [...files]
-      const hostOrder = treeHost === HOST_PRIMARY ? [HOST_PRIMARY, HOST_FALLBACK] : [HOST_FALLBACK, HOST_PRIMARY]
-      async function worker() {
-        for (;;) {
-          const rel = queue.shift()
-          if (rel === undefined) return
-          const want = SENTINELS[rel]
-          const localPath = join(repoDir, rel)
-          const partPath = `${localPath}.part`
-          if (want && (await sha256OfFile(localPath).catch(() => '')) === want) { doneCount++; continue }
-          const encodedRel = encodeRelPath(rel)
-          let downloaded = false
-          for (const host of hostOrder) {
-            try {
-              await mkdir(localPath.replace(/[\\/][^\\/]*$/, ''), { recursive: true })
-              const res = await fetch(`${host}/${repo}/resolve/${rev}/${encodedRel}`, { headers: { 'user-agent': 'dsh-voice-mode/prefetch' } })
-              if (res.status !== 200) { await res.body?.cancel().catch(() => undefined); continue }
-              const sink = createWriteStream(partPath)
-              const reader = res.body?.getReader()
-              if (!reader) continue
-              for (;;) {
-                const { done, value } = await reader.read()
-                if (done) break
-                if (!sink.write(value)) await new Promise((r) => sink.once('drain', r))
-              }
-              await new Promise((resolve, reject) => { sink.end(resolve); sink.on('error', reject) })
-              const got = await sha256OfFile(partPath)
-              if (want && got !== want) { await unlink(partPath).catch(() => undefined); continue }
-              await rename(partPath, localPath)
-              downloaded = true
-              doneCount++
-              break
-            } catch {
-              await unlink(partPath).catch(() => undefined)
-            }
-          }
-          if (!downloaded) {
-            console.error(`  ✗ ${rel} 下载失败`)
-            ok = false
-          }
+        } catch {
+          // 换下一个镜像
         }
       }
-      await Promise.all(Array.from({ length: 6 }, () => worker()))
-      console.log(`Kokoro 下载完成 ${doneCount}/${files.length}`)
-    } else {
-      console.error('Kokoro 树枚举失败，请稍后重试')
-      ok = false
     }
-  } else {
-    console.log(`Kokoro 模型（${repo}）：已齐备（校验通过）`)
   }
+  await Promise.all(Array.from({ length: 6 }, worker))
+  if (done !== tree.size || !await saveModelTree(opts, tree)) {
+    console.error(`  ✗ ${repo} 语音表不完整或清单写入失败（${done}/${tree.size}）`)
+    return false
+  }
+  console.log(`  ✓ ${repo} 语音表 ${done}/${tree.size}`)
+  return true
 }
 
-console.log(ok ? '\n预下载完成，可直接进入语音模式（本地朗读亦可用）。' : '\n预下载未完成，可稍后重试（断点续传）。')
-process.exitCode = ok ? 0 : 1
+// Node 18 尚无 import.meta.main。仅直接执行时预下载，兼容通过符号链接启动。
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const argCache = process.argv.indexOf('--cache-dir')
+  const cacheDir = argCache !== -1 ? process.argv[argCache + 1] ?? defaultCacheDir() : defaultCacheDir()
+  let ok = true
+  for (const [repo, files] of Object.entries(MODELS)) {
+    const repoDir = join(cacheDir, repo)
+    console.log(`模型仓库：${repo}（缓存 ${repoDir}）`)
+    await mkdir(repoDir, { recursive: true })
+    let verified = true
+    for (const [file, sha] of Object.entries(files)) {
+      if (!(await downloadFile(repo, repoDir, file, sha))) verified = false
+    }
+    const kokoro = KOKORO_REPOS.find(k => k.repo === repo)
+    if (!verified || (kokoro && !await prefetchTree(kokoro, repoDir))) ok = false
+  }
+
+  console.log(ok ? '\n预下载完成，可直接进入语音模式（本地朗读亦可用）。' : '\n预下载未完成，可稍后重试（断点续传）。')
+  process.exitCode = ok ? 0 : 1
+}
