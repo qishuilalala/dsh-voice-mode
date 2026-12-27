@@ -93,6 +93,201 @@ after(() => {
   rmSync(tmp, { recursive: true, force: true })
 })
 
+const audio = async (ms, amp = 0.2) => {
+  NOW += ms
+  pushFrame(ms * 16, amp)
+  await flush()
+}
+
+for (const [path, lang, partial, final, drop] of [
+  ['yield', 'en', 'Okay', 'Okay.', true],
+  ['yield', 'en', 'Right', 'Right!', true],
+  ['salvage', 'en', '', 'Okay.', true],
+  ['salvage', 'en', '', 'Right!', true],
+  ['salvage', 'zh', '', 'Okay.', false],
+  ['salvage', 'zh', '', 'Right!', false],
+  ['salvage', 'zh', '', '嗯。', true],
+  ['yield', 'en', 'Okay', 'Okay, keep going.', false],
+  ['normal', 'en', 'Right', 'Right!', false],
+]) {
+  test(`附和词定稿 ${path}/${lang} ${final} → ${drop ? '忽略' : '保留'}`, async () => {
+    let model = lang
+    let playing = path === 'salvage'
+    let yields = 0
+    let finals = 0
+    globalThis.fetch = async (url) => {
+      const p = new URL(url).searchParams
+      if (p.has('reset') || p.has('vadOnly')) return Response.json({})
+      if (p.get('final') === '1') {
+        finals++
+        model = lang === 'en' ? 'zh' : 'en' // 等待定稿时修改设置不能改变本句语义
+        return Response.json({ text: final })
+      }
+      if (path === 'yield') playing = true // partial 回来前刚好开始朗读
+      return Response.json({ text: partial })
+    }
+    const eng = createAsrEngine({
+      basePath: '/voice-mode', silenceMs: 1500, isPlaying: () => playing,
+      streamingAsrModel: () => model, onBackchannel: () => { yields++ },
+    }, 's-backchannel')
+    const texts = []
+    const notices = []
+    eng.onSegment((t) => texts.push(t))
+    eng.onNotice((n) => notices.push(n))
+    await eng.start()
+    try {
+      await audio(500)
+      if (path === 'salvage') await audio(500)
+      playing = false
+      if (path === 'salvage') await eng.discardSegment()
+      if (path === 'yield') model = 'zh' // 英文让位后改设置，不能让同一段的英文附和词漏网
+      await audio(1600, 0)
+      assert.equal(yields, path === 'yield' ? 1 : 0)
+      assert.equal(finals, 1)
+      assert.deepEqual(texts, drop ? [] : [final])
+      assert.deepEqual(notices, drop ? ['backchannelDropped'] : [])
+    } finally {
+      await eng.stop()
+    }
+  })
+}
+
+for (const path of ['normal', 'wake', 'salvage']) {
+  test(`静音阈值在下一段生效，当前段保留原值（${path}）`, async () => {
+    let pause = 1500
+    let playing = false
+    let ends = 0
+    globalThis.fetch = async (url) => {
+      const p = new URL(url).searchParams
+      if (path === 'wake' ? p.has('reset') : p.get('final') === '1') ends++
+      return Response.json({ text: '口述' })
+    }
+    const eng = createAsrEngine({
+      basePath: '/voice-mode', wakeWord: path === 'wake' ? '你好小李' : '',
+      get silenceMs() { return pause }, isPlaying: () => playing,
+    }, 's-silence')
+    await eng.start()
+    try {
+      for (const round of [0, 1]) {
+        playing = path === 'salvage'
+        await audio(500)
+        if (playing) {
+          await audio(500)
+          playing = false
+          await eng.discardSegment()
+          assert.equal(eng.state, 'speech')
+        }
+        pause = 500
+        await audio(800, 0)
+        assert.equal(ends, round === 0 ? 0 : 2, '第一段保留 1500ms，第二段改用 500ms')
+        await audio(800, 0)
+        assert.equal(ends, round + 1)
+      }
+    } finally {
+      await eng.stop()
+    }
+  })
+}
+
+test('交互模式热切换时结束按压、清半段、恢复唤醒门，重复模式不清段', async () => {
+  let finals = 0
+  let partials = 0
+  globalThis.fetch = async (url) => {
+    const p = new URL(url).searchParams
+    if (p.get('final') === '1') finals++
+    else if (!p.has('reset')) partials++
+    return Response.json({ text: '你好小李开门' })
+  }
+  const eng = createAsrEngine({ basePath: '/voice-mode', mode: 'hold', wakeWord: '你好小李', silenceMs: 1500 }, 's-mode')
+  await eng.start()
+  try {
+    eng.beginHeld()
+    await audio(500)
+    eng.setMode('hold')
+    assert.equal(eng.holding, true)
+    eng.endHeld()
+    await flush()
+    assert.equal(finals, 1)
+    eng.beginHeld()
+    await audio(500)
+    eng.setMode('toggle')
+    assert.equal(eng.holding, false)
+    assert.equal(eng.state, 'wake')
+    eng.endHeld()
+    await audio(500)
+    assert.equal(eng.state, 'listening', '切换回来仍可唤醒')
+    eng.setMode('hold')
+    const before = partials
+    await audio(500)
+    await audio(1600, 0)
+    eng.forceSend()
+    await flush()
+    assert.equal(partials, before, '未按住不得继续上传')
+    assert.equal(finals, 1, '切换时的半段不应发出')
+    assert.equal(eng.state, 'listening')
+  } finally {
+    await eng.stop()
+  }
+})
+
+test('交互模式切到 hold 时不得把播放中预录的音频当成打断抢救', async () => {
+  let playing = true
+  let finals = 0
+  globalThis.fetch = async (url) => {
+    if (new URL(url).searchParams.get('final') === '1') finals++
+    return Response.json({ text: '朗读回声' })
+  }
+  const eng = createAsrEngine({ basePath: '/voice-mode', silenceMs: 1500, isPlaying: () => playing }, 's-mode-playing')
+  await eng.start()
+  try {
+    await audio(500)
+    await audio(500)
+    eng.setMode('hold')
+    playing = false
+    await audio(500)
+    eng.forceSend()
+    await flush()
+    assert.equal(finals, 0)
+  } finally {
+    await eng.stop()
+  }
+})
+
+test('交互模式切换后立即按住松手，新句定稿须等旧模式清场，旧句不得发出', async () => {
+  const reset = Promise.withResolvers()
+  const old = Promise.withResolvers()
+  let finals = 0
+  globalThis.fetch = async (url) => {
+    const p = new URL(url).searchParams
+    if (p.has('reset')) return reset.promise
+    if (p.get('final') !== '1') return Response.json({ text: '预览' })
+    return ++finals === 1 ? old.promise : Response.json({ text: '新句' })
+  }
+  const eng = createAsrEngine({ basePath: '/voice-mode', silenceMs: 1500 }, 's-mode-immediate')
+  const texts = []
+  eng.onSegment((t) => texts.push(t))
+  await eng.start()
+  try {
+    await audio(500)
+    eng.forceSend()
+    eng.setMode('hold')
+    eng.beginHeld()
+    await audio(500)
+    eng.endHeld()
+    old.resolve(Response.json({ text: '旧句' }))
+    await flush()
+    assert.equal(finals, 1, '旧模式的 reset 尚未落地')
+    assert.deepEqual(texts, [])
+    reset.resolve(Response.json({ ok: true }))
+    await flush()
+    assert.equal(finals, 2)
+    assert.deepEqual(texts, ['新句'])
+  } finally {
+    reset.resolve(Response.json({ ok: true }))
+    await eng.stop()
+  }
+})
+
 test('B1: 朗读中 hold 超 3MB 按 byteLength 裁剪，重置 host 流并在定稿发 holdTrimmedNotice', async () => {
   const reqs = []
   globalThis.fetch = async (url, init) => {
@@ -403,3 +598,35 @@ test('Minor: NlmsAec delay=0 也能收敛 + normalizeWake 词边界 + fixtureRec
     globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
   }
 })
+
+for (const cancel of [false, true]) {
+  test('连续按住，后一次' + (cancel ? '取消' : '先完成') + '不丢前一次已松手的定稿', async () => {
+    const old = Promise.withResolvers()
+    let calls = 0
+    globalThis.fetch = async url => {
+      if (new URL(url).searchParams.get('final') !== '1') return Response.json({})
+      return ++calls === 1 ? old.promise : Response.json({ text: 'B' })
+    }
+    const eng = createAsrEngine({ basePath: '/voice-mode', silenceMs: 1500, mode: 'hold' }, 'holds')
+    const out = []
+    eng.onSegment((text, meta) => out.push([text, meta.force]))
+    await eng.start()
+    try {
+      eng.beginHeld()
+      await audio(500)
+      eng.endHeld()
+      await flush()
+      eng.beginHeld()
+      await audio(500)
+      eng.endHeld(cancel)
+      await flush()
+      assert.deepEqual(out, [])
+      assert.equal(eng.hasPendingFinals(), true)
+      old.resolve(Response.json({ text: 'A' }))
+      await flush()
+      assert.deepEqual(out, cancel ? [['A', true]] : [['A', true], ['B', true]])
+    } finally {
+      await eng.stop()
+    }
+  })
+}

@@ -17,7 +17,8 @@ import { fixtureRecorder } from './fixture-recorder.ts'
 import { isVersionMismatch, versionMismatchText } from './version-guard.ts'
 import { errorText } from './error-text.ts'
 import { shouldSteerSubmit, trySteerSubmit, type SteerSession } from './steer-submit.ts'
-import { composeDraft, shouldWritePartial } from './draft-compose.ts'
+import { composeDraft, draftRevision, insertFinal, needsInsert, shouldWritePartial, type DraftActions, type InsertedDraft } from './draft-compose.ts'
+import { NEXT_ENTRY_FIELD_SPECS } from './effective-pending.ts'
 import {
   applyTurnEvent,
   auxClickPending,
@@ -64,24 +65,28 @@ let isSpeechFalseRun = 0
 let lastReenterAt = 0
 /** 跨会话切换收口时暂存的定稿草稿（防旧会话 A 的迟到定稿写进新会话 B 的输入框；切回 A 时回填）。 */
 const MAX_STASHED_DRAFTS = 16
-const stashedSessionDrafts = new Map<string, string>()
-function stashSessionDraft(sessionId: string, text: string): void {
+type StashedDraft = { text: string; manual: boolean }
+const stashedSessionDrafts = new Map<string, StashedDraft>()
+// 卸载后的旧引擎也可能在同一会话重新挂载后才返回。由当前实例展示并阻止误发。
+const draftListeners = new Set<(sid: string) => void>()
+function stashSessionDraft(sessionId: string, text: string, manual = false): void {
   const clean = text.trim()
   if (!sessionId || !clean) return
-  const prev = stashedSessionDrafts.get(sessionId) ?? ''
+  const prev = stashedSessionDrafts.get(sessionId)
   stashedSessionDrafts.delete(sessionId)
-  stashedSessionDrafts.set(sessionId, composeDraft(prev, '', clean))
+  stashedSessionDrafts.set(sessionId, {
+    text: composeDraft(prev?.text ?? '', '', clean),
+    manual: manual || !!prev?.manual,
+  })
   while (stashedSessionDrafts.size > MAX_STASHED_DRAFTS) {
     const oldest = stashedSessionDrafts.keys().next().value
     if (oldest === undefined) break
     stashedSessionDrafts.delete(oldest)
   }
+  for (const notify of draftListeners) notify(sessionId)
 }
-function takeStashedSessionDraft(sessionId: string): string | null {
-  const saved = stashedSessionDrafts.get(sessionId)
-  if (saved === undefined) return null
-  stashedSessionDrafts.delete(sessionId)
-  return saved
+function retainFinal(sid: string, text: string): void {
+  stashSessionDraft(sid, text, true)
 }
 /** 打断灵敏度三档 → isSpeech 连续确认帧数（墙钟节拍 100ms/拍 + 上行往返 → 确认阶段约 0.3/0.2/0.1s；语义对齐旧能量持续时长档位）。 */
 const INT_CONFIRM_FRAMES: Record<0 | 1 | 2, number> = { 0: 3, 1: 2, 2: 1 }
@@ -147,6 +152,8 @@ interface VoiceUiState {
   turn: 'idle' | 'listening' | 'finalizing' | 'agent-speaking'
   /** host 朗读队列已跑空（SSE 'tts-idle'；新帧/新一轮作答即复位）。「说完就关」据此判定读完。 */
   ttsDrained?: boolean
+  /** 回合已经结束，宿主明确报告仍有合成任务在途。 */
+  ttsBusy?: boolean
   /** 打断根治阶段一：服务端 Silero VAD 帧级语音检测（partial 响应下行；可读存储，供下一阶段接入打断；undefined=无 VAD 信息）。 */
   isSpeech?: boolean
   /** 打断确认耗时（ms）：VAD 首次判真 → 确认帧数达标触发 hardBreak；真机标定 C-3 用。 */
@@ -179,6 +186,7 @@ interface VoiceUiState {
  */
 interface TtsChunkFrame {
   sessionId: string
+  turn?: number
   sentenceId: number
   chunkId: number
   final: boolean
@@ -207,6 +215,8 @@ interface PlayFrame {
   text: string
   /** 整句音频字节（MP3 或 WAV；自有 ArrayBuffer 缓冲，可直接入 Blob）。 */
   audio: Uint8Array<ArrayBuffer>
+  /** 让位后重新调度已解码的句子时复用。 */
+  decoded?: AudioBuffer
   /** 音频 MIME（audio/mpeg = Edge；audio/wav = 本地 VITS/Kokoro；降级 <audio> 路径用）。 */
   mime?: string
 }
@@ -337,8 +347,14 @@ interface VoiceBus {
   setBackchannelHold(untilMs: number): void
   /** Issue #78：hold 缓冲中是否还有待补投的音频（once 收尾判定据此把「缓冲中」视作未读完）。 */
   hasHeldAudio(): boolean
+  /** 已交给播放引擎、尚未起播的音频，包括正在解码的首句。 */
+  hasPendingAudio(): boolean
   /** 清播放队列 + 停当前句（本地 skip，打断第一层）。 */
   skipAudio(): void
+  /** 本地停止整轮朗读，返回要通知宿主的回合号。 */
+  muteReading(untilNextRun: boolean): number | undefined
+  /** 仅跳过当前句，保留后续句及未完成的拼帧。 */
+  skipSentence(): void
   /** Issue #48：是否有可重播的句子（最近已朗读句缓存非空、朗读未关闭且有归属会话）。 */
   canReplay(readAloudHint?: VoiceBootConfig['readAloud']): boolean
   /** Issue #48：重播最近一句（重新走本地播放管线；返回是否触发）。 */
@@ -758,6 +774,8 @@ function createAudioEngine(
   onAllPlayed?: () => void,
 ): {
   push(frame: PlayFrame): void
+  hasPending(): boolean
+  afterCurrent(): PlayFrame[]
   skip(): void
   /** 手势栈内预热 AudioContext（Safari 非手势栈新建会 suspended 静默）。 */
   warm(): void
@@ -796,11 +814,10 @@ function createAudioEngine(
   let levelBuf: Float32Array<ArrayBuffer> | null = null
   /** 上一句的调度结束时刻（context.currentTime 对齐；无缝衔接基准）。 */
   let nextEndAt = 0
-  /** 当前已 start 的源（skip 时全部 stop）。 */
-  const activeSrcs = new Set<AudioBufferSourceNode>()
-  let decoding = false
-  /** 字幕队列：随真实起播推进（多句连播时字幕不能领先音频一整句）。 */
-  const captionQueue: string[] = []
+  /** Web Audio 的 start(at) 同时包含在播和预调度的句子。按插入顺序保留字幕与音频。 */
+  const activeSrcs = new Map<AudioBufferSourceNode, { frame: PlayFrame; at: number }>()
+  const currentCaption = (): string | null => activeSrcs.values().next().value?.frame.text ?? null
+  let decoder: object | null = null
 
   const warm = (): void => {
     if (ctx) {
@@ -910,6 +927,7 @@ function createAudioEngine(
     // I-4 + I16：非粘滞降级只负责这一句——播完释放 URL 并回调 onAllPlayed，有待播帧则回到 Web Audio 路径。
     const next = (): void => {
       if (myGen !== fallbackGen) return
+      fallbackGen++
       clearFallbackGuard()
       revokeFallbackUrl()
       fallbackBusy = false
@@ -924,6 +942,7 @@ function createAudioEngine(
     fallbackAudio.onended = next
     fallbackAudio.onerror = next
     fallbackAudio.onplaying = () => {
+      if (myGen !== fallbackGen) return
       try {
         onPlayed?.()
       } catch {
@@ -936,6 +955,7 @@ function createAudioEngine(
           void ctx
             .decodeAudioData(frame.audio.buffer.slice(0))
             .then((buf) => {
+              if (myGen !== fallbackGen) return
               onPlaybackRef?.(buf.getChannelData(0), buf.sampleRate, performance.now())
             })
             .catch(() => {})
@@ -957,39 +977,47 @@ function createAudioEngine(
     })
   }
 
+  const decode = async (frame: PlayFrame): Promise<AudioBuffer> => {
+    // decodeAudioData 会转移输入缓冲，保留原始字节用于降级播放和重播。
+    const buf = await ctx!.decodeAudioData(frame.audio.buffer.slice(0))
+    decodeFailStreak = 0
+    return buf
+  }
+
   /** 解码串行队列：保持句序，decode 完成即无缝调度（音频线程精度）。 */
   const drainPending = (): void => {
-    if (decoding || fallbackBusy || !ctx || !duckGain || pending.length === 0) return
-    decoding = true
+    if (decoder || fallbackBusy || !ctx || !duckGain || pending.length === 0) return
+    const ticket = {}
+    decoder = ticket
     void (async () => {
       try {
         while (pending.length > 0) {
           const frame = pending[0]
-          // decodeAudioData 会 transfer 掉传入 buffer；传拷贝以保留原字节供降级路径用。
-          const buf = await ctx!.decodeAudioData(frame.audio.buffer.slice(0))
-          decodeFailStreak = 0
-          // skip/打断防护（Q2 真静音）：解码期间框架被清空则放弃播放。
-          if (pending.length === 0 || pending[0] !== frame) return
-          pending.shift()
+          const buf = frame.decoded ?? await decode(frame)
+          // 让位后可能重新入队同一个 frame。旧解码的成功和失败都不能改动新队列。
+          if (decoder !== ticket || pending[0] !== frame) return
           const t0 = ctx!.currentTime
           const at = Math.max(t0 + 0.02, nextEndAt)
           const src = ctx!.createBufferSource()
           src.buffer = buf
           src.connect(duckGain!)
-          activeSrcs.add(src)
           src.onended = () => {
-            activeSrcs.delete(src)
-            // 字幕随真实起播推进：本句播完才切下一句（调度时刻不写，否则领先一整句）。
-            captionQueue.shift()
+            if (!activeSrcs.delete(src)) return
+            if (activeSrcs.size === 0 && fallbackBusy) {
+              playFallback()
+              return
+            }
             // 全队列播完才收门面状态（以在播源数为准：多句连播时 pending 会先空）。
             if (activeSrcs.size === 0 && pending.length === 0) {
               setUi({ playing: false, playingCaption: null })
               onAllPlayed?.()
-            } else if (captionQueue.length > 0) {
-              setUi({ playingCaption: captionQueue[0] })
+            } else if (activeSrcs.size > 0) {
+              setUi({ playingCaption: currentCaption() })
             }
           }
           src.start(at)
+          activeSrcs.set(src, { frame, at })
+          pending.shift()
           nextEndAt = at + buf.duration
           armResumeWatchdog()
           // P3-2：把播放 PCM（decodeAudioData 输出的 buffer 采样率）+ 调度墙钟
@@ -1010,32 +1038,20 @@ function createAudioEngine(
           } catch {
             // 埋点失败不影响播放
           }
-          // 字幕按真实起播推进：这里只登记（切句在 onended 里做），否则多句连播领先一整句。
-          captionQueue.push(frame.text)
-          setUi({ playing: true, playingCaption: captionQueue[0], ttsNotice: null })
+          setUi({ playing: true, playingCaption: currentCaption(), ttsNotice: null })
           // fixture 录制：主路径（Web Audio）的句边界。此前只接了 <audio> 降级路径，
           // 实测两次真机录制的 tts-sentence 标注全为空——就是漏在这里。
           fixtureRecorder.mark('tts-sentence', frame.text)
         }
       } catch {
-        // 解码失败：先摘除 onended 再停掉 Web Audio 在途源（防迟到 onended 误清 UI/captionQueue），整段降级（保句序）。
-        for (const src of activeSrcs) {
-          src.onended = null
-          try {
-            src.stop()
-          } catch {
-            // ignore
-          }
-        }
-        activeSrcs.clear()
-        captionQueue.length = 0
+        if (decoder !== ticket) return
         // I-4：按句一次性重试——首次失败仅本句走 <audio>，连续失败 2 次才粘滞。
         if (++decodeFailStreak >= 2) fallback = true
-        playFallback()
+        // 向前解码失败不能打断在播或已调度的前几句。等最后一个 Web Audio 源结束再降级。
+        if (activeSrcs.size > 0) fallbackBusy = true
+        else playFallback()
       } finally {
-        decoding = false
-        // I16：decode 期间若发生 skip()+push(f2) 使循环提前 return，退出后立刻续拉待播新帧避免滞留。
-        if (pending.length > 0 && !fallbackBusy && !fallback && ctx) drainPending()
+        if (decoder === ticket) decoder = null
       }
     })()
   }
@@ -1055,7 +1071,21 @@ function createAudioEngine(
       pending.push(frame)
       drainPending()
     },
+    hasPending: () => pending.length > 0,
+    afterCurrent() {
+      const remaining: PlayFrame[] = []
+      // onended 可能因主线程繁忙而迟到。已经实际起播的音源不能再从头播放。
+      const now = ctx?.currentTime ?? 0
+      let first = true
+      for (const [src, { frame, at }] of activeSrcs) {
+        if (!first && at > now) remaining.push({ ...frame, decoded: src.buffer ?? undefined })
+        first = false
+      }
+      // <audio> 起播时已取走当前句，pending 始终只含未调度的后续句。
+      return remaining.concat(pending)
+    },
     skip() {
+      decoder = null
       pending.length = 0
       fallbackGen++
       clearFallbackGuard()
@@ -1066,7 +1096,7 @@ function createAudioEngine(
       fallbackAudio.onerror = null
       fallbackAudio.onplaying = null
       fallbackAudio.pause()
-      for (const src of activeSrcs) {
+      for (const src of activeSrcs.keys()) {
         src.onended = null
         try {
           src.stop()
@@ -1075,7 +1105,6 @@ function createAudioEngine(
         }
       }
       activeSrcs.clear()
-      captionQueue.length = 0
       setUi({ playing: false, playingCaption: null })
     },
     warm,
@@ -1453,7 +1482,15 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
         ui.captionLinger = false
       }
     }
+    const previousScope = ui.boot.readAloud
     Object.assign(ui, patch)
+    // /config 与其它标签页的 display 共用同一入口。关掉朗读时连已预调度的声音也要停。
+    if (ui.boot.readAloud !== previousScope &&
+        (ui.boot.readAloud === 'off' || (previousScope === 'always' && !activeSessionId))) {
+      ui.ttsNotice = null
+      doSkipAudio()
+      return // engine.skip 已经通知订阅者
+    }
     notify()
   }
   // 播放引擎与 bus 的生命周期相同（apply 闭包单例）；setUi 闭包延迟解引用，
@@ -1497,13 +1534,13 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
       engine.resetFallback() // I-4：重连即给 Web Audio 路径重新机会
       rejectSeqUpTo.clear()
       lastFinalSeq.clear()
-      // M14：同清拼帧缓冲——旧连接在途的半句 chunk 已随 TCP 断开丢失，残留缓冲会让
-      // 重连后的同序号句拼出坏音频（final 的 chunkId 校验不过 → 静默丢句）。
+      currentTurn.clear()
+      mutedThrough = null
+      // 断线前未拼完的句子不能与新连接的帧混用。
       curSentenceId = null
       curChunks = []
       curBytes = 0
       curChunkCount = 0
-      // Issue #15 批 7：重连成功清除断连提示（首次连接时 sseDown 恒 false，no-op）。
       if (ui.sseDown) {
         ui.sseDown = false
         notify()
@@ -1535,10 +1572,10 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     // 显示类设置（朗读范围/状态条/字幕）：host 在连上时和每次设置变化时下发——任一标签页、任一设置路径改了都即时同步。
     source.addEventListener('display', (e: MessageEvent<string>) => {
       try {
-        ui.boot = { ...ui.boot, ...displaySettings(JSON.parse(e.data) as Partial<VoiceBootConfig>) }
+        const boot = { ...ui.boot, ...displaySettings(JSON.parse(e.data) as Partial<VoiceBootConfig>) }
         // 关掉朗读后，常驻的「在线朗读缺 Key」提示不再成立；其余设置变更不误伤。
-        if (ui.boot.readAloud === 'off' && ui.notice === t('ttsKeyMissingNotice')) ui.notice = null
-        notify()
+        if (boot.readAloud === 'off' && ui.notice === t('ttsKeyMissingNotice')) ui.notice = null
+        setUi({ boot })
       } catch {
         // ignore malformed frame
       }
@@ -1648,7 +1685,10 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
         }
         if (ev.sessionId === activeSessionId && ev.state) {
           ui.turn = ev.state
-          if (ev.state === 'agent-speaking') ui.ttsDrained = false
+          if (ev.state === 'agent-speaking') {
+            ui.ttsDrained = false
+            ui.ttsBusy = false
+          }
           notify()
         }
       } catch {
@@ -1656,28 +1696,28 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
       }
     })
     let ttsRetryActive = false
-    source.addEventListener('tts-idle', (e: MessageEvent<string>) => {
+    const onQueueState = (busy: boolean) => (e: MessageEvent<string>): void => {
       try {
         const ev = JSON.parse(e.data) as { sessionId?: string; turn?: number }
         // 有权威回合号时拒绝旧回合的迟到通知；无编号保持旧宿主兼容。
         if (ev.sessionId && ev.turn !== undefined && ev.turn < (currentTurn.get(ev.sessionId) ?? ev.turn)) return
-        if (ev.sessionId === activeSessionId) {
-          let changed = false
-          if (ttsRetryActive) {
-            ttsRetryActive = false
-            ui.ttsNotice = null
-            changed = true
-          }
-          if (!ui.ttsDrained) {
-            ui.ttsDrained = true
-            changed = true
-          }
-          if (changed) notify()
+        if (!ev.sessionId || ev.sessionId !== activeSessionId) return
+        if (busy) {
+          if (ui.ttsDrained || ui.ttsBusy || ui.boot.readAloud === 'off' ||
+              rejectSeqUpTo.get(ev.sessionId) === STOP_READING_LINE) return
+          setUi({ ttsBusy: true })
+          return
         }
+        if (!ttsRetryActive && ui.ttsDrained && !ui.ttsBusy) return
+        if (ttsRetryActive) ui.ttsNotice = null
+        ttsRetryActive = false
+        setUi({ ttsDrained: true, ttsBusy: false })
       } catch {
         // ignore malformed frame
       }
-    })
+    }
+    source.addEventListener('tts-idle', onQueueState(false))
+    source.addEventListener('tts-busy', onQueueState(true))
     // P1-5：host 侧里程碑（首 token / 首句成型）下行；接收时刻计链。
     source.addEventListener('latency', (e: MessageEvent<string>) => {
       try {
@@ -1823,6 +1863,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
   const toolPending = new Set<string>()
   /** 会话 → 最近一次带回合号的 'turn' 事件里的回合号（权威回合身份；缺席时靠代理信号）。 */
   const currentTurn = new Map<string, number>()
+  /** running 先于旧轮在途音频到达时，仍拒绝这次已经停掉的朗读。 */
+  let mutedThrough: { sessionId: string; turn: number } | null = null
   /** 各会话最后完整入队（final）的 sentenceId（skip 取线用）。 */
   const lastFinalSeq = new Map<string, number>()
   let curSentenceId: number | null = null
@@ -1891,18 +1933,19 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     if (latest.turn === undefined) return replayHistory.filter((l) => l.sessionId === latest.sessionId)
     return replayHistory.filter((l) => l.sessionId === latest.sessionId && l.turn === latest.turn)
   }
+  const queuePlayback = (frame: PlayFrame): void => {
+    engine.push(frame)
+    // 首句解码期间还没有 playing 通知。立即撤销可能已启动的 once 收尾计时。
+    if (!ui.playing && engine.hasPending()) notify()
+  }
   /** 把缓存句直插播放引擎（重播唯一出口；seq 用独立命名空间）。 */
   const replayLineIntoEngine = (item: SpokenLine): void => {
     const frame: PlayFrame = { sessionId: item.sessionId, seq: REPLAY_SEQ_BASE + ++replaySeq, text: item.text, audio: item.bytes }
     if (item.mime) frame.mime = item.mime
-    engine.push(frame)
+    queuePlayback(frame)
   }
 
   const processAudioFrame = (frame: TtsChunkFrame): void => {
-    if (frame.sessionId === activeSessionId && ui.ttsDrained) {
-      ui.ttsDrained = false
-      notify()
-    }
     const readAloud = ui.boot.readAloud ?? 'voice'
     if (readAloud === 'off') return
     const alwaysHere =
@@ -1915,8 +1958,15 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     // 防「残余 chunk 重建整句 → 重新入队播放」与新一轮回复叠加。
     const rejectLine = rejectSeqUpTo.get(frame.sessionId)
     if (rejectLine !== undefined && frame.sentenceId <= rejectLine) return
-    // 批 5 / ADR-0008 Phase 1：backchannel hold 窗口内 TTS 帧丢弃（字幕同帧丢弃，避免字幕堆积）。
-    //   I4 帧协议零触碰：final 帧协议与现有 reject/重建逻辑完全保留；hold 解除后正常播放恢复。
+    if (mutedThrough?.sessionId === frame.sessionId && frame.turn !== undefined && frame.turn <= mutedThrough.turn) return
+    // 中途接入可能错过 agent-speaking。音频也携带同源回合号，慢合成的旧句不得回退它。
+    if (frame.turn !== undefined && frame.turn > (currentTurn.get(frame.sessionId) ?? -1)) {
+      currentTurn.set(frame.sessionId, frame.turn)
+    }
+    if (frame.sessionId === activeSessionId && ui.ttsDrained) {
+      ui.ttsDrained = false
+      notify()
+    }
     // P1-5：首 chunk 到达 = 首句合成产出（延迟埋点链里程碑）。
     stampTelemetry('first-tts-chunk')
     if (frame.sentenceId !== curSentenceId) {
@@ -1962,7 +2012,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
         debugLog('tts-drop-container', { bytes: buf.length, head: buf[0], mime: frame.mime ?? null, sentenceId: frame.sentenceId })
         return
       }
-      engine.push({
+      queuePlayback({
         sessionId: frame.sessionId,
         seq: frame.sentenceId,
         text: frame.text ?? '',
@@ -1972,7 +2022,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
       lastFinalSeq.set(frame.sessionId, frame.sentenceId)
       // Issue #48：记住最近已朗读句（重播时无需再请求宿主合成，零额外网络/费用）。
       rememberSpokenLine(frame.sessionId, {
-        turn: currentTurn.get(frame.sessionId),
+        turn: frame.turn ?? currentTurn.get(frame.sessionId),
         bytes: buf,
         mime: frame.mime,
         text: frame.text ?? '',
@@ -1998,6 +2048,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
    * 补播旧句。
    */
   let heldFrames: TtsChunkFrame[] = []
+  let heldSentences: PlayFrame[] = []
+  const hasHeldAudio = (): boolean => heldSentences.length > 0 || heldFrames.length > 0
   let holdFlushTimer: ReturnType<typeof setTimeout> | null = null
   /** 上限：病理性积压保护（约 120 句）；超出丢最旧，与队列 overflow 口径一致。 */
   const MAX_HELD_FRAMES = 240
@@ -2008,32 +2060,45 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     }
     const frames = heldFrames
     heldFrames = []
+    const sentences = heldSentences
+    heldSentences = []
     if (!play) return
     // hold 期间 host 可能已发 tts-idle（队列空了，但音频还压在缓冲里）。processAudioFrame
     // 会把 drained 清成 false；补投完成后要恢复「宿主队列已空」的事实，否则 once 模式
     // 只能等 ONCE_STALL_MS 兜底才退出（用户感知为「说完不退出」）。
     const drainedBefore = ui.ttsDrained === true
     debugLog('backchannel-hold-flush', { frames: frames.length, play })
+    // 让位前就已拼好的句子排在窗口内新到的帧前面。直接调度，不重复计入重播历史。
+    for (const sentence of sentences) queuePlayback(sentence)
     for (const f of frames) processAudioFrame(f)
-    if (drainedBefore && heldFrames.length === 0) {
+    if (drainedBefore && !hasHeldAudio()) {
       ui.ttsDrained = true
       notify()
     }
+  }
+  const flushBeforeReplay = (lines: SpokenLine[]): void => {
+    if (!hasHeldAudio()) return
+    // 成句和历史共享同一个字节对象。只跳过重播已覆盖的句子，保留同文不同句、历史
+    // 淘汰的句子和让位窗口中新到的原始帧。
+    const covered = new Set(lines.map(line => line.bytes))
+    heldSentences = heldSentences.filter(sentence => !covered.has(sentence.audio))
+    flushHeldFrames(true)
+  }
+  const armHoldFlush = (): void => {
+    if (holdFlushTimer !== null) clearTimeout(holdFlushTimer)
+    holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10)
   }
   audioListeners.add((frame) => {
     if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
       heldFrames.push(frame)
       if (heldFrames.length > MAX_HELD_FRAMES) heldFrames.shift()
-      if (holdFlushTimer === null) {
-        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10)
-        // 浏览器/Node 均不阻止事件循环；客户端没有 unref 语义，无需额外处理。
-      }
+      if (holdFlushTimer === null) armHoldFlush()
       return
     }
     // 定时器不可依赖：后台标签页会把 setTimeout 节流到分钟级（Chrome 隐藏页策略），
     // 那样补投会被拖到「下一轮才响」。任何后续帧到达时若 hold 已过期，先同步补投
     // 缓冲（保持句序：缓冲帧更早），再处理本帧。
-    if (heldFrames.length > 0) flushHeldFrames(true)
+    if (hasHeldAudio()) flushHeldFrames(true)
     processAudioFrame(frame)
   })
 
@@ -2041,7 +2106,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
   // 句柄留存，dispose 时摘除——热重载反复挂载不会累积 document 监听。
   const onVisibilityChange = (): void => {
     if (typeof document.hidden === 'boolean' && document.hidden) return
-    if (heldFrames.length > 0 && (!backchannelHoldUntil || Date.now() >= backchannelHoldUntil)) flushHeldFrames(true)
+    if (hasHeldAudio() && Date.now() >= backchannelHoldUntil) flushHeldFrames(true)
     engine.recoverIfSuspended()
   }
   try {
@@ -2054,6 +2119,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
    *  sidArg：模式让出/抢占时传被让出会话 id（此时 activeSessionId 已切到新会话）。 */
   const doSkipAudio = (sidArg?: string | null): void => {
     const sid = sidArg ?? activeSessionId ?? focusedSessionId
+    ui.ttsBusy = false
     if (sid) {
       // I17：单调抬升拒绝线，不得把 STOP_READING_LINE 向下覆写导致停止朗读后剩余句恢复播报。
       const prevLine = rejectSeqUpTo.get(sid) ?? -1
@@ -2063,6 +2129,27 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     curSentenceId = null
     curChunks = []
     curBytes = 0
+    curChunkCount = 0
+    backchannelHoldUntil = 0
+    flushHeldFrames(false)
+    stopPlayback()
+  }
+
+  const muteReading = (untilNextRun: boolean): number | undefined => {
+    const sid = activeSessionId ?? focusedSessionId
+    const turn = sid ? currentTurn.get(sid) : undefined
+    if (sid) {
+      rejectSeqUpTo.set(sid, STOP_READING_LINE)
+      if (untilNextRun) stopUntilRun.add(sid)
+      else stopUntilRun.delete(sid)
+      if (turn !== undefined) mutedThrough = { sessionId: sid, turn }
+    }
+    doSkipAudio(sid)
+    return turn
+  }
+
+  /** 仅清播放设备、字幕和回声参考。跳句、让位和显式重播均保留宿主在途拼帧。 */
+  const stopPlayback = (): void => {
     // P3-2：打断即播放停——回声参考归零（防旧回合参考污染）。
     refActive = false
     refChunks.length = 0
@@ -2070,9 +2157,6 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     clearCaptionLinger()
     captionPinned = false
     ui.captionLinger = false
-    // Issue #78 边界：hold 期缓冲的帧属于「即将朗读」的内容——skip 语义是硬停，
-    // 必须连缓冲一起丢弃并清定时器；否则打断/退出后到期仍会补播旧句（自审发现的回归）。
-    flushHeldFrames(false)
     engine.stopResumeWatchdog()
     skippingAudio = true
     try {
@@ -2170,8 +2254,6 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
         playingEndAt = 0
         notify()
         if (!res.ok) return { ok: false, error: errorText(out, 'enterFail') }
-        // I5：记住本次语音会话（autoResume 切回时自动恢复）。
-        if (owned === sessionId) setLastVoiceSession(sessionId)
         // 双重奏根治：拒绝线保留（host toggle 用 cancel 保 seq 连续递增）——
         // 重入/403 恢复后新句 seq 必然 > 线（旧帧 ≤ 线仍被拒），不清线消除
         // 「exit→enter 在途旧帧重入」窗口。
@@ -2239,9 +2321,9 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
         audioListeners.delete(fn)
       }
     },
-    hasHeldAudio() {
-      return heldFrames.length > 0
-    },
+    hasHeldAudio,
+    hasPendingAudio: engine.hasPending,
+    muteReading,
     setBackchannelHold(untilMs) {
       // Issue #78：hold 期帧改为缓冲。显式清（hardBreak/退出传 0）必须丢弃缓冲——
       // 那是用户已打断的旧回合，补播会变成「打断后又冒出一句」。
@@ -2251,17 +2333,22 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
         return
       }
       backchannelHoldUntil = untilMs
+      if (ui.playing) {
+        heldSentences = engine.afterCurrent()
+        stopPlayback()
+      }
       debugLog('backchannel-hold', { untilMs, held: heldFrames.length })
       // 窗口被延长/重置时重新武装补投定时（旧的清掉，避免提前补投）。
-      if (holdFlushTimer !== null) {
-        clearTimeout(holdFlushTimer)
-        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10)
-      } else if (heldFrames.length > 0) {
-        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10)
-      }
+      if (hasHeldAudio()) armHoldFlush()
     },
     skipAudio() {
       doSkipAudio()
+    },
+    skipSentence() {
+      if (!ui.playing) return
+      const remaining = engine.afterCurrent()
+      stopPlayback()
+      for (const sentence of remaining) queuePlayback(sentence)
     },
     canReplay(readAloudHint?: VoiceBootConfig['readAloud']) {
       return replayTarget(readAloudHint) !== null
@@ -2270,9 +2357,9 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
       const item = replayTarget(readAloudHint)
       if (!item) return false
       // 先停当前播放（含 pending 队列，engine.skip 内部清空），避免与重播叠音。
-      engine.skip()
+      stopPlayback()
       // hold 期缓冲的 host 句先补投（保内容不丢，排在重播之前）；再放重播句。
-      if (heldFrames.length > 0) flushHeldFrames(true)
+      flushBeforeReplay([item])
       // 直插播放引擎：不伪造 SSE 帧、不经过拼帧/拒绝线/历史记录逻辑——重播是显式本地回放，
       // 与宿主流是两条独立管线（宿主 sentenceId 与重播 seq 用不同命名空间，互不污染）。
       replayLineIntoEngine(item)
@@ -2285,8 +2372,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     replayLastTurn(readAloudHint?: VoiceBootConfig['readAloud']) {
       const lines = lastTurnLines(readAloudHint)
       if (lines.length === 0) return false
-      engine.skip()
-      if (heldFrames.length > 0) flushHeldFrames(true)
+      stopPlayback()
+      flushBeforeReplay(lines)
       for (const line of lines) replayLineIntoEngine(line)
       debugLog('tts-replay', { scope: 'turn', lines: lines.length })
       return true
@@ -2360,17 +2447,14 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     },
     stopReading(untilNextRun = false) {
       const sid = activeSessionId ?? focusedSessionId
-      doSkipAudio(sid)
+      const turn = muteReading(untilNextRun)
       if (!sid) return
-      rejectSeqUpTo.set(sid, STOP_READING_LINE)
-      if (untilNextRun) stopUntilRun.add(sid)
-      else stopUntilRun.delete(sid)
       void fetch(`${location.origin}${basePath}/cancel`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         // reason=stop-reading：host 据此**不**动回合闸门（否则「停止朗读」后的排空分支
         // 会补发 tts-idle → mode:once 提前退出，R15 Important-1 回归）。
-        body: cancelPayload({ sessionId: sid, keepAsr: true, reason: 'stop-reading' }),
+        body: cancelPayload({ sessionId: sid, keepAsr: true, reason: 'stop-reading', turn }),
         signal: AbortSignal.timeout(3000),
       }).catch(() => {})
     },
@@ -2392,13 +2476,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
       }
       // Issue #78 边界：卸载时把 hold 缓冲与定时器一并清掉（防卸载后补播/定时器泄漏）。
       flushHeldFrames(false)
-      engine.stopResumeWatchdog()
-      skippingAudio = true
-      try {
-        engine.skip()
-      } finally {
-        skippingAudio = false
-      }
+      stopPlayback()
       listeners.clear()
       audioListeners.clear()
     },
@@ -2410,7 +2488,7 @@ interface MicProps extends VoiceSlotActions {
   sessionId?: string
   useSession?: <T>(sel: (s: any) => T) => T
   useInput?: <T>(sel: (s: any) => T) => T
-  inputActions?: { submit?: () => void; setDraft?: (text: string) => void }
+  inputActions?: DraftActions
 }
 
 /** host /config 的运行时引导参数（客户端每次进入语音模式重新拉取）。 */
@@ -2552,6 +2630,9 @@ html.dshvm-holding, html.dshvm-holding * {
 .dshvm-mic-timer { position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%); padding: 0 3px; border-radius: 4px;
   background: var(--dsw-specific-input-major, transparent); font-size: 9.5px; line-height: 12px; color: var(--dsw-alias-label-tertiary, #8b949e);
   font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.dshvm-recovery { position:absolute; right:0; bottom:calc(100% + 6px); z-index:5; width:min(300px, 68vw); border-radius:10px; padding:10px; background:var(--dsw-alias-bg-layer-3, Canvas); color:var(--dsw-alias-label-primary, CanvasText); box-shadow:0 3px 16px #0002; font-size:13px; white-space:normal; }
+.dshvm-recovery > span { display:block; max-height:20vh; overflow:auto; overflow-wrap:anywhere; user-select:text; margin:6px 0; }
+.dshvm-recovery > button { margin-inline-end:8px; cursor:pointer; color:inherit; }
 .dshvm-mic-group { display: inline-flex; align-items: center; gap: 2px; position: relative; flex: none; }
 .dshvm-mic-more {
   display: none; width: 26px; height: 34px; padding: 0; border: none; border-radius: 999px;
@@ -2609,6 +2690,8 @@ const ONCE_SETTLE_MS = 1200
 const ONCE_NO_START_MS = 30_000
 /** 回合已结束、本地也不在播，但 tts-idle 没到（SSE 断线丢帧）→ 到点也退出，防卡在「等待中」。 */
 const ONCE_STALL_MS = 10_000
+/** 本地单次合成 RPC 最长 120 秒，另留通常的空闲通知宽限。 */
+const ONCE_SYNTH_STALL_MS = 120_000 + ONCE_STALL_MS
 
 /** 麦克风右键快捷设置（PR #16 by dyguests）：交互模式 / 朗读回复 / 字幕 / 状态条 / 自动发送。
  *  读写与设置卡片同一个 scope（勾选即保存）；交互模式与自动发送即时生效（与设置卡片同路径：
@@ -2792,7 +2875,9 @@ export function MicButton({
   /** 累积模式「静音到点才发」的延迟发送计时（区别于 submitTimerRef 的提交重试计时）。 */
   const autoSendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** Issue #93：已定稿但被新开口取消的自动发送候选（草稿快照）。新段空定稿/短噪声弃段后恢复。 */
-  const autoSendPendingRef = useRef<string | null>(null)
+  const autoSendPendingRef = useRef<string | InsertedDraft | null>(null)
+  const [unwritten, setUnwritten] = useState<{ sid: string; text: string } | null>(null)
+  const configRequest = useRef(0)
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** 批 G 任务 2：空闲退出前 30 秒提示的预警定时器（到点 setUi({idleWarn:true})）。 */
   const idleWarnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -2826,6 +2911,7 @@ export function MicButton({
     sawRun: boolean
     settle: ReturnType<typeof setTimeout> | null
     stall: ReturnType<typeof setTimeout> | null
+    stallMs?: number
     noStart: ReturnType<typeof setTimeout>
   } | null>(null)
   const [onceWaiting, setOnceWaiting] = useState(false)
@@ -2898,18 +2984,20 @@ export function MicButton({
    *  host-only 字段 cacheDir / allowLan / audioMime / ttsEngine / modelHost 不透传（对抗性审查 B3 决定）——
    *  这些字段 host 内部使用，client 不消费，透传暴露抽象边界 + 增加传输体积。 */
   /** Issue #78：版本不一致提示只弹一次（每次页面加载一次）。 */
-  let versionNoticeShown = false
-  const fetchConfig = async (): Promise<VoiceBootConfig> => {
+  const versionNoticeShown = useRef(false)
+  const fetchConfig = async (refresh = false): Promise<VoiceBootConfig> => {
+    const request = ++configRequest.current
     try {
       const res = await fetch(`${location.origin}${BASE_PATH}/config`, { signal: AbortSignal.timeout(TOGGLE_TIMEOUT_MS) }) // I-7：超时走 catch 兜底 bootNow()
       if (!res.ok) return bootNow()
       const c = (await res.json()) as Partial<VoiceBootConfig> & { buildTag?: unknown }
+      if (!mountedRef.current || request !== configRequest.current) return bootNow()
       // Issue #78：宿主/界面版本一致性（混合版本会让宿主侧修复静默不生效）。
       try {
         const clientTag = String(BUILD_TAG)
         const hostTag = typeof c.buildTag === 'string' ? c.buildTag : ''
-        if (!versionNoticeShown && isVersionMismatch(clientTag, hostTag)) {
-          versionNoticeShown = true
+        if (!versionNoticeShown.current && isVersionMismatch(clientTag, hostTag)) {
+          versionNoticeShown.current = true
           const msg = versionMismatchText(t('versionMismatchNotice'), clientTag, hostTag)
           bus.setNotice(msg)
           debugLog('version-mismatch', { client: clientTag, host: hostTag })
@@ -2963,6 +3051,12 @@ export function MicButton({
       // Issue #15 UX：快捷键非法值的客户端提示入口（settings-form 失焦校验之外的
       // 运行态兜底）——parseShortcut 对非法值返回 null（快捷键静默禁用），用户以为
       // 生效却无反应；空串 = 主动关闭不提示。设置修正后下次进入即恢复。
+      if (refresh && bus.activeSessionId && bus.ui.boot) {
+        // 只刷新本轮会生效的配置，保持设置页「下次进入」的对比基准。
+        for (const { key } of NEXT_ENTRY_FIELD_SPECS) {
+          if (key in cur) Object.assign(next, { [key]: cur[key as keyof VoiceBootConfig] })
+        }
+      }
       if (next.shortcut && !parseShortcut(next.shortcut)) bus.setNotice(tk('shortcutInvalid'))
       bus.setUi({ boot: next, mode: next.mode, wakeWord: next.wakeWord })
       // Issue #15 批 6：刷新运行态 boot 镜像（设置卡片「当前生效值」的数据源——真语义是
@@ -3146,10 +3240,33 @@ export function MicButton({
     }
   }
 
+  const protectedInput = (): boolean => shouldSkipDraftWriteback(quoteRef.current, attachRef.current)
+  const writeFinal = (text: string, composed: string): string | InsertedDraft | null => {
+    const actions = actionsRef.current
+    if (editingLocked()) return null
+    if (protectedInput()) return insertFinal(actions, text, attachmentsRef.current)
+    if (!actions?.setDraft) return null
+    try {
+      actions.setDraft(composed)
+      // 多个保序结果可以在 React 下一次渲染前连续到达。
+      draftRef.current = composed
+      return composed
+    } catch {
+      return null
+    }
+  }
+  const editingLocked = (): boolean => ['submitting', 'adjudicating', 'sending'].includes(phaseRef.current)
+  const stillCurrent = (saved: string | InsertedDraft): boolean => {
+    if (editingLocked()) return false
+    if (typeof saved === 'string') return !protectedInput() && draftRef.current.trim() === saved.trim()
+    return saved.revision !== undefined && saved.revision === draftRevision(actionsRef.current)
+      && saved.attachments === attachmentsRef.current
+  }
+
   /** 提交当前草稿（带 3 次有界重试；提交成功草稿被清、或用户改写则停止重试）。
    *  expectedText：调用方已知的草稿文本。force 路径在 setDraft 后立即调用，draftRef 尚未
    *  re-render 更新（读旧值会误判空草稿而漏发），故由调用方显式传入；定时器路径省略则读 draftRef。 */
-  const submitDraftNow = (expectedText?: string): void => {
+  const submitDraftNow = (expectedText?: string | InsertedDraft): void => {
     cancelPendingSubmit()
     // Issue #15 R2 Important-2：在途标记**不在此处置位**——起点是「提交真正发出」
     // （runSubmit 内）而非入口。入口置位会让纠错 RTT（最长 12s）内的 partial
@@ -3160,7 +3277,8 @@ export function MicButton({
       submitInFlightRef.current = false
       return
     }
-    const draftSnapshot = (expectedText ?? draftRef.current).trim()
+    const inserted = typeof expectedText === 'object'
+    const draftSnapshot = (inserted ? expectedText.text : expectedText ?? draftRef.current).trim()
     if (!draftSnapshot) {
       submitInFlightRef.current = false
       return
@@ -3203,12 +3321,14 @@ export function MicButton({
           }
         }
         doSubmit()
+        // 富文本只交给宿主提交一次。语音文本不代表整篇编辑器内容。
+        if (inserted) return
         let retryCount = 0
         submitTimerRef.current = setInterval(() => {
           retryCount++
           const phase = phaseRef.current
           // 已提交（草稿被清成空）/ 用户改写 / 进入提交态 → 停止重试
-          if (retryCount > 3 || phase === 'submitting' || phase === 'adjudicating' || draftRef.current.trim() !== (wroteBack ? snapshot : draftSnapshot)) {
+          if (retryCount > 3 || phase === 'submitting' || phase === 'adjudicating' || phase === 'sending' || protectedInput() || draftRef.current.trim() !== (wroteBack ? snapshot : draftSnapshot)) {
             cancelPendingSubmit()
             return
           }
@@ -3219,24 +3339,26 @@ export function MicButton({
       // （语音提交恒排队，改宿主 busyEnter 也没用）→ 运行中且非命令草稿走
       // session.prompt(text,'steer') 直达；未显式失败（保守口径）才清草稿并跳过重试/submit（防双发），
       // 任何失败回退队列路径（不劣于现状）。
-      const sid = sidRef.current
+      // 富文本的提交权留给宿主，纯文本直发只能处理发起时的那份草稿。
+      const sid = inserted ? null : sidRef.current
       if (sid && shouldSteerSubmit(runningRef.current, snapshot)) {
+        const cycle = correctCycleRef.current
+        const unchanged = () => cycle === correctCycleRef.current && sid === sidRef.current
+          && !protectedInput() && !editingLocked() && draftRef.current.trim() === (wroteBack ? snapshot : draftSnapshot)
         void bus.steerSubmit(sid, snapshot).then((delivered) => {
+          if (!unchanged()) return
           if (delivered) {
-            // 用户改写守卫（与队列重试循环同口径，审查 M-1）：RPC 在途期间用户改写了
-            // 草稿 → 不清（消息已直达，用户的改写留给用户）。基线按写回是否落地取
-            // （审查 I2：写回失败时宿主草稿是原文而非纠错文）。
-            if (draftRef.current.trim() === (wroteBack ? snapshot : draftSnapshot)) {
-              try {
-                actions?.setDraft?.('')
-              } catch {
-                // 清草稿失败不阻断——消息已直达
-              }
+            try {
+              actions?.setDraft?.('')
+            } catch {
+              // 消息已直达，清草稿失败也不能重发。
             }
             return
           }
           submitViaQueue()
-        }).catch(() => submitViaQueue()) // 审查 M-2：兜底 promise rejection（理论不可达）
+        }).catch(() => {
+          if (unchanged()) submitViaQueue()
+        })
         return
       }
       submitViaQueue()
@@ -3244,7 +3366,7 @@ export function MicButton({
     // Issue #15 批 4：LLM 纠错预步（可选默认关）——发送前整条一次；命令草稿不纠错
     // （'/' 开头走宿主 adjudication）。R2 Important-2 起纠错 RTT 期间在途标记不置位
     // （partial 正常回填），放弃条件由周期令牌 + 草稿/语音态复核承担。
-    if (bootNow().llmCorrect === true && !draftSnapshot.startsWith('/')) {
+    if (!inserted && bootNow().llmCorrect === true && !draftSnapshot.startsWith('/')) {
       // Issue #15 R2 Important-1：周期令牌。RTT（最坏 12s）内用户可再次开口 →
       // 新段定稿 → 新 submitDraftNow；旧周期 .then 若持「单布尔」会无条件
       // clear false，把新周期标记误清 → 新文本静默漏发（留草稿无提示）。
@@ -3253,6 +3375,7 @@ export function MicButton({
       void correctDraft(draftSnapshot).then((finalText) => {
         // 旧周期迟到（新提交/退出/打断已 ++令牌）→ 直接弃，不清共享状态。
         if (correctCycleRef.current !== myCycle) return
+        if (protectedInput() || editingLocked() || (expectedText === undefined && bootNow().autoSend === false)) return
         // R2 Important-2：在途标记置位点已后移至 runSubmit——RTT 内若别的提交
         // 已真正发出（submitInFlightRef=true），本周期弃（防双发）。
         if (submitInFlightRef.current) return
@@ -3281,16 +3404,14 @@ export function MicButton({
   /** 累积模式：断句（端点已等一个 silenceMs）后再等一个固定附加窗才发；
    *  期间再开口由 onState('speech')/onPartial 取消计时并保留 pending，
    *  新段以空定稿/短噪声弃段结束后由 onState('listening'|'wake') 恢复旧 pending（Issue #93）。 */
-  const scheduleAutoSend = (snapshot: string): void => {
+  const scheduleAutoSend = (snapshot: string | InsertedDraft): void => {
     cancelAutoSend()
-    autoSendPendingRef.current = snapshot.trim() || null
+    autoSendPendingRef.current = snapshot
     autoSendTimerRef.current = setTimeout(() => {
       autoSendTimerRef.current = null
       autoSendPendingRef.current = null
       const eng = engineRef.current
-      // Issue #93：不得再因 eng.state==='speech' 丢弃已定稿文本——高底噪/回声会
-      // 让状态永久停在 speech。真实新开口由 onState('speech') / onPartial 取消本计时；
-      // hold 是明确的「继续按住」意图，仍保留门控。
+      // #93 底噪能维持 speech。新开口由 onState/onPartial 取消计时。
       if (eng && eng.holding) return
       // 到点前 AI 已开播 / 自动发送被关 → 不发（文字已留在草稿）。
       if (bus.ui.playing) return
@@ -3299,7 +3420,8 @@ export function MicButton({
         if (bootNow().mode === 'once') void exitModeRef.current('manual')
         return
       }
-      submitDraftNow()
+      if (!stillCurrent(snapshot)) return
+      submitDraftNow(typeof snapshot === 'string' ? undefined : snapshot)
     }, AUTO_SEND_EXTRA_MS)
   }
 
@@ -3322,8 +3444,9 @@ export function MicButton({
     const running = useSession ? runningRef.current : bus.ui.turn === 'agent-speaking'
     if (running) o.sawRun = true
     const quiet = o.sawRun && !running && !bus.ui.playing
-    // Issue #78：hold 缓冲里还有音频时不得判「读完」（否则 once 会退出并丢弃缓冲）。
-    const done = onceFinished(o, running, bus.ui.ttsDrained === true && !bus.hasHeldAudio(), bus.ui.playing)
+    // 宿主排空时，首句仍可能在解码或处于短应答让位窗口。
+    const pending = bus.hasHeldAudio() || bus.hasPendingAudio()
+    const done = onceFinished(o, running, bus.ui.ttsDrained === true && !pending, bus.ui.playing)
     if (done && !o.settle) {
       setOnceEnding(true)
       o.settle = setTimeout(() => {
@@ -3334,10 +3457,13 @@ export function MicButton({
       clearTimeout(o.settle)
       o.settle = null
     }
-    if (quiet && !o.stall) {
+    const stallMs = bus.ui.ttsBusy || pending ? ONCE_SYNTH_STALL_MS : ONCE_STALL_MS
+    if (quiet && (!o.stall || o.stallMs !== stallMs)) {
+      if (o.stall) clearTimeout(o.stall)
+      o.stallMs = stallMs
       o.stall = setTimeout(() => {
         if (onceRef.current === o) void exitModeRef.current('manual')
-      }, ONCE_STALL_MS)
+      }, stallMs)
     } else if (!quiet && o.stall) {
       clearTimeout(o.stall)
       o.stall = null
@@ -3359,12 +3485,13 @@ export function MicButton({
     setOnceWaiting(true)
     // 关麦但留在语音模式（host 仍按语音会话朗读回复）；engine.stop 幂等，退出时再 stop 无副作用。
     void engineRef.current?.stop()
-    bus.setUi({ partial: '', levels: [], isSpeech: undefined, ttsDrained: false })
+    bus.setUi({ partial: '', levels: [], isSpeech: undefined, ttsDrained: false, ttsBusy: false })
     checkOnce()
   }
 
   const exitMode = async (reason: 'manual' | 'idle' | 'typing', overrideSid?: string): Promise<void> => {
     if (localRef.current === 'off') return
+    enterEpochRef.current++
     // B8：入口即捕获要退出的会话 ID（切会话时传 prevSid），避免 await engine.stop() 期间 sidRef 已变成新会话。
     const sid = overrideSid ?? sidRef.current
     pendingHoldRef.current = false
@@ -3392,10 +3519,10 @@ export function MicButton({
     const engine = engineRef.current
     engineRef.current = null
     micReadyRef.current = false // M11：退出同步废采音标记
-    const isSessionSwitch = Boolean(overrideSid && overrideSid !== sidRef.current)
+    const isSessionSwitch = overrideSid && overrideSid !== sidRef.current
     if (engine) {
       if (isSessionSwitch && typeof engine.flushAndStop === 'function') {
-        await engine.flushAndStop(2500)
+        await engine.flushAndStop(2500, text => retainFinal(overrideSid, text))
       } else {
         await engine.stop() // Fix：等待 stop 完成，确保 handleAudio 停止
       }
@@ -3410,13 +3537,12 @@ export function MicButton({
 
   /** I-7：pending（进入中）再次点击 = 取消：废当前进入纪元并走退出收尾（停引擎、让出 host）。 */
   const cancelPending = (): void => {
-    enterEpochRef.current++
     void exitModeRef.current('manual')
   }
 
   const enterMode = async (): Promise<void> => {
     const sid = sidRef.current
-    if (!sid || localRef.current !== 'off') return
+    if (!sid || localRef.current !== 'off' || document.hidden) return
     // 健壮性：每次进入语音模式重置 isSpeech 计数（模块级变量跨 enterMode 持久，
     // 残留计数会让新会话首帧误判「连续 2 次 true」而误打断）。
     isSpeechTrueCount = 0
@@ -3446,7 +3572,7 @@ export function MicButton({
       hostEnteredRef.current = true
       // 每次进入重新拉取 host 引导参数（静音/打断档位/自动发送/空闲超时/模式）
       const cfg = await fetchConfig()
-      if (enterEpochRef.current !== myEnter) {
+      if (!mountedRef.current || enterEpochRef.current !== myEnter || sidRef.current !== sid) {
         if (localRef.current === 'off') void bus.exit(sid) // I-7：取消发生在 config 拉取期间——释放已 arm 的 host 会话
         return
       }
@@ -3569,11 +3695,11 @@ export function MicButton({
       // 3) 半截标注由「转录区新消息续入」自然呈现（Q8 标注见 §8.5 收尾）
       const hardBreak = async (): Promise<void> => {
         // 用户打断表示还要继续说：撤销这一轮的自然收尾及全部兜底计时（once 与 hold 等回复期间均支持）。
-        // 必须早于 skipAudio 的同步通知；迟到/重复 tts-idle 不能重建 once 等待。
+        // 必须早于 muteReading 的同步通知；迟到/重复 tts-idle 不能重建 once 等待。
         const resumeOnce = (bootNow().mode === 'once' || bootNow().mode === 'hold') && onceRef.current !== null
         if (resumeOnce) { clearOnce(); resetIdle() }
         // 立即停播 + 恢复音量：不等待慢操作（discardSegment 最多 5s、cancel 最多 3s）。
-        bus.skipAudio()
+        const turn = bus.muteReading(!!useSession)
         bus.unduckAudio()
         // Issue #15 I1：打断即取消 pending 自动发送 + 清提交在途标记——否则纠错
         // RTT（最坏 12s）内打断后旧文本被发出（幽灵提交，复核三条件全过）。文字留草稿。
@@ -3599,6 +3725,7 @@ export function MicButton({
             sessionId: sidRef.current!,
             keepAsr: engineRef.current?.holding === true,
             reason: 'interrupt',
+            turn,
           }),
           signal: AbortSignal.timeout(3000),
         }).catch(() => {
@@ -3632,7 +3759,7 @@ export function MicButton({
       breakRef.current = hardBreak
       const engine = createAsrEngine(
         {
-          silenceMs,
+          get silenceMs() { return bootNow().silenceMs },
           basePath,
           // once 的采音/断句/唤醒词与 toggle 完全一致，区别只在定稿后的收尾（见 onSegment）
           mode: cfg.mode === 'hold' ? 'hold' : 'toggle',
@@ -3782,11 +3909,10 @@ export function MicButton({
           //   无护栏——matchBackchannel 只在朗读期让位路径消费，待机期用户说「嗯/对」
           //   会正常入段累积发送。是否加待机期短应答护栏需产品决策，此处只登记不改行为。
           // 批 5 / ADR-0008 Phase 1：backchannel 命中回调——
-          //   立即 skipAudio 终止当前朗读 + 置 cfg.yieldMs hold 窗口，期间 TTS 帧丢（字幕同帧丢）。
+          //   只跳过当前句，后续预调度的句子和窗口内新到的帧按原顺序续播。
           //   关 backchannelYield = 不挂回调，行为等同改造前（I10 豁免由 §7.0 ADR-0008 接受）。
           onBackchannel: cfg.backchannelYield
             ? () => {
-                bus.skipAudio()
                 bus.setBackchannelHold(Date.now() + (cfg.yieldMs ?? 1500))
               }
             : undefined,
@@ -3851,13 +3977,9 @@ export function MicButton({
             if (lastPartialRef.current) {
               // 空定稿/弃段留下的 live partial 尾不算已定稿内容；先清掉再判断快照。
               lastPartialRef.current = ''
-              draftRef.current = recovered
-              if (!shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
-                try {
-                  actionsRef.current?.setDraft?.(recovered)
-                } catch {
-                  // 写草稿失败不阻断：pending 快照仍会发，草稿只是未清尾
-                }
+              if (protectedInput() || writeFinal('', recovered) === null) {
+                cancelAutoSend()
+                return
               }
               bus.setUi({ partial: '' })
             }
@@ -3866,7 +3988,7 @@ export function MicButton({
             // 已有 onSegment 排的新计时（或旧计时）：不要覆盖。
             if (autoSendTimerRef.current) return
             // 草稿已被用户改写/新段产出其它内容：不猜，放弃恢复，避免发错文本。
-            if (recovered.trim() !== pending) {
+            if (!stillCurrent(pending)) {
               autoSendPendingRef.current = null
               return
             }
@@ -3952,15 +4074,25 @@ export function MicButton({
         if (!composed) return
         // Issue #65 + I17：引用/附件非空时跳过回填，且必须在写 lastPartialRef 之前早退，
         // 避免从未写入草稿的 partial 被记录为 tail 误剥真实草稿末尾。
-        if (shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) return
-        lastPartialRef.current = text.trim()
+        if (shouldSkipDraftWriteback(quoteRef.current, attachRef.current) || editingLocked() || stashedSessionDrafts.has(sid)) return
         try {
           partialActions.setDraft(composed)
+          draftRef.current = composed
+          lastPartialRef.current = text.trim()
         } catch {
           // 写草稿失败不阻断——预览仍在状态条
         }
       })
       engine.onSegment((text, meta) => {
+        const trimmed = text.trim()
+        // 先判归属，旧引擎不能重置新会话的字幕、计时器或发送状态。
+        if (!mountedRef.current || sidRef.current !== sid || engineRef.current !== engine) {
+          if (trimmed && meta?.flushed) {
+            stashSessionDraft(sid, trimmed)
+            bus.setNotice(t('sessionSwitchFlushedNotice'))
+          }
+          return
+        }
         // 定稿进草稿（可编辑 Q13）。发送语义：累积模式——连续多段拼成一条消息，
         // 静音到「发送阈值」（断句后额外等固定 AUTO_SEND_EXTRA_MS=1200ms，批 5 与 silenceMs 解耦）或按住 Ctrl / hold 松手才发，
         // 不再每段定稿立即发送（长句碎片化/丢字的根因）。
@@ -3969,16 +4101,6 @@ export function MicButton({
         resetIdle()
         submitInFlightRef.current = false // Issue #15 批 3（审查 I-2）：新段=新提交周期
         bus.setUi({ partial: '' }) // 定稿即清实时字幕（防旧 partial 遮蔽思考/朗读状态条）
-        const actions = actionsRef.current
-        const trimmed = text.trim()
-        // 跨会话切换或卸载后迟到的收口定稿：绝不写进新会话输入框或触发提交，改为按原 sid 暂存。
-        if (!mountedRef.current || sidRef.current !== sid) {
-          if (trimmed) {
-            stashSessionDraft(sid, trimmed)
-            bus.setNotice(t('sessionSwitchFlushedNotice'))
-          }
-          return
-        }
         // I17：空定稿不得进入 beginOnceWait（不会提交新回合，否则干等 30s noStart 兜底）；
         // hold 松手产生的空定稿直接清标记并短延迟退出。
         if (!trimmed) {
@@ -3990,10 +4112,23 @@ export function MicButton({
           }
           return
         }
-        // Issue #93：非空定稿已落草稿，旧 pending 由本段取代；无论本段随后是否重新排计时
-        //（整句被 hold/播放/autoSend=false 拦下、或走 force 直发），旧快照都不得在稍后的
-        // listening/wake 清理中复活，避免旧文本被提前/重复发送。
+        // 新定稿取代旧的提交意图。写入失败不能提交之前的草稿。
         cancelAutoSend()
+        cancelPendingSubmit()
+        correctCycleRef.current++
+        // 临时文本上屏后才插入芯片，原来的文本偏移已不再可用。不要连临时稿一起发出。
+        const changedToRich = lastPartialRef.current !== '' && protectedInput()
+        const composed = composeDraft(draftRef.current, lastPartialRef.current, trimmed)
+        lastPartialRef.current = ''
+        const nextDraft = changedToRich || stashedSessionDrafts.has(sid) ? null : writeFinal(trimmed, composed)
+        if (nextDraft === null) {
+          retainFinal(sid, trimmed)
+          if (holdReleaseExitRef.current || bootNow().mode === 'once') void exitModeRef.current('manual')
+          return
+        }
+        // 连续按压时，前一次松手的慢定稿可能和后一句在同一拍返回。
+        // 先保序写入，等最后一次松手定稿再关麦提交。
+        if (meta?.force && bootNow().mode === 'hold' && (engine.holding || engine.hasPendingFinals?.())) return
         if (holdReleaseExitRef.current && meta?.force) {
           // hold 松手那一段（force；按住途中的 30s 滚段不算）：会发送 → 进 once 等待，回复结束再退
           // （不朗读也一样——立刻退会取消纠错 RTT 内的在途提交）；不发送（自动发送关）→ 没有回复可等，直接退。
@@ -4004,24 +4139,6 @@ export function MicButton({
             }, 300)
           } else {
             beginOnceWait()
-          }
-        }
-        // Issue #15 批 3：定稿**替换** partial 尾（不是追加——追加会把刚写进草稿的
-        // partial 重复计入，主会话预审定位的 double-append 风险）。草稿被提交清空时
-        // 尾不匹配 → composeDraft 自愈从定稿新起。
-        let nextDraft = composeDraft(draftRef.current, lastPartialRef.current, trimmed)
-        lastPartialRef.current = ''
-        // Issue #65：引用/附件非空时跳过定稿回填（同 onPartial 门控，防洗引用卡片）。
-        if (!shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
-          try {
-            // M9：删 else-if 死分支——与 if 条件字面重复，永不可达。
-            if (typeof actions?.setDraft === 'function') actions.setDraft(nextDraft)
-          } catch {
-            try {
-              actions?.setDraft?.(trimmed)
-            } catch {
-              // 提交失败：文字已留在草稿（Q16）
-            }
           }
         }
         // 切标签页被动收口或当前页面处于后台：文字已稳妥进草稿并给出提示，绝不在后台自动发送半截句子。
@@ -4047,7 +4164,7 @@ export function MicButton({
         if (bootNow().autoSend === false && bootNow().mode !== 'once') return
         // 累积模式：静音到点才发（期间再开口 → onState('speech')/onPartial 取消并保留 pending；
         // 新段空定稿/弃段后由 onState 恢复）。快照用于恢复时判断草稿是否已被改写。
-        scheduleAutoSend(nextDraft.trim())
+        scheduleAutoSend(nextDraft)
       })
       bus.setUi({ state: 'idle', partial: '', levels: [], botLevels: [], error: null, model: null, ttsNotice: null })
       if (!mountedRef.current) {
@@ -4073,6 +4190,8 @@ export function MicButton({
       // M11：麦克风真正采音中才允许按钮晋升 on（start 成功 = getUserMedia+worklet 就绪）；
       // 订阅侧晋升同读此标记，权限框在途时按钮保持 pending「进入中…」。
       micReadyRef.current = true
+      // 只有前台会话真正开始采音，才成为下次可自动恢复的会话。
+      setLastVoiceSession(sid)
       setLocalMode('on')
       resetIdle()
       if (!bus.ui.error && !bus.ui.notice && takeOnceHint(firstUseHintKey(cfg.mode, FIRST_USE_HINT_KEY))) {
@@ -4166,25 +4285,61 @@ export function MicButton({
     sidRef.current = sessionId
     // B8：跨会话持久的 MicButton 切换会话时，若旧会话处于语音模式，立即以 prevSid 完整退出
     // （调用 bus.exit(prevSid) 停 host+麦），避免 host 残留旧活跃会话导致切回分裂态。
-    if (prevSid && prevSid !== sessionId && localRef.current !== 'off') {
+    if (prevSid && prevSid !== sessionId) {
+      enterEpochRef.current++
       lastPartialRef.current = ''
-      void exitModeRef.current('manual', prevSid)
+      if (localRef.current !== 'off') void exitModeRef.current('manual', prevSid)
     }
-    if (sessionId) {
-      const stashed = takeStashedSessionDraft(sessionId)
-      if (stashed && !shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
-        try {
-          actionsRef.current?.setDraft?.(composeDraft(draftRef.current, '', stashed))
-        } catch {
-          // ignore
-        }
-      }
+    setUnwritten(null)
+    if (!sessionId) return
+    const showPending = (sid: string): void => {
+      if (sid !== sessionId) return
+      const saved = stashedSessionDrafts.get(sid)
+      if (!saved) return
+      saved.manual = true
+      cancelAutoSend()
+      cancelPendingSubmit()
+      correctCycleRef.current++
+      setUnwritten({ sid, text: saved.text })
     }
+    const saved = stashedSessionDrafts.get(sessionId)
+    if (saved) {
+      if (saved.manual || writeFinal(saved.text, composeDraft(draftRef.current, '', saved.text)) === null) {
+        showPending(sessionId)
+      } else stashedSessionDrafts.delete(sessionId)
+    }
+    draftListeners.add(showPending)
+    return () => { draftListeners.delete(showPending) }
   }, [sessionId])
   // 设置卡片改完立即重拉配置（快捷键 / 交互模式等），不必刷新页面。
   useEffect(() => {
     const onChanged = (): void => {
-      void fetchConfig()
+      const engine = engineRef.current
+      const previous = bootNow().mode
+      void fetchConfig(true).then(next => {
+        if (!engine || engineRef.current !== engine) return
+        if (next.mode === 'once' && next.autoSend === false && autoSendTimerRef.current) {
+          void exitModeRef.current('manual')
+          return
+        }
+        if (next.autoSend === false || previous !== next.mode) {
+          cancelAutoSend()
+          cancelPendingSubmit()
+          correctCycleRef.current++
+        }
+        if ((previous === 'hold') === (next.mode === 'hold')) return
+        clearBreakTimer()
+        clearHoldExit()
+        holdPtrRef.current = null
+        holdCtrlRef.current = manualHoldRef.current = pendingHoldRef.current = pendingHoldReleaseRef.current = false
+        setHolding(false)
+        if (lastPartialRef.current && !protectedInput()) {
+          writeFinal('', composeDraft(draftRef.current, lastPartialRef.current, ''))
+        }
+        lastPartialRef.current = ''
+        engine.setMode?.(next.mode === 'hold' ? 'hold' : 'toggle')
+        bus.setUi({ partial: '' })
+      })
     }
     window.addEventListener('dshvm-settings-changed', onChanged)
     return () => window.removeEventListener('dshvm-settings-changed', onChanged)
@@ -4219,11 +4374,13 @@ export function MicButton({
     const sid = sessionId
     if (!sid || sid === autoResumeTriedForRef.current) return
     autoResumeTriedForRef.current = sid
+    const epoch = enterEpochRef.current
     // M6/对抗审查 I4：全新页面加载时 ui.boot 还是默认值（fetchConfig 只在
     // enterMode 调用），直接读 bootNow().autoResume 恒 false → autoResume 永不触发。
     // 先拉真实引导配置再判定（fetchConfig 同时把 boot 写入 bus）。
     void (async () => {
       const cfg = await fetchConfig()
+      if (!mountedRef.current || sidRef.current !== sid || enterEpochRef.current !== epoch || document.hidden) return
       // 批 H 任务 4：autoResume 关 + 切回上次会话 → 状态条一次性提示（5s 后清）。
       // 与 idleTimeoutQuit toast 共用模式：仅当 notice 仍是本次提示文案才清，避免冲掉用户新提示。
       if (!cfg.autoResume) {
@@ -4283,7 +4440,8 @@ export function MicButton({
   useEffect(() => {
     mountedRef.current = true
     return () => {
-      mountedRef.current = false // 中止在途 enterMode（权限框期间卸载）
+      mountedRef.current = false
+      enterEpochRef.current++ // 权限框期间卸载，不接受迟到的授权
       clearOnce()
       clearIdle()
       cancelPendingSubmit()
@@ -4322,7 +4480,7 @@ export function MicButton({
           })
         }
         if (wasOn && eng && typeof eng.flushAndStop === 'function') {
-          void eng.flushAndStop(2500).finally(sendToggleOff)
+          void eng.flushAndStop(2500, text => retainFinal(sid, text)).finally(sendToggleOff)
         } else {
           void eng?.stop()
           sendToggleOff()
@@ -4338,20 +4496,16 @@ export function MicButton({
     /** I1：Ctrl 按住起点墙钟 + 按住期间是否按过其它键（防 Ctrl+组合误触发）。 */
     let ctrlHoldStart = 0
     let otherKeyDuringCtrl = false
-    const cancelCtrl = (): void => {
+    const cancelCtrl = (discard = true): void => {
       if (ctrlTimer) {
         clearTimeout(ctrlTimer)
         ctrlTimer = null
       }
-      if (holdCtrlRef.current) {
-        holdCtrlRef.current = false
+      if (holdCtrlRef.current || manualHoldRef.current) {
+        holdCtrlRef.current = manualHoldRef.current = false
         setHolding(false)
-        engineRef.current?.endHeld(false)
-      }
-      if (manualHoldRef.current) {
-        manualHoldRef.current = false
-        setHolding(false)
-        engineRef.current?.endHeld(false)
+        engineRef.current?.endHeld(discard)
+        if (discard) bus.setUi({ partial: '' })
       }
     }
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -4389,6 +4543,10 @@ export function MicButton({
         if (bootNow().mode === 'hold') {
           ctrlTimer = setTimeout(() => {
             ctrlTimer = null
+            if (bootNow().mode !== 'hold' || eng !== engineRef.current || document.hidden) {
+              ctrlHoldStart = 0
+              return
+            }
             holdCtrlRef.current = true
             setHolding(true)
             eng.beginHeld()
@@ -4430,7 +4588,7 @@ export function MicButton({
       ) {
         engineRef.current?.forceSend()
       }
-      cancelCtrl()
+      cancelCtrl(false) // 仅主动松开 Ctrl 表达发送意图
       ctrlHoldStart = 0
       otherKeyDuringCtrl = false
     }
@@ -4469,7 +4627,7 @@ export function MicButton({
 
   // 收尾兜底：Escape 停止朗读/放弃当前段；切走标签页/隐藏文档时取消（防持续收音）。
   // A4 审计 Important：此前只在 hold 模式生效，toggle/once 下键盘无法 Esc 退出或停朗读。
-  // 现在任意模式：先停朗读（skipAudio 幂等），hold 再放弃当前段；连按两次则退出语音模式。
+  // 任意模式下单按停止本轮朗读，hold 再放弃当前段；连按两次退出语音模式。
   const escAtRef = useRef(0)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -4479,7 +4637,8 @@ export function MicButton({
       const el = e.target as HTMLElement | null
       if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable)) return
       e.preventDefault()
-      bus.skipAudio()
+      if (e.repeat) return
+      bus.stopReading(!!useSession)
       if (bootNow().mode === 'hold') {
         engineRef.current?.endHeld(true)
         holdCtrlRef.current = false
@@ -4497,6 +4656,10 @@ export function MicButton({
     }
     const onVisibility = (): void => {
       if (document.hidden) {
+        if (localRef.current === 'pending') {
+          cancelPending()
+          return
+        }
         if (localRef.current === 'on' && engineRef.current && !onceRef.current) {
           // M2 + Loop3 #4：隐藏 tab 立即同步关闭硬件麦克风（隐私），若有未说完的语音段或在途定稿
           // 则先完成一次有界定稿回填草稿再清场，避免切页查资料丢整句；可见时等待收口落定后恢复。
@@ -4508,7 +4671,7 @@ export function MicButton({
           const flushSid = sidRef.current
           const p =
             typeof eng.flushAndStop === 'function'
-              ? eng.flushAndStop(3000)
+              ? eng.flushAndStop(3000, text => { if (flushSid) retainFinal(flushSid, text) })
               : eng.stop().then(() => false)
           hiddenFlushRef.current = p
           void p
@@ -4582,16 +4745,15 @@ export function MicButton({
   const liveDraft = useInputHook((s: any) => (s?.draft as string) ?? '') ?? ''
   const draftRef = useRef('')
   draftRef.current = liveDraft
-  // Issue #65：宿主引用/附件是非文本态（quotes/attachmentIds 独立于 draft 字符串；
-  // setDraft(纯文本) 会把 Lexical 的引用卡片/图片附件洗成纯文本+破图）。
-  // 识别回填（onPartial/onSegment）前若引用/附件非空则跳过 setDraft——状态条保留
-  // 预览，不丢字；提交路径（用户意图）不受影响，引用随提交发送。
-  const liveQuoteCount = useInputHook((s: any) => (s?.quotes as unknown[] | undefined)?.length ?? 0) ?? 0
-  const liveAttachCount = useInputHook((s: any) => (s?.attachmentIds as unknown[] | undefined)?.length ?? 0) ?? 0
+  // 公开的 InputState 未必包括引用数组。编辑器的复制文本也可能含引用。
+  const liveQuoteCount = useInputHook((s: any) => needsInsert(s) ? 1 : 0) ?? 0
+  const attachmentIds = useInputHook((s: any) => JSON.stringify(s?.attachmentIds ?? [])) ?? '[]'
+  const attachmentsRef = useRef(attachmentIds)
+  attachmentsRef.current = attachmentIds
   const quoteRef = useRef(0)
   quoteRef.current = liveQuoteCount
   const attachRef = useRef(0)
-  attachRef.current = liveAttachCount
+  attachRef.current = attachmentIds === '[]' ? 0 : 1
   // Issue #15 批 3：partial 回填的尾记录——定稿时从草稿末尾剥掉它再拼定稿文本
   // （composeDraft 的 tail 参数；防 partial 被 double-append）。
   const lastPartialRef = useRef('')
@@ -5079,6 +5241,24 @@ export function MicButton({
   return (
     <>
       <span className="dshvm-mic-group" data-dshvm="mic-group">
+        {unwritten && unwritten.sid === sessionId && (
+          <span className="dshvm-recovery" role="status" aria-live="polite">
+            <strong>{t('draftNotInserted')}</strong>
+            <span>{unwritten.text}</span>
+            <button type="button" onClick={() => {
+              if (writeFinal(unwritten.text, composeDraft(draftRef.current, '', unwritten.text)) === null) {
+                bus.setNotice(t('draftNotInserted'))
+                return
+              }
+              stashedSessionDrafts.delete(unwritten.sid)
+              setUnwritten(null)
+            }}>{t('retryDraft')}</button>
+            <button type="button" onClick={() => {
+              stashedSessionDrafts.delete(unwritten.sid)
+              setUnwritten(null)
+            }}>{t('discardDraft')}</button>
+          </span>
+        )}
         <button
           type="button"
           className="dshvm-mic"
@@ -5781,7 +5961,7 @@ export function VoiceOverlay({ bus }: OverlayProps): React.ReactElement {
         {b.ui.playing ? (
           <button
             type="button"
-            onClick={() => bus.skipAudio()}
+            onClick={() => bus.skipSentence()}
             aria-label={t('skipReading')}
             style={pillBtnStyle}
           >

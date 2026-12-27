@@ -146,7 +146,7 @@ const block = clientSrc.slice(startIdx, tailIdx + 'submitViaQueue();'.length)
 // 产物层自检：块内必须含四条安全腿（任一被删→红，防提取到残缺块仍绿）
 assert.ok(block.includes('void bus.steerSubmit(sid, snapshot)'), '块缺 steerSubmit 直发腿')
 assert.ok(block.includes('if (delivered)'), '块缺 delivered 判定腿')
-assert.ok(block.includes('.catch(() => submitViaQueue())'), '块缺 reject 兜底腿')
+assert.match(block, /\.catch\(\(\) => \{\s*if \(unchanged\(\)\) submitViaQueue\(\);/, '拒绝回退必须复核用户改写')
 assert.ok(block.includes('wroteBack ? snapshot : draftSnapshot'), '块缺写回基线分流腿')
 
 // 提取出的块在 **隔离沙箱**（vm context）里执行：只暴露下面显式传入的桩依赖，
@@ -180,7 +180,7 @@ function driveSteer({
     counters.queue++
   }
   const shouldSteerSubmit = (_running, _snap) => steerShould
-  runSteerBranch({ sid, shouldSteerSubmit, runningRef, bus, actions, draftRef, snapshot, draftSnapshot, submitViaQueue, wroteBack })
+  runSteerBranch({ sid, sidRef: { current: sid }, correctCycleRef: { current: 1 }, protectedInput: () => false, editingLocked: () => false, shouldSteerSubmit, runningRef, bus, actions, draftRef, snapshot, draftSnapshot, submitViaQueue, wroteBack })
   return counters
 }
 
@@ -214,6 +214,14 @@ await t('steerSubmit reject（RPC 抛错）→ .catch 兜底回退队列 1 次',
   await tick()
   assert.equal(c.steer, 1)
   assert.equal(c.queue, 1, 'reject 必须经 .catch 回退队列（无兜底=消息静默丢失）')
+})
+
+await t('直发失败或抛错时用户已改稿 → 不回退、不清空', async () => {
+  for (const reject of [false, true]) {
+    const c = driveSteer({ delivered: false, reject, draftCurrent: '新草稿' })
+    await tick()
+    assert.deepEqual(c, { steer: 1, queue: 0, setDraft: [] })
+  }
 })
 
 // ---------------------------------------------------------------- ③ 守卫基线：非 running 不走 steer

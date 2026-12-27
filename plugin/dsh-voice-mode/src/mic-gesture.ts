@@ -237,8 +237,10 @@ export function cancelPayload(o: {
   sessionId: string
   keepAsr: boolean
   reason: 'stop-reading' | 'interrupt'
+  /** 与宿主 pre-step 同源。老宿主未提供时沿用原载荷。 */
+  turn?: number
 }): string {
-  return JSON.stringify({ sessionId: o.sessionId, keepAsr: o.keepAsr, reason: o.reason })
+  return JSON.stringify({ sessionId: o.sessionId, keepAsr: o.keepAsr, reason: o.reason, turn: o.turn })
 }
 
 /* ---------------------------------------------------------------------------
@@ -637,12 +639,8 @@ export function pushCaptionHistory(history: readonly string[], text: string, max
   return next.length > max ? next.slice(next.length - max) : next
 }
 
-/** 识别回填写草稿门控（Issue #65，纯判定，无 DOM 依赖）。
- *
- *  宿主引用/附件是非文本态（quotes/attachmentIds 独立于 draft 字符串）；
- *  宿主 setDraft(纯文本) 会把 Lexical 的引用卡片/图片附件洗成纯文本与破图。
- *  引用或附件非空时，识别回填（onPartial/onSegment）必须跳过 setDraft——
- *  状态条保留预览，不丢字；提交路径（用户意图）不受此门控，引用随提交发送。 */
+/** #65 / #95：有引用、文件令牌、附件等结构化内容时禁止整篇 setDraft。
+ *  此时临时识别只更新字幕，定稿交由宿主 insertText。 */
 export function shouldSkipDraftWriteback(quoteCount: number, attachCount: number): boolean {
   return quoteCount > 0 || attachCount > 0
 }

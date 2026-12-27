@@ -510,7 +510,8 @@ try {
 
   // 3. I19a：NumberField 自钳制保留 clamp 提示且不标 aria-invalid；非法输入标 aria-invalid + color-mix
   await test('I19a: NumberField clamp 同帧保留提示且不标 invalid；非法输入标 aria-invalid + color-mix', async () => {
-    const env = installBrowserEnv()
+    const events = []
+    const env = installBrowserEnv({ onEvent: e => events.push(e.type) })
     try {
       const { VoiceSettingsCard } = await loadFreshForm()
       const scope = makeScope({ silenceMs: 1500 })
@@ -532,10 +533,21 @@ try {
       const hintSpan = findAll(root.tree, (n) => n.type === 'span' && n.props.id === 'silenceMs-number-hint')[0]
       assert.ok(hintSpan && textOf(hintSpan).includes('500'), '同帧 value 回写后 clamp 提示必须保持可见')
 
+      const notices = () => events.filter(e => e === 'dshvm-settings-changed').length
+      await flush()
+      assert.equal(notices(), 1, '自动钳制的静音阈值保存后也须通知采音端')
+      getSilInput().props.onChange({ target: { value: '2200' } })
+      getSilInput().props.onBlur()
+      await flush()
+      assert.equal(scope.state.silenceMs, 2200)
+      assert.equal(notices(), 2, '普通静音阈值保存后须通知采音端')
+
       // 输入非法残缺小数 "1." → blur 标 aria-invalid 且使用 color-mix
-      afterClamp.props.onChange({ target: { value: '1.' } })
+      getSilInput().props.onChange({ target: { value: '1.' } })
       getSilInput().props.onBlur()
       const afterInvalid = getSilInput()
+      await flush()
+      assert.equal(notices(), 2, '非法值不能触发采音设置变更')
       assert.equal(afterInvalid.props['aria-invalid'], true, '非法输入必须标 aria-invalid=true')
       assert.ok(String(afterInvalid.props.style?.background || '').includes('color-mix('), '非法底色必须走 color-mix 主题变量')
 

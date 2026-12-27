@@ -177,6 +177,8 @@ const SDN_PARAMS = [
   'lastPartialRef',
   'autoSendPendingRef',
   'composeDraft',
+  'protectedInput',
+  'editingLocked',
 ]
 const makeSubmitDraftNow = (deps) => {
   // OQ2 键序自检：调用处传 Object.values(deps)——按插入序取值，与 SDN_PARAMS 逐位
@@ -282,6 +284,8 @@ function makeDeps({ correctDraft, llmCorrect = true, draftText = '帮我查天�
     lastPartialRef: { current: '' },
     autoSendPendingRef: { current: null },
     composeDraft: composeDraftStub,
+    protectedInput: () => false,
+    editingLocked: () => false,
   }
   return { deps, counters, cleanup: () => deps.cancelPendingSubmit() }
 }

@@ -86,6 +86,8 @@ export interface TtsEngineStatus {
 /** TTS 分块帧（P1-1）：单 chunk 合成场景下 chunkId 固定 0，final=true 帧携带字幕文本。 */
 export interface TtsChunkFrame {
   sessionId: string
+  /** 分块和 final 帧都携带入队时的回合号。合成完成时可能已进入下一轮。 */
+  turn?: number
   /** 句序号（句级不变；客户端按句拼帧）。 */
   sentenceId: number
   /** chunk 序号（句内递增；单 chunk 场景恒为 0）。 */
@@ -287,11 +289,14 @@ export async function listEdgeVoices(force = false): Promise<Array<{ ShortName: 
 interface QueuedSentence {
   text: string
   epoch: number
+  turn?: number
 }
 
 interface SessionQueue {
   pending: QueuedSentence[]
   busy: boolean
+  /** 正在合成或等待重试的句子所属回合。 */
+  activeTurn?: number
   /** I8：退避冷却中的重启计时器（非 undefined 表示处于退避窗，新 enqueue 不得绕过立即起泵）。 */
   backoffTimer?: ReturnType<typeof setTimeout>
   /** cancel() 时提升；携带旧 epoch 的句子被丢弃。 */
@@ -602,7 +607,7 @@ export class TtsQueue {
   private closed = false
 
   /** 为某会话入队一句；若泵空闲则启动。 */
-  enqueue(sessionId: string, text: string): void {
+  enqueue(sessionId: string, text: string, turn?: number): void {
     if (this.closed) return // I-1：关闭后不入队、不起泵（否则会以 closed 状态再调 synthesize）
     // R15：有文本到达 = 本轮仍在产出，旧的「回合已结束」标记作废。此后到 host 的
     // noteTurnEnd 之间，队列排空只是句间/轮次间的空档，不得据此判定朗读结束。
@@ -619,21 +624,29 @@ export class TtsQueue {
       console.warn('[dsh-voice-mode] TTS queue overflow, dropping oldest sentence')
       q.pending.shift()
     }
-    q.pending.push({ text, epoch: q.epoch })
+    q.pending.push({ text, epoch: q.epoch, turn })
     void this.pump(sessionId, q)
   }
 
   /**
-   * 弃掉某会话的所有积压并作废正在合成的句子（打断）。之后入队的句子
+   * 弃掉某会话的积压并作废正在合成的句子。onlyTurn 指定时仅撤销匹配回合。之后入队的句子
    * 获得新 epoch 正常播放。同时立刻中止在途合成（本地引擎杀子进程释放 CPU）。
    */
-  cancel(sessionId: string): void {
+  cancel(sessionId: string, onlyTurn?: number): void {
     const q = this.queues.get(sessionId)
     const wasBusy = Boolean(q?.busy)
     if (q) {
-      this.clearBackoff(q)
-      q.epoch++
-      q.pending.length = 0
+      if (onlyTurn !== undefined) {
+        // 迟到的打断只撤销旧轮。新轮可能已在合成，或正排在旧句后面。
+        q.pending = q.pending.filter(item => item.turn !== onlyTurn)
+        if (q.activeTurn !== onlyTurn) return
+        q.epoch++
+        for (const item of q.pending) item.epoch = q.epoch
+      } else {
+        this.clearBackoff(q)
+        q.epoch++
+        q.pending.length = 0
+      }
     }
     // 立刻中止在途合成：本地引擎杀子进程释放 CPU（在途句已被作废；否则其
     // 满核合成会饿死主进程的 ASR 解码，打断后定稿等待可达分钟级——实测根因）。
@@ -673,6 +686,7 @@ export class TtsQueue {
       while (q.pending.length > 0) {
         if (this.closed) break // I-1：关闭后不再取新句（防 close 后继续 synthesize）
         const item = q.pending.shift()!
+        q.activeTurn = item.turn
         // 单句合成有界重试：Edge 云端 WebSocket 偶发 ETIMEDOUT（实测日志），
         // 失败即静默丢句会表现为「长话没规律跳过几句」——重试 3 次、退避后仍失败才跳过。
         const MAX_SYNTH_ATTEMPTS = 3
@@ -750,6 +764,7 @@ export class TtsQueue {
         // 单 chunk（整句音频）+ final 帧（字幕文本）：客户端按句拼帧后解码起播。
         const dataFrame: TtsChunkFrame = {
           sessionId,
+          turn: item.turn,
           sentenceId,
           chunkId: 0,
           final: false,
@@ -765,6 +780,7 @@ export class TtsQueue {
         }
         const finalFrame: TtsChunkFrame = {
           sessionId,
+          turn: item.turn,
           sentenceId,
           chunkId: 1,
           final: true,
@@ -794,6 +810,7 @@ export class TtsQueue {
         this.onError?.(sessionId)
       }
     } finally {
+      q.activeTurn = undefined
       q.busy = false
       // 防御：prune 后同会话立即重入时，孤儿泵不得带着残余 pending 重启
       // （否则与新的 SessionQueue 双泵并行合成）。

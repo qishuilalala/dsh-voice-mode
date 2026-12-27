@@ -1374,6 +1374,13 @@ export function apply(ctx: Context, config: Config): void {
       return
     }
     vset = next
+    // 朗读范围收窄时，立即作废已入队和正在合成的音频。保留回合状态，仍等真正的回合结束。
+    if (prev.readAloud !== next.readAloud) {
+      if (next.readAloud === 'off' && activeVoiceSession) queue.cancel(activeVoiceSession)
+      if (prev.readAloud === 'always' && focusedSessionId && focusedSessionId !== activeVoiceSession) {
+        queue.cancel(focusedSessionId)
+      }
+    }
     // 显示类设置即时同步到所有标签页（不论从哪个标签页/哪条设置路径改的）。
     broadcast('display', displayOf(next))
     const reason = engineRebuildReason(prev, next, engineKind, activeKokoroModel)
@@ -1535,11 +1542,6 @@ export function apply(ctx: Context, config: Config): void {
       queue,
       broadcast,
       (state) => {
-        // R15（Important-8）：回合号取自本流所属的回合。取在下面 reclaimFocusState **之前**是
-        // 防御性的：真正走到「回收 + 广播」这个组合时，下面的 turnGen 守卫会先把该 setTurn 拦掉
-        // （回收已清掉 turnGen）——即被回收的会话根本不再广播回合状态（静默回收的本意）。
-        // 先取后清保证「将来若放宽那道守卫，这里的载荷仍带着回合号」。
-        const turn = turnOfSession.get(sessionId)?.turn
         if (state === 'listening') {
           // onTurn('listening') 的唯一调用点是 tap 的 finally → 此刻该流确实结束。
           tapInFlight.delete(sessionId)
@@ -1549,10 +1551,11 @@ export function apply(ctx: Context, config: Config): void {
           }
         }
         if ((turnGen.get(sessionId) ?? 0) !== gen) return
-        setTurn(sessionId, state, turn)
+        setTurn(sessionId, state, pos?.turn)
       },
-      vset.readAloud !== 'off',
-      () => readMuted.has(sessionId) || turnGen.get(sessionId) !== gen,
+      pos?.turn,
+      () => readMuted.has(sessionId) || turnGen.get(sessionId) !== gen ||
+        vset.readAloud === 'off' || (sessionId !== activeVoiceSession && vset.readAloud !== 'always'),
     )
   })
 
@@ -1572,7 +1575,14 @@ export function apply(ctx: Context, config: Config): void {
   // openTurns、isIdle 恒真，多发的那条客户端按 sessionId 过滤，client.tsx:1189）；
   // 反过来在 host 侧按「当前是否被 tap」过滤，一旦焦点/语音归属中途变化就会把闸门
   // 留在关闭态（tts-idle 永不到，once 模式退 10s 兜底），比多发一条坏得多。
-  ctx.on('agent/turn-stopping', ({ agent }) => queue.noteTurnEnd(agent.id))
+  const finishTurn = (sessionId: string): void => {
+    // 模型结束生成时，首句或尾句可能仍在合成。让 once 能区分慢合成与丢失的 idle。
+    if (sessionId === activeVoiceSession && vset.readAloud !== 'off' && !readMuted.has(sessionId) && !queue.isIdle(sessionId)) {
+      broadcast('tts-busy', { sessionId, turn: turnOfSession.get(sessionId)?.turn })
+    }
+    queue.noteTurnEnd(sessionId)
+  }
+  ctx.on('agent/turn-stopping', ({ agent }) => finishTurn(agent.id))
 
   // R15（Issue #15 Important-7）：回合以 **error** 收场时同样不派发 turn-stopping
   // （实测 dsh-agent-loop：turn-stopping 只在 `if (turnEnds && inbox.nextStep.length === 0)`
@@ -1584,7 +1594,7 @@ export function apply(ctx: Context, config: Config): void {
   // 未覆盖：**abort**（用户打断）在 catch 里直接重抛、不经 throwError，宿主侧无可用信号
   // ——其影响也最轻（打断后用户正在说话，新回合一起来 running 变真，once 计时器被撤销；
   // 且下一个正常回合的 noteTurnEnd 会自愈）。详见回报给主会话的跨域建议。
-  ctx.on('agent/error', ({ agent }) => queue.noteTurnEnd(agent.id))
+  ctx.on('agent/error', ({ agent }) => finishTurn(agent.id))
 
   // R15（Issue #15 Important-6 / Important-11）：回合位置真源。`agent/pre-step` 每个 step 派发
   // 一次，payload 带 {turn, step}（turn 跨回合递增、step 回合内递增且跨回合从 1 重来，见 TurnPos
@@ -2277,11 +2287,13 @@ export function apply(ctx: Context, config: Config): void {
           // 放回载荷：客户端按同一契约发 reason；缺省（老客户端 / 未带）一律视为「不是打断」
           // ——保守方向：最多退 10s 兜底，绝不提前退出。
           let isInterrupt = false
+          let targetTurn: number | undefined
           try {
-            const parsed = JSON.parse(body || '{}') as { sessionId?: string; keepAsr?: unknown; reason?: unknown }
+            const parsed = JSON.parse(body || '{}') as { sessionId?: string; keepAsr?: unknown; reason?: unknown; turn?: unknown }
             sessionId = parsed.sessionId
             keepAsr = parsed.keepAsr === true
             isInterrupt = parsed.reason === 'interrupt' // 精确比较：不做子串/模糊匹配
+            if (typeof parsed.turn === 'number' && Number.isSafeInteger(parsed.turn)) targetTurn = parsed.turn
           } catch {
             // ignore malformed body
           }
@@ -2290,6 +2302,14 @@ export function apply(ctx: Context, config: Config): void {
             // fork 加固：打断限流（每会话 2 次/秒）。
             if (!limiter.hit(`cancel:${sessionId}`, 2, 1000)) {
               respondJson(res, 429, { code: 'rate_limited', error: 'rate limited' })
+              return
+            }
+            // 请求发出后可能已跨过下一轮 pre-step。仅撤销旧轮积压/在途合成，保留新轮的
+            // ASR、朗读与回合闸门。任一端拿不到回合号时保留原行为。
+            const currentTurn = turnOfSession.get(sessionId)?.turn
+            if (targetTurn !== undefined && currentTurn !== undefined && targetTurn !== currentTurn) {
+              queue.cancel(sessionId, targetTurn)
+              respondJson(res, 200, { ok: true })
               return
             }
             // 停 TTS（epoch++，积压与在途全弃）；hold 打断带 keepAsr=1 时保留在途
@@ -2307,7 +2327,7 @@ export function apply(ctx: Context, config: Config): void {
             // 打断后仍在跑的 llm/stream 会把余句继续送进来（新 epoch 不作废）。此处记下
             // 「本回合静音 + 当时的回合号」，余句一律不入队（不合成、不计费、不下发）；
             // 解禁只发生在回合边界（tap 入口比对回合号），回合内的下一个 step 不解禁。
-            readMuted.set(sessionId, { turn: turnOfSession.get(sessionId)?.turn ?? null, streams: 0 })
+            readMuted.set(sessionId, { turn: currentTurn ?? null, streams: 0 })
             if (!keepAsr && sessionId === activeVoiceSession) asr.reset(sessionId)
           }
           respondJson(res, 200, { ok: true })
@@ -2698,8 +2718,8 @@ async function* tapActiveStream(
   queue: TtsQueue,
   broadcast: (event: string, payload: unknown) => void,
   onTurn: (state: 'listening' | 'agent-speaking') => void,
-  speak = true,
-  muted: () => boolean = () => false,
+  turn: number | undefined,
+  muted: () => boolean,
 ): AsyncIterable<StreamChunk> {
   const segmenter = new SentenceSegmenter()
   // P1-5 延迟埋点链：每回合至多广播一次 host 侧里程碑（首 token / 首句成型）。
@@ -2711,7 +2731,7 @@ async function* tapActiveStream(
     if (flushed) return
     flushed = true
     for (const s of segmenter.flush()) {
-      if (speak && !muted()) queue.enqueue(sessionId, s)
+      if (!muted()) queue.enqueue(sessionId, s, turn)
     }
   }
   try {
@@ -2730,7 +2750,7 @@ async function* tapActiveStream(
             firstSentenceBroadcast = true
             broadcast('latency', { sessionId, stage: 'first-sentence-text' })
           }
-          if (speak && !muted()) queue.enqueue(sessionId, s)
+          if (!muted()) queue.enqueue(sessionId, s, turn)
         }
       }
       // 工具调用事件：提示音（toolBeep 设置项控制播放；默认关）。

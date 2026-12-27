@@ -6,8 +6,7 @@
  * 组成 = 「已定稿前缀 + 当前 partial 尾」；定稿时用定稿文本**替换** partial 尾
  * （不是追加——否则 partial 会被重复计入，主会话预审定位的 double-append 风险）。
  *
- * 宿主 slot 实际传完整 InputActions（含 setDraft）；纯文本面无富样式，用户要的
- * 「未定稿部分差异样式」在 composer 面不可达（计划 Open Question）。
+ * 引用与附件不允许整篇替换。此时 partial 只在字幕显示，定稿插入编辑器。
  */
 
 /**
@@ -31,4 +30,55 @@ export function composeDraft(current: string, tail: string, addition: string): s
  */
 export function shouldWritePartial(state: string): boolean {
   return state !== 'wake'
+}
+
+interface Insertion {
+  start: number
+  end: number
+  draftRev: number
+}
+
+export interface DraftActions {
+  submit?(): void | Promise<unknown>
+  setDraft?(text: string): void
+  captureInsertion?(): Insertion
+  insertText?(text: string, span: Insertion): boolean
+}
+
+/** 0.2.2–0.4 的 InputState 不暴露 quotes。QuoteNode 在 draft 中投影为
+ *  "> " 加原文，且允许行内插入。字面量含同样标记时也保守地保留原文。 */
+export function needsInsert(input: {
+  draft?: string
+  quotes?: readonly unknown[]
+  occurrences?: readonly unknown[]
+  claim?: unknown
+} | undefined): boolean {
+  return !!(input?.quotes?.length || input?.occurrences?.length || input?.claim || input?.draft?.includes('> '))
+}
+
+export interface InsertedDraft {
+  text: string
+  revision: number | undefined
+  attachments: string
+}
+
+export function draftRevision(actions?: DraftActions): number | undefined {
+  try {
+    return actions?.captureInsertion?.().draftRev
+  } catch {
+    return undefined
+  }
+}
+
+/** 编辑器坐标里芯片只占一位，不能用 draft.length 计算插入点。
+ *  即使选区横跨引用也只在末端插入，不删除选区。拒写时保留文本供手动恢复。 */
+export function insertFinal(actions: DraftActions | undefined, text: string, attachments: string): InsertedDraft | null {
+  if (!actions?.captureInsertion || !actions.insertText) return null
+  try {
+    const span = actions.captureInsertion()
+    if (!actions.insertText(text, { ...span, start: span.end })) return null
+    return { text, revision: draftRevision(actions), attachments }
+  } catch {
+    return null
+  }
 }

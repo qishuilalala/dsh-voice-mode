@@ -51,11 +51,12 @@ t('端点语义不变：asr.ts 端点判定仍比 config.silenceMs（精确形�
   assert.ok(/silenceMs > config\.silenceMs/.test(asrSrc), 'asr.ts 端点判定（silenceMs > config.silenceMs）被删/改——端点语义被破坏')
 })
 
-t('端点权威在 host VAD：asr-host.ts 的 seg.vad 仍用 silenceMs()/1000（审查 Minor-3 补锁）', () => {
+t('端点权威在 host VAD：asr-host.ts 的 seg.vad 使用段首的静音设置，检测通道独立', () => {
   const hostSrc = read('src/asr-host.ts')
-  assert.ok(hostSrc.includes('silenceMs() / 1000'), 'host VAD 端点阈值被改成常量——端点语义被破坏')
+  assert.ok(hostSrc.includes('const segmentSilence = silenceMs()') && hostSrc.includes('silenceMs: segmentSilence') &&
+    hostSrc.includes('newVad(vadPath, 0.5, seg.silenceMs / 1000)'), 'host VAD 端点阈值被改成常量——端点语义被破坏')
   // 检测 VAD（打断）仍与断句解耦（0.5 固定 + detect 短阈值）
-  assert.ok(/newVad\(vadPath, 0\.5, silenceMs\(\) \/ 1000\)/.test(hostSrc), 'seg.vad 构造形态被改')
+  assert.ok(hostSrc.includes('const vad = newVad(vadPath, 0.35)'), '打断检测不应使用断句的阈值')
 })
 
 t('解耦负向锁：scheduleAutoSend 窗口内无任何 silenceMs / delay 计时耦合', () => {

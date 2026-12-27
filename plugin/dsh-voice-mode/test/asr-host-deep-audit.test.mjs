@@ -64,7 +64,8 @@ writeFileSync(
         free() {},
       }
     },
-    createVad() {
+    createVad(cfg) {
+      globalThis.__auditMock.vadSilence = cfg.sileroVad.minSilenceDuration
       const q = []
       return {
         acceptWaveform() {
@@ -108,6 +109,77 @@ const mockState = {
   streams: [],
 }
 globalThis.__auditMock = mockState
+
+const makeRuntime = (silenceMs = () => 1500) => createAsrRuntime({
+  cacheDir: tmp, modelHost: () => '', allowCustomHost: false, senseVoice: () => false,
+  senseITN: () => true, silenceMs, bargeInMode: () => 'auto', broadcast() {},
+})
+
+test('仅清短噪声段，不影响前句增量，迟到 partial 不重建段，旧式 reset 仍清整个会话', async () => {
+  mockState.streams = []
+  mockState.framesPerFeed = 0
+  const rt = makeRuntime()
+  const reset = (query) => {
+    const req = new EventEmitter()
+    req.url = '/asr?sessionId=s&reset=1' + query
+    let status
+    handleAsrRequest(rt, 's', req, { writeHead(s) { status = s }, end() {} })
+    req.emit('end')
+    return status
+  }
+  try {
+    const pcm = new Float32Array(1600)
+    mockState.text = '前一句'
+    await rt.feed('s', pcm, false, 0, 1)
+    await rt.feed('s', pcm, false, 0, 2)
+    assert.equal(reset('&scope=segment&epoch=2'), 200)
+    assert.deepEqual(mockState.streams.map((s) => s.frees), [0, 1])
+    assert.equal((await rt.feed('s', pcm, false, 1600, 2)).text, '')
+    assert.equal(mockState.streams.length, 2)
+    assert.equal((await rt.feed('s', new Float32Array(0), true, 1600, 1)).text, '前一句')
+    await rt.feed('s', pcm, false, 0, 3)
+    assert.equal(reset('&scope=segment'), 400)
+    assert.equal(mockState.streams[2].frees, 0, '缺段号的局部清场不能升级为全局清场')
+    assert.equal(reset('&epoch=2'), 200)
+    assert.equal(mockState.streams[2].frees, 1)
+    mockState.text = '新一句'
+    assert.equal((await rt.feed('s', pcm, true, 0, 1)).text, '新一句')
+  } finally {
+    rt.dispose()
+  }
+})
+
+for (const queued of [false, true]) {
+  test(`reset 时旧 final 正在等${queued ? '同段锁' : '识别器'}，同 sid / epoch 重入只可返回新句`, async () => {
+    mockState.streams = []
+    mockState.framesPerFeed = queued ? 24 : 0
+    mockState.text = '上一轮'
+    const rt = makeRuntime()
+    try {
+      const pcm = new Float32Array(1600)
+      const partial = queued ? rt.feed('same', pcm, false, 0, 0) : null
+      const oldFinal = rt.feed('same', pcm, true, 0, 0)
+      if (queued) {
+        // partial 第一次 decode 让出事件循环，旧 final 已在锁后等待。
+        await new Promise((resolve) => setImmediate(resolve))
+        assert.equal(mockState.streams.length, 1)
+        assert.ok(mockState.streams[0].left > 0)
+      }
+      rt.reset('same')
+      const [, stale] = await Promise.all([partial, oldFinal])
+      mockState.text = '新一轮'
+      const fresh = await rt.feed('same', pcm, true, 0, 0)
+      assert.equal(fresh.text, '新一轮', '重用段号时读到了 reset 前的旧定稿')
+      assert.equal(stale.text, '', '已失效的请求不得在 reset 后建流')
+      mockState.text = '重试不应再解码'
+      assert.equal((await rt.feed('same', pcm, true, 0, 0)).text, '新一轮')
+      assert.equal(mockState.streams.length, queued ? 2 : 1)
+      for (const s of mockState.streams) assert.equal(s.frees, 1)
+    } finally {
+      rt.dispose()
+    }
+  })
+}
 
 test('B3: decode 让出期间并发 reset 与双 final → stream.free 仅调一次且零 UAF', async () => {
   mockState.streams = []
@@ -375,4 +447,68 @@ test('I7/Minor: pcmToSamples 非对齐/不原地改 Buffer、handleAsrRequest �
   assert.equal(out, '你好')
   assert.equal(aborted, true, '输出超长必须立刻 abort 底层流')
   assert.ok(yielded < 10, `应提前中止而非耗尽 100 块，实际消费 ${yielded}`)
+})
+
+test('上传途中整场重置，旧请求 end 晚到仍不能污染同 sid/epoch 的新定稿', async () => {
+  const rt = makeRuntime()
+  const pcm = new Float32Array(1600)
+  const req = new EventEmitter()
+  req.url = '/asr?sessionId=r&epoch=1&final=1'
+  const reply = Promise.withResolvers()
+  try {
+    mockState.text = '旧句'
+    handleAsrRequest(rt, 'r', req, { writeHead(status) { this.status = status }, end(raw) { reply.resolve([this.status, JSON.parse(raw)]) } })
+    req.emit('data', Buffer.from(pcm.buffer))
+    rt.reset('r')
+    req.emit('end')
+    assert.deepEqual(await reply.promise, [200, { text: '' }])
+    mockState.text = '新句'
+    assert.equal((await rt.feed('r', pcm, true, 0, 1)).text, '新句')
+  } finally {
+    rt.dispose()
+  }
+})
+
+test('清扫边界不丢刚结束段的终态，过期后仍正常回收', async t => {
+  const real = setInterval
+  let sweep
+  t.mock.method(globalThis, 'setInterval', (fn, ms, ...args) => {
+    if (ms === 30000) sweep = fn
+    return real(fn, ms, ...args)
+  })
+  const rt = makeRuntime()
+  const pcm = new Float32Array(1600)
+  try {
+    rt.reset('t', 2)
+    const before = mockState.streams.length
+    sweep()
+    await rt.feed('t', pcm, false, 0, 2)
+    assert.equal(mockState.streams.length, before)
+    const later = Date.now() + 120000
+    t.mock.method(Date, 'now', () => later)
+    sweep()
+    await rt.feed('t', pcm, false, 0, 2)
+    assert.equal(mockState.streams.length, before + 1)
+  } finally {
+    rt.dispose()
+  }
+})
+
+test('宿主在首包确定静音阈值，不受解码让出期间设置变更影响', async () => {
+  let silence = 1500
+  mockState.framesPerFeed = 24
+  const rt = makeRuntime(() => silence)
+  const pcm = new Float32Array(1600)
+  try {
+    const start = rt.feed('s', pcm, false, 0, 3)
+    await new Promise(r => setImmediate(r))
+    silence = 500
+    await start
+    assert.equal(mockState.vadSilence, 1.5)
+    await rt.feed('s', pcm, false, 0, 4)
+    assert.equal(mockState.vadSilence, 0.5)
+  } finally {
+    mockState.framesPerFeed = 0
+    rt.dispose()
+  }
 })

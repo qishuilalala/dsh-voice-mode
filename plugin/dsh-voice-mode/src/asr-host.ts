@@ -174,8 +174,10 @@ export interface AsrRuntime {
   /** 播放期打断检测通道（vadOnly）：AI 朗读中客户端常规 partial 断流，
    *  此方法只喂独立检测 VAD（不进 ASR 流、不碰端点 VAD），返回帧级 isSpeech。 */
   detect(sessionId: string, samples: Float32Array): Promise<{ isSpeech: boolean }>
-  /** 丢弃某会话的进行中段（语音模式退出/被打断时）。 */
-  reset(sessionId: string): void
+  /** 请求开始时记录代际，丢弃在整场重置后才传完的旧音频。 */
+  generation(sessionId: string): number
+  /** 退出或打断时重置整个会话。指定 epoch 时只丢弃这一段。 */
+  reset(sessionId: string, epoch?: number): void
   /** 释放 runtime（清定时器 + 全部段）；插件卸载时调用。 */
   dispose(): void
   /** 模型实时状态（设置面板轮询；含下载进度/就绪/失败退避倒计时）。 */
@@ -308,6 +310,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     /** 本段创建时所用流式模型的定稿尾垫（秒）；切模型后旧段仍用旧值。 */
     padSec: number
     vad: SherpaVad | null
+    silenceMs: number
     /** P2-2：VAD 段完成后的待确认端点（仅语义需升档时存在）。 */
     pendingEndpoint: { at: number; confirmMs: number; textAtPending: string } | null
     /** 上次 partial 文本（P2-2 无新实词提前判完判据）。 */
@@ -359,10 +362,23 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   const segments = new Map<string, Map<number, Segment>>()
   /** 已定稿文本缓存：sessionId -> epoch -> 文本。finalize 幂等 + 客户端对瞬时失败的
    *  final 重试时返回同文；同时作废「定稿后迟到 partial 重建幽灵段」。 */
-  const finalized = new Map<string, Map<number, string>>()
+  const finalized = new Map<string, { results: Map<number, string>; updated: number }>()
   /** 定稿进行中：sessionId -> epoch -> Promise<text>。并发 final（客户端重试撞上首发
    *  定稿的 senseP 窗口）共享同一结果，防「首发已删段未缓存、重试重建空段」丢句。 */
   const finalizing = new Map<string, Map<number, Promise<string>>>()
+  const cacheFinal = (sessionId: string, epoch: number, text: string): void => {
+    const fm = finalized.get(sessionId)?.results ?? new Map<number, string>()
+    fm.set(epoch, text)
+    finalized.set(sessionId, { results: fm, updated: Date.now() })
+    if (fm.size > 32) {
+      const busy = finalizing.get(sessionId)
+      for (const [k] of fm) {
+        if (busy?.has(k)) continue
+        fm.delete(k)
+        break
+      }
+    }
+  }
   /** 会话 reset 代际（重入/打断递增）：在途 finalize 完成时据此判定是否还能写缓存，
    *  防「重入后 epoch 归零，撞上旧会话陈旧缓存条目返回错误文本」的重入冲突。 */
   const resetGen = new Map<string, number>()
@@ -567,7 +583,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     if (seg.vad) return seg.vad
     // 端点 VAD 的静音阈值跟随设置（秒）：默认 1500ms，给思考停顿留空间；
     // 检测 VAD（打断）仍用短阈值 0.35 + 默认 0.5s，与断句解耦。
-    seg.vad = newVad(vadPath, 0.5, silenceMs() / 1000)
+    seg.vad = newVad(vadPath, 0.5, seg.silenceMs / 1000)
     return seg.vad
   }
   /** 播放期检测通道 VAD 池：按会话独立实例（跨段纪元存活）。只喂 vadOnly 音频，
@@ -729,10 +745,14 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     if (bargeInMode() === 'manual' && !manualPressed) {
       return { text: '' }
     }
+    // 在首个 await 前绑定请求所属会话，等识别器或同段锁时都可能 reset 并复用段号。
+    const myGen = resetGen.get(sessionId) ?? 0
+    const segmentSilence = silenceMs()
+    const stale = (): boolean => recognizerDisposed || (resetGen.get(sessionId) ?? 0) !== myGen
     const rec = await getRecognizer()
     if (!rec) return { text: '', loading: true }
     try {
-    if (recognizerDisposed) return { text: '' }
+    if (stale()) return { text: '' }
     // 预热 SenseVoice recognizer：说话早期即并行创建（228MB 加载 2-5s 阻塞事件循环，
     // 若拖到 final 同步等待会阻塞宿主响应 → 浏览器链路上游超时兜底 502）。
     // 预热失败静默（final 时如仍未就绪则走 Promise.race 20s 降级 zipformer）。
@@ -743,12 +763,10 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       void getSenseWorker().catch(() => {})
     }
     return await withSegLock(`${sessionId}\u0000${epoch}`, async () => {
-      if (recognizerDisposed) return { text: '' }
+      if (stale()) return { text: '' }
       // 幂等守卫：该 epoch 已定稿（客户端对瞬时失败的 final 重试 / 定稿后迟到 partial）→
       // 返回缓存文本、不重建流。
-      const finMap = finalized.get(sessionId)
-      const myGen = resetGen.get(sessionId) ?? 0 // 定稿代际快照：会话 reset 时递增
-      const cached = finMap?.get(epoch)
+      const cached = finalized.get(sessionId)?.results.get(epoch)
       if (cached !== undefined) return { text: cached }
       // 并发 final 守卫前置：同 epoch 已在定稿时立刻复用（避免再重建段或重复解码）。
       const existingInflight = finalizing.get(sessionId)?.get(epoch)
@@ -766,7 +784,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
           return { text: '' }
         }
         const segModel = recognizerModel ?? 'zh'
-        seg = { stream: rec.createStream(), fed: 0, model: segModel, padSec: STREAMING_MODELS[segModel].finalizePadSec, vad: null, pendingEndpoint: null, lastText: '', allSamples: [], lastActivity: Date.now(), freed: false }
+        seg = { stream: rec.createStream(), fed: 0, model: segModel, padSec: STREAMING_MODELS[segModel].finalizePadSec, vad: null, silenceMs: segmentSilence, pendingEndpoint: null, lastText: '', allSamples: [], lastActivity: Date.now(), freed: false }
         sessSegs.set(epoch, seg)
       }
       seg.lastActivity = Date.now()
@@ -894,20 +912,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         return (sense && sense.trim() ? sense : settled) || ''
       })().then((finalText) => {
         if ((resetGen.get(sessionId) ?? 0) !== myGen) return finalText
-        let fm = finalized.get(sessionId)
-        if (!fm) {
-          fm = new Map<number, string>()
-          finalized.set(sessionId, fm)
-        }
-        fm.set(epoch, finalText)
-        if (fm.size > 32) {
-          const busy = finalizing.get(sessionId)
-          for (const [k] of fm) {
-            if (busy?.has(k)) continue
-            fm.delete(k)
-            break
-          }
-        }
+        cacheFinal(sessionId, epoch, finalText)
         const ff = finalizing.get(sessionId)
         ff?.delete(epoch)
         if (ff && ff.size === 0) finalizing.delete(sessionId)
@@ -942,37 +947,15 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
           sessSegs.delete(epoch)
         }
       }
-      if (sessSegs.size === 0) {
-        segments.delete(sid)
-        finalized.delete(sid) // 段全回收时一并清定稿缓存，防 finalized 随会话数增长
-      }
+      if (sessSegs.size === 0) segments.delete(sid)
     }
-    // M1（Issue #15 审查 Minor）：孤立 sid 扫描。finalized/resetGen 此前只在
-    // 「reset()/dispose()」时清理，而 reset 由 /toggle、/cancel 等主动路径触发——
-    // 页面直接关闭/断电/kill 的会话永远不会 reset，其 finalized 缓存与 resetGen 代际
-    // 条目永久驻留（每会话至多 32 条定稿文本 + 1 个数字）。宿主长命运行 +
-    // 会话轮转下只增不消。此处按「segments 已无该 sid」判定孤立并回收。
-    //
-    // R2 验真轮（Important 回归修复）：判定必须同时排除 finalizing 在途定稿。
-    // finalize 入口同步摘段（:581-582）后，整个 senseP 窗口（≤~21s）内
-    // segments.has(sid) 恒为 false，而 finalizing 在 :654 同步登记、:641/:647/:762
-    // （reset 内 delete(sessionId)）/ :798（clear()）清除——是精确的在途信号。若只判
-    // segments，30s 一扫约 70% 概率落入窗口，resetGen.delete 使代际计数器可复用：
-    // 进模式(gen=1)→首句定稿在途→sweep 删条目→barge-in（reset 后 gen 回到 1）→
-    // 旧定稿写回守卫 1===1 通过(:626)→陈旧文本写入新会话 epoch 0 缓存→下一句 final
-    // 缓存命中(:494)返回旧文本（autoSend 默认开，错文本可能直接发出）。修复前 gen
-    // 单调递增，此路径本不可能命中。
-    // finalized 一并删是安全的：定稿成功后的缓存只服务「客户端重试同一 final」
-    // 与「迟到 partial 不重建幽灵段」两个短窗，而重试路径改用全量载荷
-    // （asr.ts:694-698）会重建段并重新定稿，不会因缓存缺席而丢句。
-    for (const sid of finalized.keys()) {
+    // final 在异步解码前就会摘除流，不能仅凭空流判断会话已结束。
+    // 最近的终态也覆盖短噪声弃段和迟到 partial。清扫恰好落在 reset 后不应令旧流复活。
+    // resetGen 保持单调，直到 dispose。每场至多保留最近 32 段。
+    for (const [sid, cache] of finalized) {
       if (segments.has(sid) || finalizing.has(sid)) continue
-      finalized.delete(sid)
-      // 注意：**不删 resetGen**——它是会话代际计数器，删除会让代际回落、单调性丢失，
-      // 旧 epoch 可能与新会话撞号（A1 审计 Important）。生命周期跟随 reset/dispose。
+      if (now - cache.updated > SEGMENT_IDLE_MS) finalized.delete(sid)
     }
-    // resetGen **不随 sweep 删除**：它是会话代际计数器，删掉会让代际回落到 0、单调性丢失，
-    // 进而可能出现旧 epoch 与新会话撞号（A1 审计 Important）。生命周期跟随 dispose/会话结束。
     // 检测 VAD 清扫：会话 90s 无检测活动即释放（reset/dispose 之外的兜底，
     // 防切换会话/异常退出后旧会话检测 VAD 常驻——对抗审查 Important#4）。
     for (const [sid, at] of detectVadLastUse) {
@@ -999,6 +982,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
 
   return {
     feed,
+    generation: sessionId => resetGen.get(sessionId) ?? 0,
     detect: async (sessionId, samples) => {
       // 打断根治：检测通道 fail-closed——VAD 模型缺失返回 false（不打断，
       // 客户端计数随之清零，防残留累计误触发）。
@@ -1012,9 +996,18 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       while (!vad.isEmpty()) vad.pop()
       return { isSpeech: speech }
     },
-    reset: (sessionId) => {
-      // 清该会话全部世代的段（嵌套 Map 按 sessionId 整组回收）。
+    reset: (sessionId, epoch) => {
       const sessSegs = segments.get(sessionId)
+      if (epoch !== undefined) {
+        // 只清未定稿的段，迟到的 partial 也不能重建它。
+        const seg = sessSegs?.get(epoch)
+        if (seg) freeSegment(seg)
+        sessSegs?.delete(epoch)
+        if (sessSegs?.size === 0) segments.delete(sessionId)
+        cacheFinal(sessionId, epoch, '')
+        return
+      }
+      // 清该会话全部世代的段（嵌套 Map 按 sessionId 整组回收）。
       if (sessSegs) {
         for (const [, s] of sessSegs) {
           freeSegment(s)
@@ -1221,6 +1214,7 @@ export function handleAsrRequest(
   req: IncomingMessage,
   res: ServerResponse,
 ): void {
+  const generation = activeSessionId ? asr.generation?.(activeSessionId) : undefined
   const chunks: Buffer[] = []
   let received = 0
   let tooLarge = false
@@ -1276,9 +1270,21 @@ export function handleAsrRequest(
       respondJson(res, 403, { code: 'unknown_session', error: 'not the active voice session' })
       return
     }
-    // reset=1：丢弃该会话进行中的识别段并新建流（弃段/打断后的清场）。
+    if (generation !== asr.generation?.(sessionId)) {
+      respondJson(res, 200, { text: '' })
+      return
+    }
+    // 旧式 reset=1 即使带 epoch 也仍是整场重置，只有显式指定 scope 才按段清理。
     if (reset) {
-      asr.reset(sessionId)
+      if (url.searchParams.get('scope') === 'segment') {
+        if (!epochParam?.trim()) {
+          respondJson(res, 400, { code: 'bad_request', error: 'missing epoch' })
+          return
+        }
+        asr.reset(sessionId, epoch)
+      } else {
+        asr.reset(sessionId)
+      }
       respondJson(res, 200, { ok: true })
       return
     }

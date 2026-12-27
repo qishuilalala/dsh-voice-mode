@@ -30,11 +30,13 @@ export async function voiceHost() {
     }}] })
   const { apply, TtsQueue } = await import(pathToFileURL(outfile))
   const routes = new Map(), hooks = new Map(), disposers = []
+  const settings = { readAloud:'always', ttsEngine:'edge' }
+  let watcher
   apply({
     effect(fn){const d=fn(); if(typeof d==='function') disposers.push(d); return d},
     on(name,fn){hooks.set(name,fn);return ()=>{}},
     get(name){if(name==='sessions') return {get:id=>({id})}},
-    settings:{register(){return {get:()=>({readAloud:'always',ttsEngine:'edge'}),watch:()=>()=>{}}}},
+    settings:{register(){return {get:()=>({...settings}),watch(fn){watcher=fn;return ()=>{watcher=undefined}}}}},
     webServer:{register(r){routes.set(r.path,r.handler);return ()=>routes.delete(r.path)}},
   }, {enabled:true,cacheDir:tmp,ttsEngine:'edge',allowLan:false,allowCustomModelHost:false})
   function request(path, body, method='POST') {
@@ -57,6 +59,7 @@ export async function voiceHost() {
   const tap=(sid,inner)=>hooks.get('llm/stream')({sessionId:sid},()=>inner)
   const speak=async(sid,text)=>{for await(const _ of tap(sid,(async function*(){yield {type:'text-delta',text}})())){} await tick()}
   return {TtsQueue,jobs,post,stream,events,pre,tap,speak,hooks,
+    setSettings(patch){Object.assign(settings,patch);watcher({...settings})},
     async close(){for(const j of jobs)j.resolve();await tick();for(const d of disposers.reverse())d();await tick();rmSync(tmp,{recursive:true,force:true});delete globalThis.__voiceJobs},
   }
 }

@@ -7,32 +7,13 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { voiceClient } from './helpers/voice-client.mjs'
-import { tick } from './helpers/voice-host.mjs'
-import { asrStub } from './helpers/mic-renderer.mjs'
+import { makeFakeAudioContext, voiceClient } from './helpers/voice-client.mjs'
+import { tick, voiceHost, deferred } from './helpers/voice-host.mjs'
+import { asrStub, micRenderer, reactStub } from './helpers/mic-renderer.mjs'
 
 /** 最小合法容器头（B7 只校验魔数；解码由假 AudioContext 接管）。 */
 const WAV = Buffer.from('RIFF0000WAVEfmt ', 'latin1').toString('base64')
 const WAV2 = Buffer.from('RIFF0001WAVEfmt ', 'latin1').toString('base64')
-
-function makeFakeAudioContext() {
-  const srcs = []
-  class FakeAudioContext {
-    currentTime = 0
-    destination = {}
-    outputLatency = 0
-    createGain() { return { gain: { value: 1, cancelScheduledValues() {}, setTargetAtTime() {} }, connect() {} } }
-    createAnalyser() { return { fftSize: 256, connect() {}, getFloatTimeDomainData() {} } }
-    createBufferSource() {
-      const s = { buffer: null, onended: null, stopped: false, connect() {}, start() {}, stop() { this.stopped = true } }
-      srcs.push(s)
-      return s
-    }
-    async decodeAudioData() { return { duration: 0.5, sampleRate: 16000, getChannelData: () => new Float32Array(16) } }
-    resume() { return Promise.resolve() }
-  }
-  return { FakeAudioContext, srcs }
-}
 
 async function setup() {
   const { FakeAudioContext, srcs } = makeFakeAudioContext()
@@ -75,7 +56,7 @@ test('③ 「停止朗读」拒绝线之后重播仍有效（显式动作不受�
   const { c, srcs } = await setup()
   try {
     await speak(c, 's1', 1, '被静音前的句子。')
-    c.bus.skipAudio() // 置 STOP_READING_LINE 拒绝线；本回合余句全不播
+    c.bus.stopReading(true)
     await tick()
     const before = srcs.length
     assert.equal(c.bus.canReplay(), true, '停止朗读不应清掉重播历史')
@@ -301,3 +282,218 @@ test('⑮ 老宿主无 turn 号时退回该会话全部缓存（不崩、不串�
     assert.equal(c.bus.replayLastTurn(), false)
   } finally { c.close() }
 })
+
+test('慢合成跨回合返回时，重播上一轮只回放该轮的句子', async () => {
+  const h = await voiceHost()
+  const { c, srcs } = await setup()
+  try {
+    await h.post('toggle', {sessionId: 's1', on: true, tabId: 'tab'})
+    for (const turn of [1, 2]) {
+      h.pre('s1', turn)
+      await h.speak('s1', turn === 1 ? '正在合成的第一轮。' : '最新的第二轮。')
+      h.hooks.get('agent/turn-stopping')({agent: {id: 's1'}})
+    }
+    assert.equal(h.jobs.length, 1)
+    h.jobs[0].resolve()
+    await tick()
+    h.jobs[1].resolve()
+    await tick()
+    for (const ev of h.events()) if (ev.type === 'turn' || ev.type === 'audio') c.emit(ev.type, ev)
+    await tick()
+    assert.equal(srcs.length, 2)
+    assert.equal(c.bus.replayLastTurn(), true)
+    await tick()
+    assert.equal(srcs.length, 3, '回放混入前一轮晚到的音频')
+    assert.equal(c.bus.ui.playingCaption, '最新的第二轮。')
+  } finally { c.close(); await h.close() }
+})
+
+test('即时关闭朗读会停掉已调度的声音和字幕，重开后可显式重播和继续收新句', async () => {
+  const { c, srcs } = await setup()
+  try {
+    await speak(c, 's1', 1, 'A')
+    await speak(c, 's1', 2, 'B')
+    const lateEnd = srcs[0].onended
+    c.emit('display', {readAloud: 'off'})
+    assert.equal(c.bus.ui.playing, false)
+    assert.equal(c.bus.ui.playingCaption, null)
+    assert.equal(c.bus.ui.captionLinger, false)
+    assert.ok(srcs.every(s => s.stopped))
+    await speak(c, 's1', 3, '静音时到达')
+    assert.equal(c.bus.replayLast(), false)
+    c.emit('display', {readAloud: 'voice'})
+    assert.equal(c.bus.replayLast(), true)
+    await tick()
+    lateEnd()
+    assert.equal(c.bus.ui.playingCaption, 'B')
+    srcs.at(-1).onended()
+    await speak(c, 's1', 4, '新句')
+    assert.equal(c.bus.ui.playingCaption, '新句')
+  } finally { c.close() }
+})
+
+test('关闭朗读会让在途结果失效，并阻止积压句及同一流后续文本继续合成', async () => {
+  const h = await voiceHost()
+  const tail = deferred()
+  try {
+    await h.post('toggle', {sessionId: 's1', on: true, tabId: 'tab'})
+    h.pre('s1', 1)
+    const stream = h.tap('s1', (async function* () {
+      yield {type: 'text-delta', text: '来不及播的第一句。积压待播的第二句。'}
+      await tail.promise
+      yield {type: 'text-delta', text: '已经关闭后的第三句。结尾'}
+    })())
+    const run = (async () => { for await (const _ of stream) {} })()
+    await tick()
+    assert.equal(h.jobs.length, 1)
+    h.setSettings({readAloud: 'off'})
+    tail.resolve()
+    await run
+    h.jobs[0].resolve()
+    await tick()
+    assert.equal(h.jobs.length, 1)
+    assert.equal(h.events().some(ev => ev.type === 'audio'), false)
+    assert.equal(h.events().some(ev => ev.type === 'tts-idle'), false)
+    h.hooks.get('agent/turn-stopping')({agent: {id: 's1'}})
+    assert.equal(h.events().filter(ev => ev.type === 'tts-idle').length, 1)
+    h.setSettings({readAloud: 'voice'})
+    h.pre('s1', 2)
+    await h.speak('s1', '重新开朗读。')
+    assert.equal(h.jobs.length, 2)
+    assert.equal(h.jobs.at(-1).text, '重新开朗读。')
+  } finally { tail.resolve(); await h.close() }
+})
+
+for (const fallback of [false, true]) {
+  test('字幕按钮仅跳过本句，B/C 保序续播，旧回调不改字幕 ' + (fallback ? '<audio>' : 'Web Audio'), async () => {
+    const r = micRenderer()
+    const c = await voiceClient({react: reactStub, 'asr.ts': asrStub})
+    const {FakeAudioContext, srcs} = makeFakeAudioContext()
+    if (!fallback) globalThis.window.AudioContext = FakeAudioContext
+    try {
+      await c.bus.enter('s1')
+      await r.mount(() => c.VoiceOverlay({bus: c.bus}))
+      for (const [id, text] of ['A', 'B', 'C'].entries()) await speak(c, 's1', id, text)
+      await r.flush()
+      assert.equal(c.bus.ui.playingCaption, 'A')
+      const lateEnd = (fallback ? c.audios[0] : srcs[0]).onended
+      const skip = r.tree.props.children.at(-1).props.children.find(el => el?.props?.['aria-label'])
+      skip.props.onClick()
+      await r.flush()
+      assert.equal(c.bus.ui.playingCaption, 'B')
+      lateEnd()
+      assert.equal(c.bus.ui.playingCaption, 'B')
+      if (fallback) c.finishAudio()
+      else {
+        const active = srcs.filter(s => !s.stopped)
+        assert.equal(active.length, 2)
+        active[0].onended()
+      }
+      assert.equal(c.bus.ui.playingCaption, 'C')
+      if (fallback) c.finishAudio()
+      else srcs.at(-1).onended()
+      assert.equal(c.bus.ui.playing, false)
+      assert.deepEqual(c.bus.ui.captionHistory, ['A', 'B', 'C'])
+      assert.equal(c.bus.replayStats().count, 3)
+    } finally { r.close(); c.close() }
+  })
+}
+
+async function withMic(run, {fallback = false} = {}) {
+  const r = micRenderer()
+  const c = await voiceClient({react: reactStub, 'asr.ts': asrStub.replace('const e={', 'const e={options,')})
+  const {FakeAudioContext, srcs} = makeFakeAudioContext()
+  if (!fallback) globalThis.window.AudioContext = FakeAudioContext
+  const baseFetch = globalThis.fetch
+  const config = {...c.bus.ui.boot, mode: 'toggle', yieldMs: 1500}
+  globalThis.fetch = async (url, init) => String(url).endsWith('/config')
+    ? {ok: true, json: async () => config}
+    : baseFetch(url, init)
+  let running = false
+  const setRunning = async value => { running = value; await r.render() }
+  try {
+    await r.mount(() => c.MicButton({
+      bus: c.bus, sessionId: 's1', useSession: fn => fn({running}),
+      useInput: fn => fn({draft: '', phase: 'idle'}), inputActions: {setDraft(){}, submit(){}},
+    }))
+    r.button().props.onClick({detail: 1})
+    await r.flush()
+    await setRunning(true)
+    c.emit('turn', {sessionId: 's1', state: 'agent-speaking', turn: 1})
+    await run({c, r, srcs, setRunning, onBackchannel: globalThis.__micEngine.options.onBackchannel})
+  } finally { globalThis.fetch = baseFetch; r.close(); c.close(); delete globalThis.__micEngine }
+}
+
+test('单按 Esc 立即停本轮，通知宿主取消，在途帧与工具续答静音，下一轮恢复', () =>
+  withMic(async ({c, r, setRunning, srcs}) => {
+    await speak(c, 's1', 1, '第一轮')
+    c.key('keydown', {key: 'Escape', code: 'Escape', target: null, preventDefault(){}})
+    await r.flush()
+    assert.equal(c.bus.activeSessionId, 's1')
+    assert.equal(c.bus.ui.playing, false)
+    c.emit('turn', {sessionId: 's1', state: 'agent-speaking', turn: 1})
+    await speak(c, 's1', 2, '本轮后续句')
+    assert.equal(c.bus.ui.playing, false)
+    assert.equal(srcs.length, 1)
+    assert.deepEqual(c.requests.filter(req => req.url.endsWith('/cancel')).map(req => req.body),
+      [{sessionId: 's1', keepAsr: true, reason: 'stop-reading', turn: 1}])
+    await setRunning(false)
+    await setRunning(true)
+    c.emit('turn', {sessionId: 's1', state: 'agent-speaking', turn: 2})
+    await speak(c, 's1', 3, '下一轮')
+    assert.equal(c.bus.ui.playingCaption, '下一轮')
+  }))
+
+test('短应答跳过 A，预调度的 B/C 在窗口后先于新到的 D 恢复，硬停则全部丢弃', () =>
+  withMic(async ({c, r, srcs, onBackchannel}) => {
+    for (const [id, text] of ['A', 'B', 'C'].entries()) await speak(c, 's1', id, text)
+    onBackchannel()
+    assert.equal(c.bus.ui.playing, false)
+    assert.equal(c.bus.ui.playingCaption, null)
+    assert.ok(srcs.every(s => s.stopped))
+    assert.equal(c.bus.hasHeldAudio(), true, '没有新帧时预调度的 B/C 也要保留')
+    await speak(c, 's1', 3, 'D')
+    c.emit('tts-idle', {sessionId: 's1', turn: 1})
+    await r.advance(1499)
+    assert.equal(c.bus.ui.playing, false)
+    await r.advance(20)
+    assert.equal(c.bus.ui.ttsDrained, true)
+    const resumed = srcs.filter(s => !s.stopped)
+    assert.equal(resumed.length, 3)
+    for (const [i, text] of ['B', 'C', 'D'].entries()) {
+      assert.equal(c.bus.ui.playingCaption, text)
+      resumed[i].onended()
+    }
+    assert.equal(c.bus.replayStats().count, 4)
+    await speak(c, 's1', 4, 'E')
+    await speak(c, 's1', 5, 'F')
+    onBackchannel()
+    c.bus.skipAudio()
+    await r.advance(1600)
+    assert.equal(c.bus.ui.playing, false)
+    assert.equal(c.bus.ui.playingCaption, null)
+    assert.equal(c.bus.hasHeldAudio(), false)
+  }))
+
+for (const fallback of [true, false]) {
+  test('短应答时重播整轮，只播 A/B/C 各一次 ' + (fallback ? '<audio>' : 'Web Audio'), () =>
+    withMic(async ({c, r, srcs, onBackchannel}) => {
+      for (const [id, text] of ['A', 'B', 'C'].entries()) await speak(c, 's1', id, text)
+      assert.equal(c.bus.ui.playingCaption, 'A')
+      onBackchannel()
+      assert.equal(c.bus.hasHeldAudio(), true)
+      assert.equal(c.bus.replayLastTurn(), true)
+      await tick()
+      const heard = []
+      while (c.bus.ui.playing && heard.length < 8) {
+        heard.push(c.bus.ui.playingCaption)
+        if (fallback) c.finishAudio()
+        else srcs.filter(s => !s.stopped)[heard.length - 1].onended()
+        await tick()
+      }
+      assert.deepEqual(heard, ['A', 'B', 'C'])
+      await r.advance(1600)
+      assert.equal(c.bus.ui.playing, false, '让位计时到期不可补播重复句')
+      assert.equal(c.bus.replayStats().count, 3)
+    }, {fallback}))
+}

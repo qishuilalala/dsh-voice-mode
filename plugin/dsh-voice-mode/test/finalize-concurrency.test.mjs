@@ -94,7 +94,7 @@ globalThis.AudioWorkletNode = FakeAudioWorkletNode
 const BLOCK = Math.round((SR * 200) / 1000) // 200ms 一块，一块产一个字
 const streams = new Map() // epoch -> { fed, blocks }
 const hostLog = { partials: 0, finals: 0, resets: 0, final403: 0, finalReqs: [] }
-/** 逐个定稿请求的响应延迟（真实毫秒）；用尽后为 0。 */
+/** 逐个定稿请求在宿主合并尾包前等待的毫秒数或手动放行的 Promise。 */
 const FINAL_DELAYS = []
 /**
  * 403 会话过期模拟（host 端活跃会话已变更）：作用于**首个定稿请求所在的 epoch**
@@ -161,7 +161,8 @@ globalThis.fetch = async (url, init = {}) => {
   const final = p.get('final') === '1'
   if (p.get('reset') === '1') {
     hostLog.resets++
-    streams.clear()
+    if (p.get('scope') === 'segment' && p.has('epoch')) streams.delete(epoch)
+    else streams.clear()
     return new Response(JSON.stringify({ ok: true }), { status: 200 })
   }
   if (p.get('vadOnly') === '1') return new Response(JSON.stringify({ isSpeech: false }), { status: 200 })
@@ -169,7 +170,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (final) {
     hostLog.finals++
     const delay = FINAL_DELAYS.length > 0 ? FINAL_DELAYS.shift() : 0
-    if (delay > 0) await realSleep(delay)
+    if (typeof delay !== 'number') await delay
+    else if (delay > 0) await realSleep(delay)
     hostLog.finalReqs.push({ epoch, offset, bytes: raw.byteLength })
     if (firstFinalEpoch === null) firstFinalEpoch = epoch
     // 403 会话过期（host 端活跃会话已变更）：触发 asr.ts 的恢复分支。
@@ -345,6 +347,35 @@ await t('短噪声弃段 → 0 条定稿且 0 次 final 请求', async () => {
   await h.engine.stop()
 })
 
+await t('前一句仅剩尾包在途，短噪声只清自己的宿主流，前句全文仍发一次', async () => {
+  const h = makeEngine()
+  const gate = Promise.withResolvers()
+  await h.engine.start()
+  FINAL_DELAYS.push(gate.promise)
+  try {
+    await say(AMP_A, 800)
+    await say(SIL_AMP, 2000)
+    assert.equal(hostLog.finals, 1)
+    const [epochA] = streams.keys()
+    const fullA = streamText(streams.get(epochA))
+    assert.ok(fullA.startsWith('甲甲甲甲'), '应已上传前句的完整语音')
+    await say(AMP_B, 100)
+    await say(SIL_AMP, 800)
+    assert.equal(streams.size, 2, '短噪声已产生独立的 partial 流')
+    await say(SIL_AMP, 1100)
+    const remaining = [...streams.keys()]
+    gate.resolve()
+    await settle()
+    assert.deepEqual(h.segments, [fullA])
+    assert.deepEqual(remaining, [epochA], '弃段时不得清空前句的宿主增量')
+    assert.equal(hostLog.finals, 1, '短噪声不得触发定稿')
+    assert.ok(hostLog.finalReqs[0].offset > 0)
+  } finally {
+    gate.resolve()
+    await h.engine.stop()
+  }
+})
+
 // ---------------------------------------------------------------- ⑤ skipped（null）序号推进游标
 console.log('⑤ skipped（null）序号推进游标：A 弃段落 null 后，B 必须仍能发射（不被永久卡住）')
 
@@ -388,14 +419,13 @@ await t('asr.ts 不得再用「世代快照」判定本段作废（该判定把�
   )
 })
 
-await t('asr.ts：弃段令牌递增点恰为 7 处且落在预期函数内（AST 定位，挪进死代码会失败）', async () => {
+await t('asr.ts：只允许启停录音、显式打断作废全部在途定稿', async () => {
   const src = readFileSync(join(here, '..', 'src', 'asr.ts'), 'utf8')
   // A2 审计：单纯 `discardGen++` 计数在「挪进死代码/不可达分支」时仍然绿。
-  // 改为 AST 定位：每个递增点必须位于预期函数体内（函数名白名单），且总数 7。
+  // 每个整场取消点恰好一次。短噪声只作废自身 epoch，另有完整音频行为回归。
   const { ts } = await import('./ts-ast.mjs')
   const sf = ts.createSourceFile('asr.ts', src, ts.ScriptTarget.Latest, true)
-  // 实际作用域（AST 实测）：短噪声弃段在 handleAudio、松手在 endHeld、退出在 stopRecorder。
-  const expected = new Set(['clearWakeSegment', 'handleAudio', 'stopRecorder', 'start', 'beginHeld', 'discardSegment', 'endHeld'])
+  const expected = new Set(['stopRecorder', 'start', 'discardSegment'])
   const found = []
   const visit = (node, fnName) => {
     let name = fnName
@@ -408,7 +438,7 @@ await t('asr.ts：弃段令牌递增点恰为 7 处且落在预期函数内（AS
     ts.forEachChild(node, (c) => visit(c, name))
   }
   visit(sf, '<top>')
-  assert.equal(found.length, 7, `弃段令牌递增点应为 7 处（实际 ${found.length} 处）——多一处会误杀在途定稿，少一处会漏作废`)
+  assert.equal(found.length, expected.size, `弃段令牌递增点应为 ${expected.size} 处（实际 ${found.length} 处）——多一处会误杀在途定稿，少一处会漏作废`)
   for (const name of found) {
     assert.ok(expected.has(name), `discardGen++ 出现在非预期作用域 \`${name}\`（可能被挪进死代码/临时分支）`)
   }

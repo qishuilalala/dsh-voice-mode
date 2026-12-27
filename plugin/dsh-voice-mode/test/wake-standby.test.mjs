@@ -104,7 +104,7 @@ t('② 待机段清空共用 clearWakeSegment（含 segmentEpoch++ / 水位归�
   const helper = asrSrc.slice(helperIdx, helperIdx + 600)
   assert.ok(helper.includes('segmentEpoch++'), 'clearWakeSegment 缺 segmentEpoch++——在途 partial 会回写旧水位')
   assert.ok(helper.includes('uploadedSamples = 0'), 'clearWakeSegment 缺水位置零')
-  assert.ok(helper.includes('resetHostStream()'), 'clearWakeSegment 缺 host 流清场')
+  assert.ok(helper.includes('const wakeEpoch = segmentEpoch++') && helper.includes('resetHostStream(wakeEpoch)'), '待机清场必须只丢弃此前记录的 wake 段')
   const handleAudioIdx = asrSrc.indexOf('runtimeBargeInMode === "manual" && !holdActive')
   const wakeBranch = asrSrc.indexOf('else if (state === "wake")', handleAudioIdx)
   assert.ok(wakeBranch > 0, 'handleAudio 缺 wake 分支')
@@ -139,7 +139,7 @@ t('③ reset 门存在（resetGate 串行 + requestPartial 等待）', () => {
 })
 
 t('③ discardSegment 清 wakeSilenceMs（打断后回待机不残留计时）', () => {
-  const discardIdx = asrSrc.indexOf('discardSegment()')
+  const discardIdx = asrSrc.indexOf('discardSegment() {')
   assert.ok(discardIdx >= 0, 'bundle 缺 discardSegment')
   const block = asrSrc.slice(discardIdx, discardIdx + 800)
   assert.ok(block.includes('wakeSilenceMs = 0'), 'discardSegment 缺 wakeSilenceMs = 0')

@@ -345,7 +345,9 @@ await t('配置/客户端/引擎接线：streamingAsrModel 下发并门控英文
   assert.match(indexSrc, /streamingAsrModel: vset\.streamingAsrModel/, '/config 未下发 streamingAsrModel')
   assert.match(clientSrc, /streamingAsrModel: c\.streamingAsrModel === 'en' \? 'en' : 'zh'/, 'fetchConfig 未透传')
   assert.match(clientSrc, /streamingAsrModel: \(\) => \(bus\.ui\.boot\?\.streamingAsrModel === 'en' \? 'en' : 'zh'\)/, 'ASR 配置未透传')
-  assert.match(asrSrc, /matchBackchannel\(out\.text \?\? '', config\.streamingAsrModel\?\.\(\) === 'en'\)/, '英文 backchannel 未按模型门控')
+  assert.match(asrSrc, /segmentEnglish = settings\.streamingAsrModel\?\.\(\) === 'en'/, '段首未记录语言')
+  assert.match(asrSrc, /matchBackchannel\(out\.text \?\? '', segmentEnglish\)/, '英文 partial 未按本段语言门控')
+  assert.match(asrSrc, /const english = segmentEnglish[\s\S]*matchBackchannel\(finalText, english\)/, '英文定稿未使用发起时的段语言')
   assert.match(hostSrc, /endpointConfirmMs\(seg\.lastText, spokenMs, seg\.model === 'en'\)/, '英文端点连词未按段模型门控')
 })
 

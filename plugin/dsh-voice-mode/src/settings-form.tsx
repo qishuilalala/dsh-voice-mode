@@ -60,7 +60,7 @@ const BASE_PATH = '/voice-mode'
 /** 客户端运行态直接消费、可即时生效的字段：保存成功后通知 client 重拉 /config。
  *  其余字段由进入语音模式时的 fetchConfig 快照消费，仍属「下次进入生效」。
  *  与 effective-pending.NEXT_ENTRY_FIELD_SPECS 互斥（测试锁定）。 */
-const LIVE_CLIENT_FIELDS = new Set(['mode', 'autoSend'])
+const LIVE_CLIENT_FIELDS = new Set(['mode', 'autoSend', 'silenceMs', 'streamingAsrModel'])
 function notifySettingsChanged(field: string, ok: unknown): void {
   if (ok === false || !LIVE_CLIENT_FIELDS.has(field)) return
   try {
@@ -400,13 +400,13 @@ function NumberField({
       setInvalid(false)
       setHint(tr('numberClamped').replace('{value}', String(clamped)))
       setDraft(String(clamped))
-      void score.set(field, clamped)
+      void Promise.resolve(score.set(field, clamped)).then(ok => notifySettingsChanged(field, ok))
       return
     }
     selfClampedRef.current = null
     setInvalid(false)
     setHint(null)
-    void score.set(field, n)
+    void Promise.resolve(score.set(field, n)).then(ok => notifySettingsChanged(field, ok))
   }
   // A4 + I19：仅非法输入套红框与 aria-invalid（已自动 clamp 到合法值不标 invalid），色值走主题 token。
   const invalidStyle: React.CSSProperties = invalid

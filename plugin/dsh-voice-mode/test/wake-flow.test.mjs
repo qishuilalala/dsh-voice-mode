@@ -791,7 +791,10 @@ await t('wake 启用 + reset 慢（> silenceMs）：打断后静默，抢救段�
     // 未修则 reset 窗口内 state 仍 'wake'，下面的静音帧会走 wake 分支抹掉抢救段。
     const discardP = h.engine.discardSegment()
     await say(SIL_AMP, 2500) // 打断后持续静默（reset 窗口内到达）
+    assert.equal(hostLog.finals, 0, '清场完成前不能上传抢救段定稿')
     await discardP
+    await tick() // reset 落地后才启动 final 请求，等待响应回调
+    assert.equal(hostLog.finals, 1, '清场落地后必须且只能定稿一次')
     assert.equal(
       h.segments.length,
       1,

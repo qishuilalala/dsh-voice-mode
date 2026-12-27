@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { voiceClient } from './helpers/voice-client.mjs'
 import { voiceHost, deferred } from './helpers/voice-host.mjs'
-import { micRenderer, reactStub } from './helpers/mic-renderer.mjs'
+import { micRenderer, reactStub, asrStub } from './helpers/mic-renderer.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = join(here, '..')
@@ -70,9 +70,9 @@ test('1. AsrEngine.flushAndStop：同步关停麦克风音轨，并将未满静�
   globalThis.fetch = async (url) => {
     const u = String(url)
     if (u.includes('/asr') && u.includes('final=1')) {
-      finalCalls++
+      const call = ++finalCalls
       if (finalGate) await finalGate.promise
-      return new Response(JSON.stringify({ text: `定稿#${finalCalls}` }), { status: 200 })
+      return new Response(JSON.stringify({ text: `定稿#${call}` }), { status: 200 })
     }
     return new Response(JSON.stringify({ text: '', isSpeech: true }), { status: 200 })
   }
@@ -128,6 +128,39 @@ test('1. AsrEngine.flushAndStop：同步关停麦克风音轨，并将未满静�
     const noiseFlushed = await eng.flushAndStop(2000)
     assert.equal(noiseFlushed, false)
     assert.equal(finalCalls, beforeCalls, '不足 250ms 的短促噪声不应触发定稿请求')
+
+    // 切页之前已发出的强制定稿也必须改成只留草稿，不能在用户回来时自动发出。
+    await eng.start()
+    for (let i = 0; i < 6; i++) workletPort.onmessage({ data: frame })
+    finalGate = deferred()
+    eng.forceSend()
+    const drain = eng.flushAndStop(2000)
+    finalGate.resolve()
+    await drain
+    assert.equal(segs.at(-1).text, '定稿#3')
+    assert.equal(segs.at(-1).meta.flushed, true)
+    assert.equal(segs.at(-1).meta.force, false)
+
+    // 只缩短测试等待预算。模拟收口超时后宿主仍成功返回，不得让旧结果复活或阻塞新录音。
+    await eng.start()
+    for (let i = 0; i < 6; i++) workletPort.onmessage({ data: frame })
+    const old = finalGate = deferred()
+    const saved = []
+    const draining = eng.flushAndStop(5, text => saved.push(text))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await draining
+    assert.deepEqual(saved, [])
+    finalGate = null
+    await eng.start()
+    for (let i = 0; i < 6; i++) workletPort.onmessage({ data: frame })
+    eng.forceSend()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(segs.at(-1).text, '定稿#5', '新录音不等旧录音回包')
+    old.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(saved, ['定稿#4'])
+    assert.equal(segs.length, 3, '超时后的旧句只交还暂存，不能进入当前录音')
+    await eng.stop()
   } finally {
     globalThis.URL.createObjectURL = origBlob
     globalThis.AudioContext = saved.AudioContext
@@ -250,6 +283,9 @@ test('2. MicButton 切标签页与跨会话（A→B→A）：切页定稿只进�
     assert.equal(micA.active, true, '切回标签页后应恢复麦克风采集')
 
     // 2) 跨会话切换 A → B：A 正在说第二句，切到 B 时不得污染 B 草稿，切回 A 时自动补进 A 草稿
+    let saveLate
+    const flush = micA.flushAndStop.bind(micA)
+    micA.flushAndStop = (ms, save) => { saveLate = save; return flush(ms) }
     micA.pendingText = '再对比方案二'
     sid = 'B'
     await r.render()
@@ -261,6 +297,27 @@ test('2. MicButton 切标签页与跨会话（A→B→A）：切页定稿只进�
     await r.render()
     await r.flush()
     assert.ok(drafts.A.includes('再对比方案二'), `切回会话 A 时暂存语音应自动回填草稿（实际：${drafts.A}）`)
+
+    // 3) 超过收口预算才回来的结果只可在原会话内人工处理。已打的字不能动。
+    sid = 'B'
+    drafts.B = '会话 B 独立输入'
+    await r.render()
+    assert.equal(typeof saveLate, 'function')
+    saveLate('迟到的话')
+    await r.render()
+    assert.doesNotMatch(r.text(), /迟到的话/)
+    assert.equal(drafts.B, '会话 B 独立输入')
+    drafts.A = '刚输入的新稿'
+    sid = 'A'
+    await r.render()
+    await r.advance(3000)
+    assert.match(r.text(), /迟到的话/)
+    assert.equal(drafts.A, '刚输入的新稿')
+    assert.equal(submits, 0)
+    saveLate('后半句')
+    await r.render()
+    assert.match(r.text(), /迟到的话 后半句/)
+    assert.equal(drafts.A, '刚输入的新稿')
   } finally {
     globalThis.document.hidden = false
     globalThis.document.visibilityState = 'visible'
@@ -272,3 +329,78 @@ test('2. MicButton 切标签页与跨会话（A→B→A）：切页定稿只进�
     delete globalThis.__micEngine
   }
 })
+
+async function pendingEntry(t, { autoResume = false, deferConfig = false, deferMic = false } = {}) {
+  const r = micRenderer()
+  const gate = Promise.withResolvers()
+  const asr = deferMic
+    ? asrStub.replace('async start(){', 'async start(){await globalThis.__permission;')
+    : asrStub
+  globalThis.__permission = gate.promise
+  const c = await voiceClient({ react: reactStub, 'asr.ts': asr })
+  const stored = new Map([['dshvm-last-voice', 'A']])
+  globalThis.localStorage = {
+    getItem: k => stored.get(k) ?? null,
+    setItem: (k, v) => stored.set(k, v),
+    removeItem: k => stored.delete(k),
+  }
+  const visibility = new Set()
+  document.addEventListener = (k, fn) => { if (k === 'visibilitychange') visibility.add(fn) }
+  document.removeEventListener = (k, fn) => { if (k === 'visibilitychange') visibility.delete(fn) }
+  const props = { bus: c.bus, sessionId: autoResume ? 'A' : 'B', useSession: f => f({ running: false }),
+    useInput: f => f({ draft: '', phase: 'plain' }), inputActions: { setDraft() {}, submit() {} } }
+  const baseFetch = globalThis.fetch
+  let configs = 0
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).endsWith('/config')) return baseFetch(url, init)
+    if (++configs === 1 && deferConfig) await gate.promise
+    return { ok: true, json: async () => ({ mode: 'toggle', autoResume, readAloud: 'off' }) }
+  }
+  t.after(() => {
+    r.close()
+    c.close()
+    delete globalThis.__micEngine
+    delete globalThis.__permission
+  })
+  await r.mount(() => c.MicButton(props))
+  const switchTo = async sid => { props.sessionId = sid; await r.render() }
+  return { c, r, gate, stored, switchTo,
+    hide() {
+      document.hidden = true
+      document.visibilityState = 'hidden'
+      for (const fn of visibility) fn()
+    },
+    async click() { r.button().props.onClick({ detail: 1 }); await r.flush() },
+    activated: () => c.requests.filter(q => q.url.endsWith('/toggle') && q.body.on).map(q => q.body.sessionId),
+  }
+}
+
+test('自动恢复只属于发起请求的会话，A 配置晚到不能给 B 开麦', async t => {
+  const x = await pendingEntry(t, { autoResume: true, deferConfig: true })
+  await x.switchTo('B')
+  x.gate.resolve()
+  await x.r.flush()
+  assert.deepEqual(x.activated(), [])
+  assert.equal(x.stored.get('dshvm-last-voice'), 'A')
+  await x.switchTo('A')
+  assert.deepEqual(x.activated(), ['A'])
+  assert.equal(globalThis.__micEngine.active, true)
+})
+
+for (const reason of ['hide', 'switch', 'deny', 'allow']) {
+  test('授权中 ' + reason + '，只记住真正开麦成功的前台会话', async t => {
+    const x = await pendingEntry(t, { deferMic: true })
+    await x.click()
+    assert.deepEqual(x.activated(), ['B'])
+    const mic = globalThis.__micEngine
+    if (reason === 'hide') x.hide()
+    if (reason === 'switch') await x.switchTo('C')
+    if (reason === 'deny') x.gate.reject(new DOMException('denied', 'NotAllowedError'))
+    else x.gate.resolve()
+    await x.r.flush()
+    const success = reason === 'allow'
+    assert.equal(mic.active, success)
+    assert.equal(x.c.bus.activeSessionId, success ? 'B' : null)
+    assert.equal(x.stored.get('dshvm-last-voice'), success ? 'B' : 'A')
+  })
+}
