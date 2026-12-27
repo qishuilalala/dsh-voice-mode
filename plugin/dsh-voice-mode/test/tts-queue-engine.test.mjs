@@ -525,8 +525,7 @@ console.log('R14：tts-local 引擎级 closed 闸门（post-close fork）+ 探�
 const r14Tmp = join(tmpdir(), 'dsh-vm-r14-fix')
 mkdirSync(r14Tmp, { recursive: true })
 // 模型桩：默认「第一次 ensureModelFile 挂起」（= R14 用例的模型校验窗），后续立即 true
-// （spec.files 有多项）。arm('tree') 切换到 Kokoro 的 espeak-ng-data 整树窗——R15 用例需要
-// 独立控制「哪一次 ensure 挂起」，否则 Kokoro 分支永远等不到窗口（vits 不进该分支）。
+// （spec.files 有多项）。arm('file') 手动控制首次模型校验的等待窗。
 writeFileSync(join(r14Tmp, 'models-stub.mjs'), `
 let mode = 'file'
 let n = 0
@@ -649,45 +648,13 @@ await t('R14：冷引擎模型校验窗内 close → 放行后不得 fork（无 
 })
 
 // ---------------------------------------------------------------------------
-// R15（Issue #15 Important-1，第 8 道门）：ensureReady IIFE 的 await 点逐点普查。
-// 既有 R14 锁只够到 ensureModelFile 那一条：它用的是 vits 引擎，根本不进 kokoro 分支，
-// 而 ensureModelTree（Kokoro 补 espeak-ng-data 整树约 355 个语音表，秒级到分钟级）是
-// **排在 fork 之前的最后一段等待**，此处曾无 closed 判序 → close 落进该窗口后 IIFE 仍
-// 续跑到 fork → 携完整模型（int8 109MB / fp32 311MB）的孤儿子进程，无人再 close。
-// 台架复用上段 bundle：arm('tree') 把 ensureModelTree 变成可手动放行的等待窗。
+// R15（Issue #15 Important-1）：ensureReady 的 init 等待窗 closed 判序。
+// 当前锁定的 sherpa-onnx-node 2.x 忽略 Kokoro dataDir 且改用双语 lexicon，因此不再下载/
+// 校验 espeak-ng-data 整树；模型文件与 init 两处 await 仍须判序。
 // ---------------------------------------------------------------------------
-console.log('R15 I-1：ensureModelTree 等待窗的 closed 判序（第 8 道门）')
-
-await t('R15 I-1：Kokoro espeak-ng-data 整树窗内 close → 放行后不得 fork', async () => {
-  globalThis.__r14c.reset()
-  globalThis.__r14m.arm('tree')
-  const eng = createSherpaKokoroEngine({ cacheDir: r14Tmp, modelHost: () => '', allowCustomHost: false, broadcast: () => {} })
-  let rejected = ''
-  const p = eng.synthesize('第一句').then(
-    () => {},
-    (e) => { rejected = e instanceof Error ? e.message : String(e) },
-  )
-  // 轮询进入整树窗（不靠固定 sleep，防慢机误判）：entered 是「确实挂住了」的反证量。
-  const t0 = Date.now()
-  while (globalThis.__r14m.entered() === 0 && Date.now() - t0 < 3000) await sleep(10)
-  assert.equal(globalThis.__r14m.entered(), 1, '前置条件：应挂在 ensureModelTree 整树窗内')
-  assert.equal(globalThis.__r14forks, 0, '前置条件：整树窗内尚未 fork')
-  await eng.close() // queue.close() 的真实路径：child 原为 null，只置空标志
-  assert.equal(globalThis.__r14forks, 0, '前置条件：close 返回时不应有 fork')
-  globalThis.__r14m.release() // 放行整树补全 → IIFE 续跑（修复前会走到 fork）
-  await Promise.race([p, sleep(400)])
-  assert.equal(
-    globalThis.__r14forks,
-    0,
-    'post-close fork：整树补全窗内 close 后 IIFE 仍续跑到 fork——孤儿子进程携带完整模型、无人再 close（Kokoro 首次使用即可能命中，热重载每代泄漏一个）',
-  )
-  assert.ok(/closed/.test(rejected), `close 后 synthesize 应 reject（实际: ${JSON.stringify(rejected)}）`)
-  globalThis.__r14m.arm('file') // 还原默认档（后续用例若复用同一桩）
-})
-
 await t('R15 I-1：init 等待窗内 close → 不置 childInit、不广播 tts-ready（await 点普查第 2 条）', async () => {
   globalThis.__r14c.reset()
-  globalThis.__r14m.arm('off') // 文件/整树都立即通过：把窗口精确挪到 call({type:'init'})
+  globalThis.__r14m.arm('off') // 模型文件立即通过：把窗口精确挪到 call({type:'init'})
   const events = []
   const eng = createSherpaKokoroEngine({
     cacheDir: r14Tmp,
@@ -771,16 +738,15 @@ await t('R15 M4：旧子进程迟到的 exit 不得清空新子进程的引用�
 //   ① close() 最早期 `closed = true`（早于自身 `await call({type:'close'})`）  :541
 //   ② ensureReady IIFE **入口**判序                                          :284
 //   ③ 模型校验循环内 `await ensureModelFile` 之后                            :299（既有锁：上一条）
-//   ④ Kokoro `await ensureModelTree` 之后                                     :319（既有锁：R15 I-1）
-//   ⑤ `await call({type:'init'})` 之后                                       :386（既有锁：R15 I-1 第二条）
-//   ⑥ synthesize 里 `await ensureReady()` 之后                              :467
+//   ④ `await call({type:'init'})` 之后                                       （既有锁：R15 I-1 第二条）
+//   ⑤ synthesize 里 `await ensureReady()` 之后
 // ---------------------------------------------------------------------------
 console.log('Round 8 T-5：引擎级 closed 闸门逐层独立锁')
 
 // —— 层②：IIFE 入口判序 ——
 // 【掩蔽事实，如实登记】该层**无法成为 post-close fork 的唯一屏障**：从 IIFE 入口到
 // fork 的路径上必经 `if (!child || !childInit)` 内的模型校验循环，而 spec.files 恒非空
-// （vits 7 项 / kokoro 9 项），循环第一次迭代的 `await ensureModelFile` 之后就是层③
+// （vits 7 项 / kokoro 8 项），循环第一次迭代的 `await ensureModelFile` 之后就是层③
 // `if (closed) return`——实测删掉层②后，prepare 路径只多跑了一次 ensureModelFile 就被
 // 层③ 拦下，fork 计数不变。故本条的锁**不是**「fork 计数」，而是层② 真正的独有可观察面：
 // 它让 close 之后**一次模型校验都不再发起**（这正是它注释自述的「根本不起初始化」，
@@ -793,7 +759,7 @@ console.log('Round 8 T-5：引擎级 closed 闸门逐层独立锁')
 // 纯浪费且可能拖住关停。
 await t('R15 T-5②：close 后 prepare() 一次模型校验都不再发起（IIFE 入口判序）', async () => {
   globalThis.__r14c.reset()
-  globalThis.__r14m.arm('off') // 文件/整树立即通过：任何越过入口判序的行为都会立刻 fork
+  globalThis.__r14m.arm('off') // 模型文件立即通过：任何越过入口判序的行为都会立刻 fork
   const eng = createSherpaKokoroEngine({ cacheDir: r14Tmp, modelHost: () => '', allowCustomHost: false, broadcast: () => {} })
   await eng.close() // 冷引擎 close：child 原为 null，不经任何 await，立即返回
   assert.equal(globalThis.__r14forks, 0, '前置条件：close 返回时不应有 fork')
@@ -855,18 +821,18 @@ await t('R15 T-5①：close() 挂在自身 await 上时，在途 init 放行不�
 // 语义**：无判序时不再抛 'local TTS engine closed'，而是落到 call() 的空 child 守卫、
 // 抛 'tts child not running'（另一条错误面向调用方）。本条把既有 R14 用例的模糊
 // /closed/ 收紧为精确串，并新增「不得走到 call()」的语义断言。
-await t('R15 T-5⑥：ensureReady 在 await 期间被 close → synthesize 抛 closed 而非落到 call()', async () => {
+await t('R15 T-5⑤：ensureReady 在 await 期间被 close → synthesize 抛 closed 而非落到 call()', async () => {
   globalThis.__r14c.reset()
-  globalThis.__r14m.arm('tree')
+  globalThis.__r14m.arm('file')
   const eng = createSherpaKokoroEngine({ cacheDir: r14Tmp, modelHost: () => '', allowCustomHost: false, broadcast: () => {} })
   let rejected = ''
   const p = eng.synthesize('第一句').then(
     () => {},
     (e) => { rejected = e instanceof Error ? e.message : String(e) },
   )
-  await waitFor(() => globalThis.__r14m.entered() === 1, '已挂在 ensureModelTree 整树窗内')
+  await waitFor(() => globalThis.__r14m.entered() === 1, '已挂在 ensureModelFile 模型校验窗内')
   await eng.close()
-  globalThis.__r14m.release() // 放行整树补全 → IIFE 在其判序处 return → ensureReady resolve
+  globalThis.__r14m.release() // 放行模型校验 → IIFE 在其判序处 return → ensureReady resolve
   await Promise.race([p, sleep(300)])
   assert.equal(
     rejected,
@@ -876,7 +842,7 @@ await t('R15 T-5⑥：ensureReady 在 await 期间被 close → synthesize 抛 c
   assert.equal(
     globalThis.__r14forks,
     0,
-    'post-close fork：整树窗内 close 后 IIFE 仍续跑到 fork',
+    'post-close fork：模型校验窗内 close 后 IIFE 仍续跑到 fork',
   )
 })
 

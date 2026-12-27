@@ -54,9 +54,9 @@ Restart the DSH host process after installing or updating the bundle. On the fir
 
 ---
 
-### Dictating with quotes or attachments (unreleased on main)
+### Dictating with quotes or attachments (v0.7.64)
 
-When the draft contains a quote or attachment, live text stays in the captions. The final text is inserted once at the end of the selection, preserving the selection and chips. In this mode the plugin skips whole-draft correction and direct steering. A literal `> ` can trigger the same protection because some hosts only expose a text representation of a quote.
+When the draft contains a quote or attachment, live text stays in the captions. The final text is inserted once at the end of the selection, preserving the selection and chips. In this mode the plugin skips whole-draft correction and direct steering. A literal `> ` can trigger the same protection because some hosts only expose a text representation of a quote. If interim text was already written before a quote or attachment was added, the plugin replaces or removes that interim tail in place when it can verify the location was not edited, so no half sentence remains.
 
 If the editor refuses insertion, the attachment changes during recognition, or a result returns after the tab or session has stopped waiting, check the original conversation. You can copy, insert or discard the recovered text. Inserting it does not send it. Recovery holds up to 16 conversations in this page's memory. Refreshing or closing the page clears it. An unsuccessful recognition request has no final text to recover.
 
@@ -69,7 +69,7 @@ If the editor refuses insertion, the attachment changes during recognition, or a
 | Continuous listening (`toggle`) | Speak directly; hold `Ctrl` to send now | Speak directly; hold `⌃ Control` to send now | Splits into draft after ~1500 ms silence and auto-sends after ~1.2 s more quiet; hold `Ctrl` / `⌃ Control` ≥250 ms while speaking to send immediately on release |
 | Push-to-talk (`hold`) — pointer/touch | Hold the mic button | Hold the mic button | Hold to record even from idle. Release to send by default, or keep a draft if auto-send is off. Slide up or press `Esc` to cancel. |
 | Push-to-talk (`hold`) — keyboard | Hold `Ctrl` (≥220 ms) | Hold `⌃ Control` (≥220 ms) | After entering voice mode, hold to record. Release to send or keep a draft if auto-send is off. Press `Esc`, switch windows or use a key combination to cancel. |
-| One-shot (`once`) | Speak one turn; auto-exits after reply | Speak one turn; auto-exits after reply | Turns off the mic after sending and exits once read-aloud finishes; holding mic or `Ctrl` / `⌃ Control` during playback interrupts and resumes listening |
+| One-shot (`once`) | Speak one turn; exits after reply with auto-send on, or keeps the draft and exits with auto-send off | Same | Turns off the mic after sending and exits once read-aloud finishes; holding mic or `Ctrl` / `⌃ Control` during playback interrupts and resumes listening |
 | Interrupt / stop reading | Speak / hold `Ctrl` / `Esc` | Speak / hold `⌃ Control` / `Esc` | Under `auto`, speaking interrupts immediately; under `manual` (or `detect` without native AEC), hold mic or `Ctrl` / `⌃ Control` during playback; `Esc` stops reading the current reply, double-`Esc` exits |
 | Quick settings menu | Right-click mic button (or Menu key) | Right-click / two-finger click mic | On touch devices, tap `⋯` next to the mic (or 450 ms idle long-press outside `hold` mode) to switch modes, read-aloud scope, captions, status bar, and auto-send |
 

@@ -17,8 +17,7 @@ import { NativeRuntimeUnavailableError, resolveNativeRuntime } from './tts-runti
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { localModelStatus } from './model-integrity.ts'
-import { ensureModelFile, ensureModelTree, type ModelFileSpec } from './models.ts'
-import { KOKORO_TREE } from '../scripts/model-tree.mjs'
+import { ensureModelFile, type ModelFileSpec } from './models.ts'
 import type { TtsEngine, TtsEngineStatus } from './tts-queue.ts'
 import { parseEmotionTags } from './emotion.ts'
 
@@ -149,7 +148,7 @@ const VITS_SPEC: EngineSpec = {
 }
 
 /**
- * Kokoro 校验清单。int8（默认）与 fp32 共用同一套 103 音色 voices.bin + 词典 + FST + espeak-ng-data
+ * Kokoro 校验清单。int8（默认）与 fp32 共用同一套 103 音色 voices.bin + 双语词典 + FST
  * （字节一致，两 repo 实测 voices.bin SHA256 相同），唯一区别是主模型文件：
  *   - int8：model.int8.onnx（~109MB，CPU/低带宽友好，默认）
  *   - fp32：model.onnx（~311MB，音质更好，GPU/大内存）
@@ -159,7 +158,6 @@ const KOKORO_SHARED_FILES: ModelFileSpec[] = [
   { file: 'tokens.txt', sha256: '931ab2df2400cd65d580a22402024c2347ced8ae9ea300e545144b1aacc48e14' },
   { file: 'lexicon-us-en.txt', sha256: '7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14' },
   { file: 'lexicon-zh.txt', sha256: '11111d8cd695fba2ace1367a1d0a708b586e6ef5c1f9be91da5d7eef129b651c' },
-  { file: 'espeak-ng-data/phontab', sha256: '886f3fa402cb0ba73d483aa8ad000af47a6b7cc06293c75a97913fba68a530f6' },
   { file: 'date-zh.fst', sha256: 'eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718' },
   { file: 'number-zh.fst', sha256: '743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd' },
   { file: 'phone-zh.fst', sha256: '1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7' },
@@ -169,7 +167,6 @@ const kokoroWorkerPaths = (dir: string, modelFile: string): Record<string, strin
   model: join(dir, modelFile),
   voices: join(dir, 'voices.bin'),
   tokens: join(dir, 'tokens.txt'),
-  dataDir: join(dir, 'espeak-ng-data'),
   lexicon: [join(dir, 'lexicon-us-en.txt'), join(dir, 'lexicon-zh.txt')].join(','),
   date: join(dir, 'date-zh.fst'),
   phone: join(dir, 'phone-zh.fst'),
@@ -236,11 +233,8 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
    * 修法：close() 最早期置位；ensureReady 的 IIFE 在每个 await 之后判序（至少 fork
    * 之前）；synthesize 的 call() 前判序。与 TtsQueue.closed 同构，两层各自闭环。
    *
-   * R15（Issue #15 Important-1）：本不变式此前只兑现了 2/3 个 await 点——漏了
-   * `await ensureModelTree`（Kokoro 补 espeak-ng-data 整树，秒级到分钟级，排在 fork
-   * 之前的最后一段等待上），即「第 8 道门」。现已逐点普查补齐：ensureReady 的 IIFE
-   * 共 3 个 await（ensureModelFile 循环 / ensureModelTree / call init），全部带判序，
-   * 见下面三处判序注释。
+   * R15（Issue #15 Important-1）：ensureReady 的每个 await 点（ensureModelFile 循环 /
+   * call init）之后都必须判序，见下面两处判序注释。
    */
   let closed = false
 
@@ -269,7 +263,7 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
   let ready: Promise<void> | null = null
   /** 引擎/模型现状（设置面板轮询）：加载中 / 最近错误。 */
   let engineLoading = false
-  const localStatus = localModelStatus(repoDir, spec.files, options.kind === 'kokoro')
+  const localStatus = localModelStatus(repoDir, spec.files)
   let engineError: string | undefined
   /** 稳定错误码（目前仅 kokoro_needs_node）；供设置面板按界面语言翻译。 */
   let engineErrorCode: string | undefined
@@ -352,28 +346,6 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
             })
             if (closed) return // R14：校验窗内 close → 不 fork（见 closed 声明处注释）
             if (!ok) throw new Error('local TTS model download/verify failed: ' + f.file)
-          }
-          // 1b) Kokoro：espeak-ng-data 是按目录分发的 ~355 个语音表文件，spec 只列
-          //     phontab 作哨兵；必须整树补全，否则 worker 报 "phonindex does not exist"。
-          // R15（Issue #15 Important-1，第 8 道门）：此处曾**没有** closed 判序——它是
-          // 排在 fork 之前的最后一段等待，窗口（秒级到分钟级）内 close 到达后 IIFE 仍会
-          // 续跑到下面的 `if (!child) fork(...)`，造出携完整模型（int8 109MB / fp32 311MB）
-          // 且无人再 close 的孤儿子进程——正是 R14 声明要根治的同一条泄漏链，只在 Kokoro
-          // 路径未闭环（vits 不进该分支，故既有测试全绿也抓不到）。
-          // 与 :293 同构：先判序再判失败（close 已到达时失败与否已无意义）。
-          if (options.kind === 'kokoro') {
-            const treeOk = await ensureModelTree({
-              repo: repoName,
-              repoDir,
-              ...KOKORO_TREE,
-              revision: spec.files[0].revision,
-              primaryHost: modelHost(),
-              allowCustomHost,
-              broadcast: trackedBroadcast,
-              signal: dlAbort.signal,
-            })
-            if (closed) return // R15：整树补全窗内 close → 不 fork（同上）
-            if (!treeOk) throw new Error('local TTS model download failed: espeak-ng-data')
           }
           // 2) 子进程：加载模型并合成（同步 CPU 在子进程内，不阻塞主线程；
           //    kokoro 走原生 addon（稳定无 Abort），vits 走 WASM（子进程主线程实测稳定）。

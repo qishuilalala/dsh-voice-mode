@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import { statSync, type Stats } from 'node:fs'
 import { join } from 'node:path'
 import type { ModelFileSpec } from './models.ts'
-import { KOKORO_TREE, localModelTree } from '../scripts/model-tree.mjs'
 
 /**
  * I-10：SHA256 校验结果缓存（path → size+ino+ctime+sha，仅缓存「已匹配 spec」的正结果）。
@@ -41,12 +40,13 @@ export async function verifyFile(path: string, st: Stats, expected: string): Pro
 
 /**
  * 设置页同步读取状态，后台只读核验。与启动时的校验共享正结果，内容变化立即撤销旧结果。
- * 对同一份损坏文件只校验一次。Kokoro 的语音表文件很多，异步复查，不阻塞主线程。
+ * 对同一份损坏文件只校验一次，异步复查，不阻塞主线程。
+ * 当前锁定的 sherpa-onnx-node 2.x 已忽略 Kokoro 的 dataDir；工作线程改用双语 lexicon，
+ * 因此不再要求缓存里附带 espeak-ng-data 语音表树（真实合成验证见测试/复核记录）。
  */
-export function localModelStatus(dir: string, specs: ModelFileSpec[], kokoro: boolean) {
+export function localModelStatus(dir: string, specs: ModelFileSpec[]) {
   let signature = ''
   let valid: boolean | undefined
-  let treeReady: boolean | undefined
   let checking: Promise<boolean> | undefined
   const read = (name: string): Stats | undefined => {
     try {
@@ -60,35 +60,28 @@ export function localModelStatus(dir: string, specs: ModelFileSpec[], kokoro: bo
     const key = stats.map(st => st ? cacheKey(st) : '-').join('/')
     if (signature !== key) {
       signature = key
-      valid = treeReady = checking = undefined
+      valid = checking = undefined
     }
-    const complete = files.every(f => f.size > 0) &&
-      (!kokoro || KOKORO_TREE.requiredFiles.every(name => (read(name)?.size ?? 0) > 0))
+    const complete = files.every(f => f.size > 0)
     if (!complete) {
-      treeReady = checking = undefined
+      checking = undefined
       return { files, ready: false, loading: false }
     }
-    if (canScan && !checking && valid !== false && (kokoro || valid === undefined)) {
+    if (canScan && !checking && valid === undefined) {
       const check = (async () => {
-        if (!valid) {
-          for (const [i, spec] of specs.entries()) {
-            const st = stats[i]
-            if (!st || !(await verifyFile(join(dir, spec.file), st, spec.sha256))) return false
-          }
+        for (const [i, spec] of specs.entries()) {
+          const st = stats[i]
+          if (!st || !(await verifyFile(join(dir, spec.file), st, spec.sha256))) return false
         }
         return true
       })()
       checking = check
-      void check.then(async ok => {
+      void check.then(ok => {
         if (checking !== check) return
         valid = ok
-        const tree = ok && (!kokoro || (await localModelTree({ ...KOKORO_TREE, repoDir: dir }).catch(() => null))?.complete === true)
-        if (checking === check) {
-          treeReady = tree
-          checking = undefined
-        }
+        checking = undefined
       })
     }
-    return { files, ready: valid === true && treeReady === true, loading: !!checking && treeReady === undefined }
+    return { files, ready: valid === true, loading: !!checking }
   }
 }

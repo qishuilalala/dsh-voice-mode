@@ -2,8 +2,7 @@
 /**
  * dsh-voice-mode 模型预下载（prefetch）：安装后、首次使用前预热
  * ASR（zipformer2 中文 ~160MB + 英文 Kroko ~71MB / VAD ~2MB / SenseVoice ~228MB）与本地 TTS
- * （vits-zh-ll ~130MB / kokoro int8 ~109MB）模型缓存。按运行时清单校验 SHA256，
- * 另核实 espeak-ng-data 整树的文件数和大小。
+ * （vits-zh-ll ~130MB / kokoro int8 ~109MB）模型缓存。按运行时清单校验 SHA256。
  *
  * 用法：node scripts/prefetch.mjs [--cache-dir <path>]
  */
@@ -11,10 +10,8 @@ import { createHash } from 'node:crypto'
 import { createWriteStream, createReadStream, existsSync, realpathSync } from 'node:fs'
 import { mkdir, rename, stat, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { pipeline } from 'node:stream/promises'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KOKORO_TREE, localModelTree, remoteModelTree, saveModelTree, treeFileSize } from './model-tree.mjs'
 
 // ---- 与 src/asr-host.ts / src/tts-local.ts 同步的模型常量（改动时需一致）----
 const MODELS = {
@@ -56,7 +53,6 @@ const MODELS = {
     'tokens.txt': '931ab2df2400cd65d580a22402024c2347ced8ae9ea300e545144b1aacc48e14',
     'lexicon-us-en.txt': '7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14',
     'lexicon-zh.txt': '11111d8cd695fba2ace1367a1d0a708b586e6ef5c1f9be91da5d7eef129b651c',
-    'espeak-ng-data/phontab': '886f3fa402cb0ba73d483aa8ad000af47a6b7cc06293c75a97913fba68a530f6',
     'date-zh.fst': 'eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718',
     'number-zh.fst': '743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd',
     'phone-zh.fst': '1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7',
@@ -68,7 +64,6 @@ const MODELS = {
     'tokens.txt': '931ab2df2400cd65d580a22402024c2347ced8ae9ea300e545144b1aacc48e14',
     'lexicon-us-en.txt': '7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14',
     'lexicon-zh.txt': '11111d8cd695fba2ace1367a1d0a708b586e6ef5c1f9be91da5d7eef129b651c',
-    'espeak-ng-data/phontab': '886f3fa402cb0ba73d483aa8ad000af47a6b7cc06293c75a97913fba68a530f6',
     'date-zh.fst': 'eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718',
     'number-zh.fst': '743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd',
     'phone-zh.fst': '1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7',
@@ -115,7 +110,8 @@ function sha256OfFile(path) {
 export async function verifyCachedModel(cacheDir, repo, file) {
   const expected = MODELS[repo]?.[file]
   const path = join(cacheDir, repo, file)
-  if (!expected || !await treeFileSize(path)) return false
+  const st = expected ? await stat(path).catch(() => null) : null
+  if (!st?.isFile() || st.size <= 0) return false
   return await sha256OfFile(path).catch(() => '') === expected
 }
 
@@ -131,7 +127,7 @@ async function downloadFile(repo, repoDir, file, expectedSha) {
     await unlink(localPath).catch(() => undefined)
   }
   const partPath = `${localPath}.part`
-  // 子目录文件（如 espeak-ng-data/phontab）：确保父目录存在再写流。
+  // 含子目录的模型文件：确保父目录存在再写流。
   await mkdir(join(repoDir, file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : ''), { recursive: true }).catch(() => undefined)
   const partSt = await stat(partPath).catch(() => null)
   const rev = MODEL_REVS[repo] ?? 'main'
@@ -188,63 +184,6 @@ async function downloadFile(repo, repoDir, file, expectedSha) {
   return false
 }
 
-// Kokoro 中英朗读模型：权重、词典和 phontab 先逐文件验 SHA，再按相同 revision 补齐语音表。
-async function prefetchTree({ repo, rev }, repoDir) {
-  const opts = { ...KOKORO_TREE, repoDir, revision: rev }
-  const local = await localModelTree(opts)
-  if (local.complete) return true
-  const headers = { 'user-agent': 'dsh-voice-mode/prefetch' }
-  const hosts = [HOST_PRIMARY, HOST_FALLBACK]
-  let tree = null
-  for (const host of hosts) {
-    try {
-      const res = await fetch(`${host}/api/models/${repo}/tree/${rev}?recursive=true`, { headers })
-      if (!res.ok) { await res.body?.cancel(); continue }
-      tree = remoteModelTree(await res.json(), opts, local.sizes)
-      if (tree) break
-    } catch {
-      // 换下一个镜像
-    }
-  }
-  if (!tree) {
-    console.error(`  ✗ ${repo} 的语音表清单无效或不足 ${opts.minFiles} 个文件`)
-    return false
-  }
-  const queue = [...tree]
-  let done = 0
-  async function worker() {
-    while (queue.length) {
-      const [rel, size] = queue.shift()
-      const path = join(repoDir, rel)
-      if (await treeFileSize(path, size)) { done++; continue }
-      // phontab 只能由前面的 SHA 校验流程写入，禁止用未验签的内容覆盖。
-      if (rel === opts.sentinel) continue
-      const part = path + '.part'
-      await mkdir(dirname(path), { recursive: true })
-      for (const host of hosts) {
-        try {
-          const res = await fetch(`${host}/${repo}/resolve/${rev}/${encodeRelPath(rel)}`, { headers })
-          if (res.status !== 200 || !res.body) { await res.body?.cancel(); continue }
-          await pipeline(res.body, createWriteStream(part))
-          if (!await treeFileSize(part, size)) continue
-          await rename(part, path)
-          done++
-          break
-        } catch {
-          // 换下一个镜像
-        }
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: 6 }, worker))
-  if (done !== tree.size || !await saveModelTree(opts, tree)) {
-    console.error(`  ✗ ${repo} 语音表不完整或清单写入失败（${done}/${tree.size}）`)
-    return false
-  }
-  console.log(`  ✓ ${repo} 语音表 ${done}/${tree.size}`)
-  return true
-}
-
 // Node 18 尚无 import.meta.main。仅直接执行时预下载，兼容通过符号链接启动。
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const argCache = process.argv.indexOf('--cache-dir')
@@ -258,8 +197,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
     for (const [file, sha] of Object.entries(files)) {
       if (!(await downloadFile(repo, repoDir, file, sha))) verified = false
     }
-    const kokoro = KOKORO_REPOS.find(k => k.repo === repo)
-    if (!verified || (kokoro && !await prefetchTree(kokoro, repoDir))) ok = false
+    if (!verified) ok = false
   }
 
   console.log(ok ? '\n预下载完成，可直接进入语音模式（本地朗读亦可用）。' : '\n预下载未完成，可稍后重试（断点续传）。')

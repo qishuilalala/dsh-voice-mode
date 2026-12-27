@@ -12,7 +12,7 @@
  * 协议（主进程 → 子进程）：
  *   init { type:'init', id, kind:'vits'|'kokoro', paths }
  *     vits   paths: { model, lexicon, tokens, date, phone, number }
- *     kokoro paths: { model, voices, tokens, dataDir, lexicon }
+ *     kokoro paths: { model, voices, tokens, lexicon }
  *   { type: 'synth', id, text, sid, speed }  → 回 { id, ok, sampleRate, samples(base64 f32) }
  *   { type: 'close', id }                    → 回 { id, ok }
  */
@@ -68,7 +68,6 @@ async function createEngine(): Promise<void> {
           model: initPaths.model,
           voices: initPaths.voices,
           tokens: initPaths.tokens,
-          dataDir: initPaths.dataDir,
           lexicon: initPaths.lexicon,
         },
         // 2 线程：留核给主进程的 ASR 解码（4 线程满核会饿死识别，

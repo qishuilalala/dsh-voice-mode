@@ -202,10 +202,6 @@ await t('本地朗读状态拒绝空文件和摘要不符的权重，状态查�
       for (const file of files) writeFileSync(join(dir, repo, file.name), '')
       assert.equal(engine.status().local.ready, false)
       for (const file of files) writeFileSync(join(dir, repo, file.name), 'x')
-      if (kind === 'kokoro') {
-        assert.equal(engine.status().local.ready, false, '只有 phontab 不足以运行 Kokoro')
-        for (const f of voices) writeFileSync(join(data, f), 'x')
-      }
       const deadline = Date.now() + 3000
       while (engine.status().local.loading && Date.now() < deadline) await new Promise(r => setTimeout(r, 10))
       assert.equal(engine.status().local.loading, false)
@@ -220,36 +216,26 @@ await t('本地朗读状态拒绝空文件和摘要不符的权重，状态查�
   }
 })
 
-await t('已知摘要的小型权重和完整语音表可离线就绪，文件改变后失效', async () => {
+await t('已知摘要的权重不依赖 espeak-ng-data 即可离线就绪，文件改变后失效', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dm-tree-'))
   try {
     online = false
     calls.length = 0
-    const data = join(dir, KOKORO_TREE.subdir)
     const model = join(dir, 'model.onnx')
-    const status = localModelStatus(dir, [{ file: 'model.onnx', sha256: createHash('sha256').update('weights').digest('hex') }], true)
+    const status = localModelStatus(dir, [{ file: 'model.onnx', sha256: createHash('sha256').update('weights').digest('hex') }])
     const waitReady = async expected => {
       const deadline = Date.now() + 3000
       while ((status().loading || status().ready !== expected) && Date.now() < deadline) await new Promise(r => setTimeout(r, 10))
       assert.equal(status().ready, expected)
     }
-    mkdirSync(data, { recursive: true })
     writeFileSync(model, 'weights')
     assert.equal(status().ready, false)
-    for (const f of voices) writeFileSync(join(data, f), 'x')
-    writeFileSync(join(data, 'phontab'), 'x')
-    await waitReady(true)
-    writeFileSync(join(data, 'voice1'), '')
-    await waitReady(false)
-    writeFileSync(join(data, 'voice1'), 'x')
     await waitReady(true)
     writeFileSync(model, 'corrupt')
     assert.equal(status().ready, false)
     await waitReady(false)
     writeFileSync(model, 'weights')
     await waitReady(true)
-    rmSync(join(data, 'phonindex'))
-    assert.equal(status().ready, false)
     assert.deepEqual(calls, [])
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

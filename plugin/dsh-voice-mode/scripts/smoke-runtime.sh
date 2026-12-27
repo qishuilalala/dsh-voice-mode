@@ -9,14 +9,6 @@
 #   DSHVM_SHOT=<目录>：客户端冒烟时把右键菜单截图存到该目录（人工核对视觉）。
 set -euo pipefail
 
-# 配置目录隔离不隔离内存：从生产 dsh 启动时，把测试移入独立且有时限的 cgroup。
-if [ -r /proc/self/cgroup ] && grep -qE ':/system.slice/dsh\.service(/|$)' /proc/self/cgroup; then
-  exec systemd-run --scope --quiet --collect --expand-environment=no \
-    -p MemoryHigh=1536M -p MemoryMax=2G -p CPUQuota=200% \
-    -p 'IOReadBandwidthMax=/ 20M' -p RuntimeMaxSec=300s -p TimeoutStopSec=5s \
-    bash "$0" "$@"
-fi
-
 BIN="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 PORT="${2:-3120}"
 [ -f "$BIN" ] || { echo "✗ dsh 核心不存在: $BIN"; exit 2; }
@@ -26,6 +18,16 @@ node -e "require.resolve('playwright-core')" >/dev/null 2>&1 || {
 }
 if [ -n "${DSHVM_ELECTRON:-}" ] && ! command -v xvfb-run >/dev/null 2>&1; then
   echo "✗ 桌面端冒烟需要 xvfb-run" >&2; exit 2
+fi
+
+# 配置目录隔离不隔离内存：从生产 dsh 启动时，把测试移入独立且有时限的 cgroup。
+# 放在运行条件预检之后：缺依赖时必须直接返回可读的退出码 2，不应因受限 PATH 找不到
+# systemd-run 而变成 127，从而把「条件缺失」误报成脚本故障。
+if [ -r /proc/self/cgroup ] && grep -qE ':/system\.slice/dsh\.service(/|$)' /proc/self/cgroup; then
+  exec systemd-run --scope --quiet --collect --expand-environment=no \
+    -p MemoryHigh=1536M -p MemoryMax=2G -p CPUQuota=200% \
+    -p 'IOReadBandwidthMax=/ 20M' -p RuntimeMaxSec=300s -p TimeoutStopSec=5s \
+    bash "$0" "$@"
 fi
 
 # 插件来源：默认 link 本仓库；DSHVM_SPEC=0.7.17（或 npm tarball 路径）则按「别人全新安装」的方式装发布包验证。

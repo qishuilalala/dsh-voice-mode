@@ -78,7 +78,7 @@ t('asr.ts（审查 M3）：连败计数在段边界重置（clearWakeSegment/dis
 t('client：onNotice → bus.setNotice（5s 自动清除）', () => {
   const idx = clientSrc.indexOf('engine.onNotice(')
   assert.ok(idx >= 0, '缺 onNotice 处理')
-  const win = clientSrc.slice(idx, idx + 1100)
+  const win = clientSrc.slice(idx, idx + 1600)
   assert.ok(win.includes('bus.setNotice('), 'onNotice 未走 setNotice')
   // bus.setNotice 实现：5s 清除 + 仅当 notice 仍是本次文案才清
   const sIdx = clientSrc.indexOf('setNotice(hint)')
@@ -91,7 +91,7 @@ t('client：onNotice → bus.setNotice（5s 自动清除）', () => {
 t('client（Issue #15 接口约定）：onNotice 特判 backchannelDropped——先剥 live 尾再提示', () => {
   const idx = clientSrc.indexOf('engine.onNotice(')
   assert.ok(idx >= 0, '缺 onNotice 处理')
-  const win = clientSrc.slice(idx, idx + 1100)
+  const win = clientSrc.slice(idx, idx + 1600)
   const keyIdx = win.indexOf("key === 'backchannelDropped'")
   assert.ok(keyIdx >= 0, '缺 backchannelDropped 特判（asr 弃段键无客户端处理）')
   // 顺序锁：剥尾 → 清 partial → setNotice（清理必须先于提示，否则草稿残留 Ghost 文本）
@@ -228,7 +228,7 @@ t('client（R2 I-2）：纠错 RTT 内 partial 回填不冻结（在途置位点
 t('client（R2 M-b）：onNotice 与 onPartial 同款实例比对（迟到 notice 不剥尾/不提示）', () => {
   const idx = clientSrc.indexOf('engine.onNotice(')
   assert.ok(idx >= 0, '缺 onNotice')
-  const win = clientSrc.slice(idx, idx + 1100)
+  const win = clientSrc.slice(idx, idx + 1600)
   assert.ok(win.includes('engineRef.current !== engine'), 'onNotice 缺实例比对——退出后迟到的 backchannelDropped 会剥新会话草稿的尾')
   // 实例比对必须在特判/提示之前
   const check = win.indexOf('engineRef.current !== engine')

@@ -62,6 +62,63 @@ export interface InsertedDraft {
   attachments: string
 }
 
+export interface WrittenPartial {
+  /** 临时识别写入后的整篇草稿（写入当时 unprotected 的纯文本）。 */
+  draft: string
+  /** 写在草稿末尾、未定稿的临时尾。 */
+  tail: string
+}
+
+export interface TailSpan {
+  start: number
+  end: number
+}
+
+/**
+ * 识别期间用户又加入了引用/附件时，临时尾仍留在草稿里。仅在能证明
+ * 它没有被用户改写时才返回可替换区间：
+ *  - 原草稿仍是当前草稿前缀（用户没有改过临时尾或它前面的内容）；
+ *  - 新增内容只能是末尾引用（clipboard 文本以 `> ` 开头）或原生芯片
+ *    （occurrences 的 clipboard offset 恰好落在原末尾）。普通追加文本不算，
+ *    因为无法区分「用户接着写」和「临时尾被改长」。
+ * 初始 unprotected 草稿不含芯片，因此该段之前的 clipboard 偏移与 detect 偏移相同。
+ */
+export function tailSpanFor(
+  current: string,
+  written: WrittenPartial | undefined,
+  occurrences: readonly unknown[] = [],
+): TailSpan | null {
+  if (!written?.tail || !written.draft.endsWith(written.tail)) return null
+  if (!current.startsWith(written.draft)) return null
+  const end = written.draft.length
+  const start = end - written.tail.length
+  const suffix = current.slice(end)
+  if (suffix) {
+    const quote = suffix.startsWith('> ')
+    const chip = occurrences.some((o: any) =>
+      o && o.offset === end && typeof o.clipboardText === 'string' && suffix.startsWith(o.clipboardText))
+    if (!quote && !chip) return null
+  }
+  return { start, end }
+}
+
+/** 按抓取时的 draftRev 替换区间；宿主版本不符或提交冻结时返回 false。 */
+export function replaceTail(
+  actions: DraftActions | undefined,
+  span: TailSpan,
+  text: string,
+  attachments: string,
+): InsertedDraft | null {
+  if (!actions?.captureInsertion || !actions.insertText) return null
+  try {
+    const current = actions.captureInsertion()
+    if (!actions.insertText(text, { start: span.start, end: span.end, draftRev: current.draftRev })) return null
+    return { text, revision: draftRevision(actions), attachments }
+  } catch {
+    return null
+  }
+}
+
 export function draftRevision(actions?: DraftActions): number | undefined {
   try {
     return actions?.captureInsertion?.().draftRev

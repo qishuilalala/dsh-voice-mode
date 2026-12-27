@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = join(here, '..')
-const { composeDraft, shouldWritePartial } = await import(
+const { composeDraft, shouldWritePartial, tailSpanFor } = await import(
   pathToFileURL(join(root, 'src', 'draft-compose.ts')).href
 )
 
@@ -56,6 +56,21 @@ t('shouldWritePartial：wake 态不写草稿（诊断反馈），其余写', () 
   assert.equal(shouldWritePartial('listening'), true)
   assert.equal(shouldWritePartial('speech'), true)
   assert.equal(shouldWritePartial('transcribing'), true)
+})
+
+t('受保护转换：仅当临时尾未被改写且新增内容为引用/芯片时给出安全替换区间', () => {
+  const written = { draft: 'before par', tail: 'par' }
+  assert.deepEqual(tailSpanFor('before par', written), { start: 7, end: 10 })
+  assert.deepEqual(tailSpanFor('before par> 引用 ', written), { start: 7, end: 10 })
+  assert.deepEqual(
+    tailSpanFor('before parFILES', written, [{ offset: 10, clipboardText: 'FILES' }]),
+    { start: 7, end: 10 },
+    '末尾引用芯片同样可保留',
+  )
+  assert.equal(tailSpanFor('before parx', written), null, '普通追加无法区分改写，拒绝删除')
+  assert.equal(tailSpanFor('before parx> 引用 ', written), null, '先追加普通文本后再加引用，也不得猜测')
+  assert.equal(tailSpanFor('other', written), null)
+  assert.equal(tailSpanFor('before par', { draft: 'before par', tail: 'nope' }), null)
 })
 
 // ---- wiring 锁（源码 grep：回填真实存在）----

@@ -1292,9 +1292,11 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       if (trimmed) {
         holdTrimmed = true
         if (uploadedSamples > 0) {
+          const trimmedEpoch = segmentEpoch
           uploadedSamples = 0
           segmentEpoch++
-          void resetHostStream()
+          // 只清被裁头的这一段。整场 reset 会递增 resetGen，连前一句在途定稿也会被作废。
+          void resetHostStream(trimmedEpoch)
         }
       }
       // M7 明示接受：播放中（isPlaying）的滚段定稿会被 finalizeSegment 入口的自聊守卫
@@ -2019,7 +2021,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       holdActive = false
       if (cancel) {
         // 放弃本段（滑出取消 / Escape / blur 兜底）
-        // 取消只换段号。宿主可按空闲时限回收旧流，不向旧宿主发送会清掉前句的 reset。
+        const cancelledEpoch = segmentEpoch
         segmentEpoch++
         holdTrimmed = false
         segment = []
@@ -2033,6 +2035,9 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
         speechActive = false
         utteranceEndAt = null // M2：取消段重置「说完」标记（对齐 beginHeld——否则 30s 滚段定稿置过的 utteranceEndAt 会让下一段 chain 不上报）
         forcePending = false // 对抗性审查 Fix：取消段不得泄漏 force 标记（否则下段静默绕过 autoSend=false）
+        // 宿主只为当前段建流也必须清掉：残留段会占住 segments，使语言切换直到 90s 清扫
+        // 前都继续使用旧 recognizer（英文 partial 仍出中文）。按段 reset 不影响前句定稿。
+        void resetHostStream(cancelledEpoch)
         setState(wakeEnabled ? 'wake' : 'listening')
         return
       }

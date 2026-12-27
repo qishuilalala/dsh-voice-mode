@@ -50,7 +50,7 @@ async function mount(t, state = {}, options = {}) {
   await r.flush()
   const mic = globalThis.__micEngine
   assert.ok(mic)
-  return { c, r, input, mic, submitted, inserted, replaced, steered, corrections,
+  return { c, r, input, actions, mic, submitted, inserted, replaced, steered, corrections,
     async configure(patch) {
       Object.assign(config, patch)
       c.key('dshvm-settings-changed', {})
@@ -93,6 +93,29 @@ test('引用及文件引用都用宿主插入，第二段重新取版本，禁�
   assert.deepEqual(x.replaced, [])
   await x.r.advance(1300)
   assert.deepEqual(x.submitted, [])
+})
+
+test('仅文件引用芯片（没有 quotes）也必须走 insertText，不能用 setDraft 洗掉', async t => {
+  const x = await mount(t, { draft: 'file ', occurrences: [{ offset: 0, length: 4, clipboardText: 'file' }] })
+  x.mic.partialFn('par')
+  await x.r.render()
+  assert.equal(x.input.draft, 'file ')
+  await x.finish('word')
+  await x.r.advance(1200)
+  assert.deepEqual(x.replaced, [])
+  assert.deepEqual(x.inserted.map(v => v.text.trim()), ['word'])
+  assert.deepEqual(x.submitted, ['file word'])
+})
+
+test('仅命令 claim 也必须走 insertText，不能整稿 setDraft', async t => {
+  const x = await mount(t, { draft: '/cmd ', claim: { name: 'cmd', token: '/cmd' } })
+  x.mic.partialFn('par')
+  await x.r.render()
+  await x.finish('word')
+  await x.r.advance(1200)
+  assert.deepEqual(x.replaced, [])
+  assert.deepEqual(x.inserted.map(v => v.text.trim()), ['word'])
+  assert.deepEqual(x.submitted, ['/cmd word'])
 })
 
 for (const kind of ['reject', 'legacy']) {
@@ -168,7 +191,7 @@ test('运行中直发在途改稿或添加附件，失败回退也不能发送�
   assert.equal(x.input.draft, 'edited')
 })
 
-test('临时转写已上屏时再加入引用，不能把临时文本和定稿一起发出', async t => {
+test('临时转写已上屏时再加入引用，原位替换为定稿且不重复临时稿', async t => {
   const x = await mount(t, { draft: 'before' })
   x.mic.partialFn('par')
   await x.r.render()
@@ -177,9 +200,66 @@ test('临时转写已上屏时再加入引用，不能把临时文本和定稿�
   await x.r.render()
   await x.finish('final')
   await x.r.advance(1200)
+  assert.deepEqual(x.submitted, ['before final> 引用 '])
+  assert.equal(x.input.draft, '')
+  assert.doesNotMatch(x.submitted[0], /\bpar\b/)
+})
+
+test('临时转写已上屏后新增附件：先撤掉临时尾，定稿进找回区等待用户确认', async t => {
+  const x = await mount(t, { draft: 'before' })
+  x.mic.partialFn('par')
+  await x.r.render()
+  x.input.attachmentIds = ['photo']
+  await x.r.render()
+  await x.finish('final')
+  await x.r.advance(1600)
   assert.deepEqual(x.submitted, [])
-  assert.equal(x.input.draft, 'before par> 引用 ')
+  assert.equal(x.input.draft, 'before')
   assert.match(x.r.text(), /final/)
+})
+
+test('临时转写已上屏后加入引用，空定稿也必须撤掉临时尾', async t => {
+  const x = await mount(t, { draft: 'before' })
+  x.mic.partialFn('par')
+  await x.r.render()
+  x.input.draft += '> 引用 '
+  x.input.draftRev++
+  await x.r.render()
+  await x.finish('', { force: true })
+  assert.equal(x.input.draft, 'before> 引用 ')
+  assert.deepEqual(x.submitted, [])
+})
+
+test('切走会话再切回：若临时尾仍停在原处则移除，下一段不再带上半句', async t => {
+  const x = await mount(t, { draft: 'before' })
+  x.mic.partialFn('par')
+  await x.r.render()
+  assert.equal(x.input.draft, 'before par')
+  const bInput = { draft: 'other', attachmentIds: [], occurrences: [], draftRev: 1, phase: 'plain' }
+  const bActions = {
+    setDraft(text) { bInput.draft = text; bInput.draftRev++ },
+    captureInsertion() { return { start: bInput.draft.length, end: bInput.draft.length, draftRev: bInput.draftRev } },
+    insertText(text, span) {
+      if (span.draftRev !== bInput.draftRev) return false
+      bInput.draft = bInput.draft.slice(0, span.start) + text + bInput.draft.slice(span.end)
+      bInput.draftRev++
+      return true
+    },
+    submit() {},
+  }
+  x.r.mount(() => x.c.MicButton({
+    bus: x.c.bus, sessionId: 'B', useSession: f => f({ running: false }),
+    useInput: f => f(bInput), inputActions: bActions,
+  }))
+  await x.r.render()
+  await x.r.flush()
+  x.r.mount(() => x.c.MicButton({
+    bus: x.c.bus, sessionId: 'A', useSession: f => f({ running: false }),
+    useInput: f => f(x.input), inputActions: x.actions,
+  }))
+  await x.r.render()
+  await x.r.flush()
+  assert.equal(x.input.draft, 'before', '切回后只应移除临时尾，保留原草稿')
 })
 
 test('插入成功后用户换成相同数量的其他附件，取消原提交', async t => {

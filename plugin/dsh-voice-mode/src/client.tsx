@@ -17,7 +17,7 @@ import { fixtureRecorder } from './fixture-recorder.ts'
 import { isVersionMismatch, versionMismatchText } from './version-guard.ts'
 import { errorText } from './error-text.ts'
 import { shouldSteerSubmit, trySteerSubmit, type SteerSession } from './steer-submit.ts'
-import { composeDraft, draftRevision, insertFinal, needsInsert, shouldWritePartial, type DraftActions, type InsertedDraft } from './draft-compose.ts'
+import { composeDraft, draftRevision, insertFinal, needsInsert, replaceTail, shouldWritePartial, tailSpanFor, type DraftActions, type InsertedDraft } from './draft-compose.ts'
 import { NEXT_ENTRY_FIELD_SPECS } from './effective-pending.ts'
 import {
   applyTurnEvent,
@@ -68,6 +68,19 @@ const MAX_STASHED_DRAFTS = 16
 type DraftPreview = { draft: string; tail: string }
 type StashedDraft = { text: string; manual: boolean; preview?: DraftPreview }
 const stashedSessionDrafts = new Map<string, StashedDraft>()
+/** 会话切换时被中途留下的临时尾；切回后仅在用户未改写它时安全移除。 */
+const stashedTailCleanups = new Map<string, DraftPreview>()
+function rememberTailCleanup(sessionId: string, preview: DraftPreview | undefined): void {
+  if (!sessionId || !preview?.tail) return
+  stashedTailCleanups.delete(sessionId)
+  stashedTailCleanups.set(sessionId, preview)
+  while (stashedTailCleanups.size > MAX_STASHED_DRAFTS) {
+    const oldest = stashedTailCleanups.keys().next().value
+    if (oldest === undefined) break
+    stashedTailCleanups.delete(oldest)
+  }
+}
+const EMPTY_OCCURRENCES: readonly unknown[] = []
 // 卸载后的旧引擎也可能在同一会话重新挂载后才返回。由当前实例展示并阻止误发。
 const draftListeners = new Set<(sid: string) => void>()
 function stashSessionDraft(sessionId: string, text: string, manual = false, preview?: DraftPreview): void {
@@ -3264,6 +3277,39 @@ export function MicButton({
     return saved.revision !== undefined && saved.revision === draftRevision(actionsRef.current)
       && saved.attachments === attachmentsRef.current
   }
+  /** 移除已写入草稿、但尚未定稿的临时尾。只在能证明它仍位于原处时动手。 */
+  const removeWrittenTail = (written: DraftPreview | undefined): boolean => {
+    if (!written?.tail || editingLocked()) return false
+    const span = tailSpanFor(draftRef.current, written, occurrencesRef.current)
+    if (!span) return false
+    const actions = actionsRef.current
+    if (actions?.captureInsertion && actions.insertText) {
+      // composeDraft 在非空前缀与临时尾之间补了一个空格；撤尾时一并回收，避免留下尾随空格。
+      const start = span.start > 0 && draftRef.current[span.start - 1] === ' ' ? span.start - 1 : span.start
+      if (!replaceTail(actions, { start, end: span.end }, '', attachmentsRef.current)) return false
+      draftRef.current = draftRef.current.slice(0, start) + draftRef.current.slice(span.end)
+      return true
+    }
+    if (protectedInput() || typeof actions?.setDraft !== 'function') return false
+    try {
+      const next = composeDraft(draftRef.current, written.tail, '')
+      actions.setDraft(next)
+      draftRef.current = next
+      return true
+    } catch {
+      return false
+    }
+  }
+  /** 引用/附件在临时转写之后才出现：在原临时尾的位置替换成定稿，不触碰引用芯片。 */
+  const replaceWrittenTail = (written: DraftPreview | undefined, text: string): InsertedDraft | null => {
+    if (!written?.tail || editingLocked()) return null
+    const span = tailSpanFor(draftRef.current, written, occurrencesRef.current)
+    if (!span) return null
+    const out = replaceTail(actionsRef.current, span, text, attachmentsRef.current)
+    if (!out) return null
+    draftRef.current = draftRef.current.slice(0, span.start) + text + draftRef.current.slice(span.end)
+    return out
+  }
 
   /** 提交当前草稿（带 3 次有界重试；提交成功草稿被清、或用户改写则停止重试）。
    *  expectedText：调用方已知的草稿文本。force 路径在 setDraft 后立即调用，draftRef 尚未
@@ -3951,6 +3997,8 @@ export function MicButton({
 
       // 连续几段可能交错返回。直到该批定稿收齐，一直保留首次开口时的附件集合。
       let spokenAttachments: string | undefined
+      // 每个引擎独立记住自己实际写过的草稿。切换会话后组件引用已指向另一份草稿。
+      let preview: DraftPreview | undefined
       engine.onState((s) => {
         if (engineRef.current !== engine) return
         bus.setUi({ state: s })
@@ -3980,14 +4028,20 @@ export function MicButton({
             // 最后一个定稿 settle 时仍会先 restoreState→并再次触发本回调，不丢恢复机会。
             if (engineRef.current?.hasPendingFinals?.()) return
             spokenAttachments = undefined
-            let recovered = draftRef.current
-            if (lastPartialRef.current) {
-              recovered = composeDraft(recovered, lastPartialRef.current, '')
-            }
             if (lastPartialRef.current) {
               // 空定稿/弃段留下的 live partial 尾不算已定稿内容；先清掉再判断快照。
+              const written = preview
+              const recovered = composeDraft(draftRef.current, lastPartialRef.current, '')
               lastPartialRef.current = ''
-              if (protectedInput() || writeFinal('', recovered) === null) {
+              preview = undefined
+              if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null
+              if (protectedInput()) {
+                // 临时文字上屏后又加入引用/芯片：不能用整稿 setDraft 清尾。
+                if (!removeWrittenTail(written)) {
+                  cancelAutoSend()
+                  return
+                }
+              } else if (writeFinal('', recovered) === null) {
                 cancelAutoSend()
                 return
               }
@@ -4023,11 +4077,17 @@ export function MicButton({
         // 会被下次 composeDraft 当已定稿内容拼进新草稿（Ghost 文本）。
         if (key === 'backchannelDropped') {
           if (lastPartialRef.current) {
+            const written = preview
             const composed = composeDraft(draftRef.current, lastPartialRef.current, '')
             lastPartialRef.current = ''
-            if (!shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
+            preview = undefined
+            if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null
+            if (protectedInput()) {
+              removeWrittenTail(written)
+            } else {
               try {
                 actionsRef.current?.setDraft?.(composed)
+                draftRef.current = composed
               } catch {
                 // 写草稿失败不阻断——提示仍走 setNotice
               }
@@ -4046,8 +4106,6 @@ export function MicButton({
         const next = cur.length < WAVE_BARS ? [...cur, l] : [...cur.slice(1), l]
         bus.setUi({ levels: next })
       })
-      // 每个引擎独立记住自己实际写过的草稿。切换会话后组件引用已指向另一份草稿。
-      let preview: DraftPreview | undefined
       let heldDraft: string | InsertedDraft | null = null
       engine.onPartial((text) => {
         // M6：退出后迟到 partial 不写草稿——asr.ts 的 emit 不查 active，退出后
@@ -4096,6 +4154,7 @@ export function MicButton({
           draftRef.current = composed
           lastPartialRef.current = text.trim()
           preview = { draft: composed, tail: lastPartialRef.current }
+          currentPreviewRef.current = { sid, preview }
         } catch {
           // 写草稿失败不阻断——预览仍在状态条
         }
@@ -4112,17 +4171,21 @@ export function MicButton({
           return
         }
         if (onceRef.current) return // 本轮已提交，关麦后的残段不能进入下一稿。
+        const written = preview
         resetIdle()
         submitInFlightRef.current = false // Issue #15 批 3（审查 I-2）：新段=新提交周期
         bus.setUi({ partial: '' }) // 定稿即清实时字幕（防旧 partial 遮蔽思考/朗读状态条）
         if (!trimmed) {
           // onState 的空段清理在下一拍。先撤下本段实际写入的临时稿，绝不剥掉用户的同名尾字。
-          if (preview && meta?.force) {
-            if (!protectedInput() && draftRef.current === preview.draft) {
-              writeFinal('', composeDraft(preview.draft, preview.tail, ''))
+          if (written && meta?.force) {
+            if (protectedInput()) {
+              removeWrittenTail(written)
+            } else if (draftRef.current === written.draft) {
+              writeFinal('', composeDraft(written.draft, written.tail, ''))
             }
             lastPartialRef.current = ''
             preview = undefined
+            if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null
           }
           // 连续按住时前句已写入，末句识别为空。仅恢复这一次明确的松手意图。
           if (meta?.force && heldDraft && !engine.holding && !engine.hasPendingFinals?.()) {
@@ -4148,6 +4211,7 @@ export function MicButton({
         }
         heldDraft = null
         preview = undefined
+        if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null
         // 新定稿取代旧的提交意图。写入失败不能提交之前的草稿。
         cancelAutoSend()
         cancelPendingSubmit()
@@ -4158,7 +4222,18 @@ export function MicButton({
         const changedToRich = lastPartialRef.current !== '' && protectedInput()
         const composed = composeDraft(draftRef.current, lastPartialRef.current, trimmed)
         lastPartialRef.current = ''
-        const nextDraft = attachmentsChanged || changedToRich || stashedSessionDrafts.has(sid) ? null : writeFinal(trimmed, composed)
+        let nextDraft: string | InsertedDraft | null
+        if (attachmentsChanged || stashedSessionDrafts.has(sid)) {
+          // 定稿不能跟着新附件/别的会话暂存稿发走；但已上屏的临时尾仍要撤掉。
+          if (changedToRich) removeWrittenTail(written)
+          nextDraft = null
+        } else if (changedToRich) {
+          // 临时文字之后才加入引用/芯片：把临时尾原位替换为定稿，既保留结构也不留重影。
+          // 无法证明原位置未被改写时不猜，退回找回区；绝不整稿 setDraft。
+          nextDraft = replaceWrittenTail(written, trimmed)
+        } else {
+          nextDraft = writeFinal(trimmed, composed)
+        }
         if (nextDraft === null) {
           retainFinal(sid, trimmed)
           if (!engine.holding && !engine.hasPendingFinals?.() && (holdReleaseExitRef.current || bootNow().mode === 'once')) {
@@ -4247,7 +4322,7 @@ export function MicButton({
             : wake
               ? t('firstUseWake', { wake })
               : cfg.mode === 'once'
-                ? t('firstUseOnce')
+                ? (cfg.autoSend === false ? t('firstUseOnceDraft') : t('firstUseOnce'))
                 : t('firstUseToggle')
         bus.setNotice(guide)
       }
@@ -4262,7 +4337,7 @@ export function MicButton({
           // 引擎就绪前已长按松手：这段话没录上，直接退出（不等兜底）。
           if (holdReleaseExitRef.current) {
             clearHoldExit()
-            void exitModeRef.current('manual')
+            void exitModeRef.current('manual').then(() => bus.setNotice(t('holdNotRecorded')))
           }
         }
       }
@@ -4329,12 +4404,26 @@ export function MicButton({
     // B8：跨会话持久的 MicButton 切换会话时，若旧会话处于语音模式，立即以 prevSid 完整退出
     // （调用 bus.exit(prevSid) 停 host+麦），避免 host 残留旧活跃会话导致切回分裂态。
     if (prevSid && prevSid !== sessionId) {
+      if (currentPreviewRef.current?.sid === prevSid) {
+        rememberTailCleanup(prevSid, currentPreviewRef.current.preview)
+      }
+      currentPreviewRef.current = null
       enterEpochRef.current++
       lastPartialRef.current = ''
       if (localRef.current !== 'off') void exitModeRef.current('manual', prevSid)
     }
     setUnwritten(null)
     if (!sessionId) return
+    const saved = stashedSessionDrafts.get(sessionId)
+    // 切回中途离开的会话：若临时尾仍停留在原位置，安全移除，避免下一段口述把它一起发送。
+    const staleTail = stashedTailCleanups.get(sessionId)
+    if (staleTail) {
+      const fastRestore = saved && !saved.manual && saved.preview &&
+        !protectedInput() && draftRef.current === saved.preview.draft
+      // 已有可自动回填的定稿时交给下面的 writeFinal 原位替换，避免先删尾导致它退化成手动找回。
+      if (!fastRestore) removeWrittenTail(staleTail)
+      stashedTailCleanups.delete(sessionId)
+    }
     const showPending = (sid: string): void => {
       if (sid !== sessionId) return
       const saved = stashedSessionDrafts.get(sid)
@@ -4345,7 +4434,6 @@ export function MicButton({
       correctCycleRef.current++
       setUnwritten({ sid, text: saved.text })
     }
-    const saved = stashedSessionDrafts.get(sessionId)
     if (saved) {
       const preview = saved.preview
       const modified = preview && (protectedInput() || draftRef.current !== preview.draft)
@@ -4793,6 +4881,9 @@ export function MicButton({
   draftRef.current = liveDraft
   // 公开的 InputState 未必包括引用数组。编辑器的复制文本也可能含引用。
   const liveQuoteCount = useInputHook((s: any) => needsInsert(s) ? 1 : 0) ?? 0
+  const liveOccurrences = useInputHook((s: any) => Array.isArray(s?.occurrences) ? s.occurrences : EMPTY_OCCURRENCES) ?? EMPTY_OCCURRENCES
+  const occurrencesRef = useRef<readonly unknown[]>(liveOccurrences)
+  occurrencesRef.current = liveOccurrences
   const attachmentIds = useInputHook((s: any) => JSON.stringify(s?.attachmentIds ?? [])) ?? '[]'
   const attachmentsRef = useRef(attachmentIds)
   attachmentsRef.current = attachmentIds
@@ -4803,6 +4894,8 @@ export function MicButton({
   // Issue #15 批 3：partial 回填的尾记录——定稿时从草稿末尾剥掉它再拼定稿文本
   // （composeDraft 的 tail 参数；防 partial 被 double-append）。
   const lastPartialRef = useRef('')
+  /** 当前引擎最近一次成功写入草稿的临时尾；切会话时据此登记安全清理。 */
+  const currentPreviewRef = useRef<{ sid: string; preview: DraftPreview } | null>(null)
   // Issue #15 批 3（审查 I-2）：提交在途标记——submitDraftNow 后宿主清草稿/re-render
   // 的窗口内，onPartial 不回写草稿（防已提交文本被写回且 steer 守卫跳过清草稿）。
   const submitInFlightRef = useRef(false)
@@ -5277,7 +5370,7 @@ export function MicButton({
                 ? t('titleHoldMac', { release })
                 : t('titleHold', { release })
               : bootNow().mode === 'once'
-                ? t('titleOnce')
+                ? (bootNow().autoSend === false ? t('titleOnceDraft') : t('titleOnce'))
                 : IS_MAC
                   ? t('titleToggleMac')
                   : t('titleToggle')
@@ -5299,6 +5392,14 @@ export function MicButton({
               stashedSessionDrafts.delete(unwritten.sid)
               setUnwritten(null)
             }}>{t('retryDraft')}</button>
+            <button type="button" onClick={() => {
+              const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+              if (!clipboard?.writeText) {
+                bus.setNotice(t('copyDraftFailed'))
+                return
+              }
+              void clipboard.writeText(unwritten.text).catch(() => bus.setNotice(t('copyDraftFailed')))
+            }}>{t('copyDraft')}</button>
             <button type="button" onClick={() => {
               stashedSessionDrafts.delete(unwritten.sid)
               setUnwritten(null)
@@ -5560,7 +5661,7 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
                       ? t('barHoldMac', { release })
                       : t('barHold', { release })
                     : b.ui.mode === 'once'
-                      ? t('barOnce')
+                      ? (b.ui.boot.autoSend === false ? t('barOnceDraft') : t('barOnce'))
                       : t('barListening')
 
   const bars = Array.from({ length: WAVE_BARS }, (_, i) => b.ui.levels[i] ?? 0)

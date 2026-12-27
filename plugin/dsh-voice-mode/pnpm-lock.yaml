@@ -18,8 +18,8 @@ importers:
         specifier: ^3.18.5
         version: 3.20.1
       react:
-        specifier: ^18.2.0
-        version: 18.2.0
+        specifier: ^18.2.0 || ^19.0.0
+        version: 19.3.1
       sherpa-onnx:
         specifier: 2.0.4
         version: 2.0.4
@@ -607,13 +607,6 @@ packages:
     peerDependencies:
       ws: '>=8.23.0'
 
-  js-tokens@3.0.0:
-    resolution: {integrity: sha512-poXEQHPMmTrYZuJgNRll2sbc3kJsSU1m/g1Q93IE6txNj3p6xOOOmdj1G/zCVGawYSPzTkSoWGg1otqbeqKJeg==}
-
-  loose-envify@1.4.0:
-    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
-    hasBin: true
-
   math-intrinsics@1.1.0:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
@@ -653,8 +646,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  react@18.2.0:
-    resolution: {integrity: sha512-/3IjMdb2L9QbBdWiW5e3P2/npwMBaU9mHCSCUzNln0ZCYbcfTsGbTJrU/kGemdH2IWmB2ioZ+zkxtmq6g09fGQ==}
+  react@19.3.1:
+    resolution: {integrity: sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==}
     engines: {node: '>=0.10.0'}
 
   readable-stream@3.6.2:
@@ -1171,12 +1164,6 @@ snapshots:
     dependencies:
       ws: 8.23.1
 
-  js-tokens@3.0.0: {}
-
-  loose-envify@1.4.0:
-    dependencies:
-      js-tokens: 3.0.0
-
   math-intrinsics@1.1.0: {}
 
   mime-db@1.52.0: {}
@@ -1212,9 +1199,7 @@ snapshots:
 
   playwright-core@1.66.1: {}
 
-  react@18.2.0:
-    dependencies:
-      loose-envify: 1.4.0
+  react@19.3.1: {}
 
   readable-stream@3.6.2:
     dependencies:

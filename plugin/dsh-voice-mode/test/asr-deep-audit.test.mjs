@@ -295,7 +295,14 @@ test('B1: 朗读中 hold 超 3MB 按 byteLength 裁剪，重置 host 流并在�
   globalThis.fetch = async (url, init) => {
     const u = new URL(url)
     const bodyLen = init?.body ? init.body.byteLength : 0
-    reqs.push({ final: u.searchParams.get('final'), reset: u.searchParams.get('reset'), offset: Number(u.searchParams.get('offset') ?? 0), bodyLen })
+    reqs.push({
+      final: u.searchParams.get('final'),
+      reset: u.searchParams.get('reset'),
+      scope: u.searchParams.get('scope'),
+      epoch: Number(u.searchParams.get('epoch') ?? 0),
+      offset: Number(u.searchParams.get('offset') ?? 0),
+      bodyLen,
+    })
     return new Response(JSON.stringify({ text: '长按测试' }), { status: 200 })
   }
   const notices = []
@@ -336,6 +343,8 @@ test('B1: 朗读中 hold 超 3MB 按 byteLength 裁剪，重置 host 流并在�
   const resetIdx = reqs.findIndex((r) => r.reset === '1')
   const finalIdx = reqs.findIndex((r) => r.final === '1')
   assert.ok(resetIdx >= 0 && resetIdx < finalIdx, 'reset 必须先于 final 上行（否则 host 用旧 fed 跳过整段头部）')
+  assert.equal(reqs[resetIdx].scope, 'segment', '裁头只能清理当前段；整场 reset 会作废前一句在途定稿')
+  assert.ok(reqs[resetIdx].epoch < finals[0].epoch, '裁头 reset 必须指向被裁掉的旧 epoch')
   assert.ok(notices.includes('holdTrimmedNotice'), '定稿应发出 holdTrimmedNotice')
   assert.deepEqual(transcripts, ['长按测试'])
   await eng.stop()

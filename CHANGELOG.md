@@ -7,16 +7,24 @@
 
 ## [Unreleased]
 
+## [0.7.64] - 2026-12-27
+
 ### 修复
 
-- 带引用或附件的语音定稿按编辑器坐标插入一次。阻止换图、拒写、改稿后的误发，在原会话提供文字找回。感谢 [kevindawn11-hash](https://github.com/kevindawn11-hash) 在 [#95](https://github.com/qishuilalala/dsh-voice-mode/issues/95) 和 [#94](https://github.com/qishuilalala/dsh-voice-mode/pull/94) 提供复现与插入思路。
-- 连续松手、末句为空、短噪声和慢定稿按录音顺序处理。切页被动收尾只进草稿，超时后成功的旧结果可在原会话找回。静音时长按段采样，附和词按本段实际使用的流式模型判定。
-- 跳过一句保留后句，停止本轮朗读后丢弃迟到帧。单次模式等待在途合成和解码。按住说话的中英文提示随自动发送设置切换。
-- 本地朗读状态核对权重摘要，Kokoro 预取和运行时都检查语音表。锁定两套 sherpa 运行库为相同版本。
+- **引用/附件听写（#95/#94）**：带引用、文件引用或附件的语音定稿按编辑器坐标插入一次，保留引用芯片与附件；阻止换图、拒写、改稿后的误发，在原会话提供文字找回。感谢 [kevindawn11-hash](https://github.com/kevindawn11-hash) 在 [#95](https://github.com/qishuilalala/dsh-voice-mode/issues/95) 和 [#94](https://github.com/qishuilalala/dsh-voice-mode/pull/94) 提供复现与插入思路。
+- **临时转写残留**：临时文字上屏后才加入引用/文件引用/附件，或切走再切回同一会话时，仅在能证明临时尾未被改写时原位替换或移除；无法证明时保留找回，不整稿 `setDraft`、不带半句发送。找回区增加复制入口。
+- **识别与发送顺序**：连续松手、末句为空、短噪声和慢定稿按录音顺序处理；切页被动收尾只进草稿，超时后成功的旧结果在原会话找回；静音时长按段采样，附和词按本段实际使用的流式模型判定。跳过一句保留后句，停止本轮朗读后丢弃迟到帧；单次模式等待在途合成和解码。
+- **按住说话**：取消或裁头时按段清理宿主识别流，修复取消后切 English 仍沿用旧中文 recognizer（最长约 90 秒）；引擎尚未就绪就松手时明确提示本次未录到；once 模式关闭自动发送时提示改为保留草稿并退出，与实际行为一致。
+- **本地朗读与模型**：本地朗读状态核对权重摘要；当前锁定的 `sherpa-onnx-node@2.0.4` 已忽略 Kokoro `dataDir` 并改用双语 lexicon，不再要求 `espeak-ng-data` 语音表树，修复离线误报未就绪与预取多下载 355 个文件；两套 sherpa 运行库锁定相同版本。
+- **测试与发布安全**：默认测试清单移除会触发付费云调用的 `l4-real-llm.mjs`（仅通过 `pnpm run verify:l4` 显式执行），运行器校验清单覆盖全部 `test/*.test.mjs`；宿主冒烟先检查运行条件，再在 `dsh.service` 下进入独立 cgroup，避免把缺依赖误报成脚本故障。
+
+### 兼容
+
+- React peer 声明扩展为 `^18.2.0 || ^19.0.0`，匹配 dsh 0.4 使用 React 19 的宿主环境；`engines.dsh` 与已验证兼容矩阵不变。
 
 ### 验证
 
-- CI 增加真实 DSH 输入层测试。安装检查读取实际依赖版本，语音冒烟对缺少必要条件和朗读引擎切换失败返回非零。详见[复核报告](docs/findings/2026-12-27-voice-review.md)。
+- CI 增加真实 DSH 输入层测试，覆盖引用、附件、文件引用、立即提交、改稿取消以及「临时转写后插入引用」场景。安装检查读取实际依赖版本，语音冒烟对缺少必要条件和朗读引擎切换失败返回非零。详见[复核报告](docs/findings/2026-12-27-voice-review.md)。
 
 ## [0.7.63] - 2026-12-27
 
@@ -1091,7 +1099,8 @@ R2 验真轮发现 6 个新 Important（其中 2 个是 R2 修复自身引入的
 - 采集/门控打断引擎（`asr.ts`）的 finalize 幂等性：重复 finalize 不再破坏识别句柄（不变量 I1 起点）。
 - `client.inject` 9 个锚点冻结：宿主注入契约逐字锁定（不变量 I6 起点）。
 
-[Unreleased]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.37...HEAD
+[Unreleased]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.64...HEAD
+[0.7.64]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.63...v0.7.64
 [0.7.37]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.36...v0.7.37
 [0.7.7]: https://github.com/qishuilalala/dsh-voice-mode/releases/tag/v0.7.7
 [0.6.0]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.5.1...v0.6.0

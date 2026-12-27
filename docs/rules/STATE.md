@@ -4,12 +4,12 @@
 
 ## 版本与运行态
 
-- **最新正式版**：`v0.7.63`（2026-12-27；兼容 dsh `0.4.0-alpha.3` 与 `0.4.0-rc.1`，矩阵 12/39/36；发布提交 `5fa6c5b`，tag `v0.7.63` 指向 lib 提交 `4eb1512`；npm `latest=0.7.63`、`gitHead=4eb1512`，GitHub Release 已生成）。
-- **主线未发布**　已修复引用和附件听写、切会话慢定稿、连续松手、停止与跳句、模型就绪误报和缺条件冒烟。真实输入层已加入 CI。验收证据、兼容取舍和未测项见[主线复核](../findings/2026-12-27-voice-review.md)。本轮未重启线上服务。
+- **最新正式版**：`v0.7.64`（2026-12-27；本次发布）。修复引用/附件听写（#95/#94）、临时转写残留、按住说话取消后的语言切换、Kokoro 离线误判、默认测试触发付费云调用与 React 19 peer 声明；兼容矩阵不变（12/39/36）。发布提交、tag、npm `gitHead` 与 GitHub Release 核验结果待发布后回填。
+- **主线状态**　引用和附件听写、切会话慢定稿、连续松手、停止与跳句、模型就绪误报与缺条件冒烟已修；真实输入层已加入 CI。验收证据、兼容取舍和未测项见[主线复核](../findings/2026-12-27-voice-review.md)。本轮未重启线上服务。
 - **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.4.0-rc.1`（矩阵 12/39/36）；细节见 [兼容契约](../compat-contract.md)。构建使用 `vendor` 内锁定的 `@voice-mode/core@0.1.0`；`lib/` 与源码分提交。
 - **线上运行态（发布时记录）**　2026-12-27 09:20:05 重启 dsh.service（旧 PID 2814089，2026-12-24 14:58:06 启动；新 PID 3657672，2026-12-27 09:20:06 启动），加载 v0.7.63（`buildTag=5fa6c5b`），dsh 核心仍 `0.3.0-rc.1`；本地 `plugin/dsh-voice-mode/node_modules` 已按锁文件对齐（`@deepseek-ai/cordis 4.2.1`、`@deepseek-ai/schemastery 3.20.1`、`@types/react 19.3.4`、`playwright-core 1.66.1`、`typescript 7.1.2`）；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `buildTag=5fa6c5b`、`autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`；`/settings` 为 `managedBy=plugin`，用户覆盖（mode=hold、silenceMs=1500、shortcut=Ctrl+Shift+V、ttsEngine=mimo 等）全部保留，新字段 `llmCorrectProvider/Model/ReasoningEffort` 为 `""`；启动日志严重错误计数 0；client bundle rev `80c342792563` 含 `hasPendingFinals`、`ECHO_TAIL_MS=400` 且 `BUILD_TAG=5fa6c5b`；本次重启由独立 transient 单元执行，会话经 `session-auto-resume` 恢复。
 - **开发依赖（2026-12-24）**：PR #91 合并（`@deepseek-ai/cordis 4.2.1`、`@deepseek-ai/schemastery 3.20.1`、`@types/react 19.3.4`、`playwright-core 1.66.1`，`lib` 已重建且本地 node_modules 已按 `pnpm install --frozen-lockfile` 对齐）；PR #92 合并（TypeScript `7.1.2`，6 个 AST 守卫测试改走 `typescript/sync` + `typescript/ast` 兼容包装 `test/ts-ast.mjs`）；两项均已通过 CI/Scan。
-- **回滚锚点**：上一正式版本 `v0.7.62`，当前正式版本 `v0.7.63`。
+- **回滚锚点**：上一正式版本 `v0.7.63`，当前正式版本 `v0.7.64`。
 
 ## 开放风险
 

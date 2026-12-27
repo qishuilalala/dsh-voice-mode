@@ -1,9 +1,25 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { constants } from 'node:os'
 
 const files = readFileSync(new URL('./test-files.txt', import.meta.url), 'utf8').split(/\r?\n/).filter(Boolean)
 if (!files.length) throw new Error('测试清单为空')
+// 清单漏列会让新测试静默不执行，汇总仍然是绿的。默认清单必须覆盖全部 *.test.mjs；
+// 需要真实凭据的集成脚本（如 l4-real-llm.mjs）单独走显式命令，不混入默认套件。
+const onDisk = readdirSync(new URL('../test/', import.meta.url))
+  .filter((name) => name.endsWith('.test.mjs'))
+  .map((name) => `test/${name}`)
+  .sort()
+const listed = files.filter((file) => file.endsWith('.test.mjs')).sort()
+const missing = onDisk.filter((file) => !listed.includes(file))
+const unknown = listed.filter((file) => !onDisk.includes(file))
+if (missing.length || unknown.length) {
+  throw new Error(
+    `test-files.txt 与 test/*.test.mjs 不一致` +
+    (missing.length ? `；漏列：${missing.join(', ')}` : '') +
+    (unknown.length ? `；不存在：${unknown.join(', ')}` : ''),
+  )
+}
 
 /**
  * 顺序执行清单里的测试文件。

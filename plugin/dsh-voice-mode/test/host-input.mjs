@@ -95,6 +95,56 @@ try {
       shell.dispose()
     }
   }
+
+  // 真实输入层复现：临时转写已 setDraft 上屏后，用户才插入引用。临时尾必须原位替换为
+  // 定稿，不能留下半句，也不能整稿 setDraft 洗掉引用芯片。
+  {
+    const sent = []
+    const shell = new SessionInputShell({
+      actx: {},
+      commandAttachments: { serialize: async () => [], release() {} },
+      defaultSink: async (text, ids) => {
+        sent.push({ text, ids })
+        return { kind: 'success' }
+      },
+    })
+    const a = shell.actions
+    a.setDraft('before')
+    const r = micRenderer()
+    const c = await voiceClient({ react: reactStub, 'asr.ts': asrStub })
+    const baseFetch = globalThis.fetch
+    globalThis.fetch = async (url, options) => String(url).endsWith('/config')
+      ? { ok: true, json: async () => ({ mode: 'toggle', autoSend: true, llmCorrect: false }) }
+      : baseFetch(url, options)
+    try {
+      await r.mount(() => c.MicButton({
+        bus: c.bus, sessionId: 'A', inputActions: a,
+        useSession: f => f({ running: false }), useInput: f => f(shell.snapshot),
+      }))
+      r.button().props.onClick({ detail: 1 })
+      await r.flush()
+      const mic = globalThis.__micEngine
+      mic.partialFn('临时')
+      await r.render()
+      assert.equal(shell.snapshot.draft, 'before 临时')
+      assert.equal(a.insertQuote('引用内容'), true)
+      await r.render()
+      assert.equal(shell.snapshot.draft, 'before 临时> 引用内容 ')
+      mic.segmentFn('定稿')
+      await r.render()
+      assert.equal(shell.snapshot.draft, 'before 定稿> 引用内容 ')
+      assert.equal(shell.draftSnapshot.quotes.length, 1)
+      await r.advance(1200)
+      assert.deepEqual(sent, [{ text: 'before 定稿\n\n> 引用内容', ids: [] }])
+      assert.equal(shell.snapshot.draft, '')
+      console.log('✓ DSH', version, 'midquote')
+    } finally {
+      r.close()
+      c.close()
+      delete globalThis.__micEngine
+      shell.dispose()
+    }
+  }
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
