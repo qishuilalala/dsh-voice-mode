@@ -2856,9 +2856,9 @@ export function VoiceSettingsCard({
                   />
                   <span style={{ fontSize: 11.5, lineHeight: '17px', color: t.term }}>
                     {value.mode === 'hold'
-                      ? IS_MAC_UI
-                        ? tr('modeInlineHoldMac')
-                        : tr('modeInlineHold')
+                      ? tr(IS_MAC_UI ? 'modeInlineHoldMac' : 'modeInlineHold', {
+                          release: tr(value.autoSend === false ? 'releaseToDraft' : 'releaseToSend'),
+                        })
                       : value.mode === 'once'
                         ? tr('modeInlineOnce')
                         : IS_MAC_UI
@@ -2919,7 +2919,9 @@ export function VoiceSettingsCard({
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '2px 0 6px' }}>
                   <div style={{ flex: 1, fontSize: 11, lineHeight: '17px', color: 'var(--dsw-alias-label-tertiary)', display: 'flex', flexDirection: 'column', gap: 3 }}>
                     <span>{tr('shortcutNote')}</span>
-                    <span>{IS_MAC_UI ? tr('shortcutBuiltInNoteMac') : tr('shortcutBuiltInNote')}</span>
+                    <span>{tr(IS_MAC_UI ? 'shortcutBuiltInNoteMac' : 'shortcutBuiltInNote', {
+                      release: tr(value.autoSend === false ? 'releaseToDraft' : 'releaseToSend'),
+                    })}</span>
                   </div>
                   <button
                     type="button"

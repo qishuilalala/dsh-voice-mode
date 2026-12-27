@@ -260,3 +260,81 @@ test('单次模式等发送期间关闭自动发送，保留定稿并收麦', as
   assert.deepEqual(x.submitted, [])
   assert.equal(x.mic.active, false)
 })
+
+test('按住说话关掉自动发送，按钮和操作提示跟随实际的松手结果', async t => {
+  const x = await mount(t)
+  await x.configure({ mode: 'hold', autoSend: false })
+  const ctrl = { key: 'Control', code: 'ControlLeft', ctrlKey: true, preventDefault() {} }
+  x.c.key('keydown', ctrl)
+  await x.r.advance(250)
+  await x.r.render()
+  assert.equal(x.mic.holding, true)
+  assert.match(x.r.button().props.title, /draft/i)
+  assert.match(x.r.button().props['aria-label'], /release to keep draft/i)
+  x.c.key('keyup', ctrl)
+  await x.finish('这条我自己发', { force: true })
+  await x.r.advance(1600)
+  assert.deepEqual(x.submitted, [])
+  assert.equal(x.input.draft, '这条我自己发')
+})
+
+for (const edited of [false, true]) {
+  test('连续松手最后一句为空，前一句只在没有改稿时发送 · edited=' + edited, async t => {
+    const x = await mount(t)
+    await x.configure({ mode: 'hold' })
+    x.mic.hasPendingFinals = () => true
+    await x.finish('上一句', { force: true })
+    assert.deepEqual(x.submitted, [])
+    if (edited) { x.input.draft = '改稿'; await x.r.render() }
+    x.mic.hasPendingFinals = () => false
+    await x.finish('', { force: true })
+    assert.deepEqual(x.submitted, edited ? [] : ['上一句'])
+    await x.finish('', { force: true })
+    assert.deepEqual(x.submitted, edited ? [] : ['上一句'])
+  })
+}
+
+test('识别期间换图，旧语音不能带着新图自动发走', async t => {
+  const x = await mount(t, { attachmentIds: ['A'] })
+  x.mic.stateFn('speech')
+  x.mic.partialFn('上一张')
+  x.input.attachmentIds = ['B']
+  await x.r.render()
+  await x.finish('上一张图的问题')
+  await x.r.advance(1600)
+  assert.deepEqual(x.submitted, [])
+  assert.deepEqual(x.input.attachmentIds, ['B'])
+  assert.match(x.r.text(), /上一张图的问题/)
+})
+
+test('两次松手定稿排队，首段拒写也必须收齐后续文字', async t => {
+  const x = await mount(t, { attachmentIds: ['A'] }, { reject: true })
+  await x.configure({ mode: 'hold' })
+  const p = { button: 0, ctrlKey: false, clientY: 0, pointerId: 1, currentTarget: { setPointerCapture() {} } }
+  for (let i = 0; i < 2; i++) {
+    x.r.button().props.onPointerDown(p)
+    await x.r.advance(350)
+    x.r.button().props.onPointerUp(p)
+    await x.r.flush()
+  }
+  x.mic.hasPendingFinals = () => true
+  await x.finish('第一句', { force: true })
+  assert.equal(x.mic.active, true, '后句还在排队，拒写不能停机丢弃')
+  x.mic.hasPendingFinals = () => false
+  await x.finish('第二句', { force: true })
+  assert.match(x.r.text(), /第一句 第二句/)
+  assert.deepEqual(x.submitted, [])
+  assert.equal(x.mic.active, false)
+})
+
+test('单次模式须等所有在途定稿，慢第二句跟首句一起发出', async t => {
+  const x = await mount(t, {}, { config: { mode: 'once' } })
+  x.mic.hasPendingFinals = () => true
+  await x.finish('一')
+  await x.r.advance(1400)
+  assert.deepEqual(x.submitted, [])
+  x.mic.hasPendingFinals = () => false
+  await x.finish('二')
+  await x.r.advance(1300)
+  assert.deepEqual(x.submitted, ['一 二'])
+})

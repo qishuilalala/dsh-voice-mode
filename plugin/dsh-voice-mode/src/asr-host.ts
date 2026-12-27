@@ -153,6 +153,9 @@ export interface AsrRuntimeOptions {
   replaceText?: (text: string, isFinal?: boolean) => string
 }
 
+type Transcript = { text: string; model?: StreamingAsrModel }
+type AsrResult = Transcript & { loading?: boolean; endpoint?: boolean; isSpeech?: boolean }
+
 export interface AsrRuntime {
   /**
    * 处理一段 PCM：final=false 返回 partial；final=true 返回定稿并销毁该段流。
@@ -170,7 +173,7 @@ export interface AsrRuntime {
     epoch?: number,
     /** 批 7N：manual 模式下用户是否按住 mic/Ctrl。auto 模式忽略。 */
     manualPressed?: boolean,
-  ): Promise<{ text: string; loading?: boolean; endpoint?: boolean; isSpeech?: boolean }>
+  ): Promise<AsrResult>
   /** 播放期打断检测通道（vadOnly）：AI 朗读中客户端常规 partial 断流，
    *  此方法只喂独立检测 VAD（不进 ASR 流、不碰端点 VAD），返回帧级 isSpeech。 */
   detect(sessionId: string, samples: Float32Array): Promise<{ isSpeech: boolean }>
@@ -362,13 +365,13 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   const segments = new Map<string, Map<number, Segment>>()
   /** 已定稿文本缓存：sessionId -> epoch -> 文本。finalize 幂等 + 客户端对瞬时失败的
    *  final 重试时返回同文；同时作废「定稿后迟到 partial 重建幽灵段」。 */
-  const finalized = new Map<string, { results: Map<number, string>; updated: number }>()
+  const finalized = new Map<string, { results: Map<number, Transcript>; updated: number }>()
   /** 定稿进行中：sessionId -> epoch -> Promise<text>。并发 final（客户端重试撞上首发
    *  定稿的 senseP 窗口）共享同一结果，防「首发已删段未缓存、重试重建空段」丢句。 */
-  const finalizing = new Map<string, Map<number, Promise<string>>>()
-  const cacheFinal = (sessionId: string, epoch: number, text: string): void => {
-    const fm = finalized.get(sessionId)?.results ?? new Map<number, string>()
-    fm.set(epoch, text)
+  const finalizing = new Map<string, Map<number, Promise<Transcript>>>()
+  const cacheFinal = (sessionId: string, epoch: number, result: Transcript): void => {
+    const fm = finalized.get(sessionId)?.results ?? new Map<number, Transcript>()
+    fm.set(epoch, result)
     finalized.set(sessionId, { results: fm, updated: Date.now() })
     if (fm.size > 32) {
       const busy = finalizing.get(sessionId)
@@ -737,7 +740,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     offset = 0,
     epoch = 0,
     manualPressed = false,
-  ): Promise<{ text: string; loading?: boolean; endpoint?: boolean; isSpeech?: boolean }> => {
+  ): Promise<AsrResult> => {
     // 批 7N（ADR-0006）：manual 模式下用户必须按住 mic/Ctrl 才允许 feed 入流。
     // 外放回声不会触发 VAD 自动打断，但常规 ASR 仍会拾取回声入段——所以 manual 模式
     // 默认拒绝未按住帧（防御性服务端守卫；客户端 asr.ts:handleAudio 已先做同样守卫）。
@@ -767,10 +770,10 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       // 幂等守卫：该 epoch 已定稿（客户端对瞬时失败的 final 重试 / 定稿后迟到 partial）→
       // 返回缓存文本、不重建流。
       const cached = finalized.get(sessionId)?.results.get(epoch)
-      if (cached !== undefined) return { text: cached }
+      if (cached !== undefined) return cached
       // 并发 final 守卫前置：同 epoch 已在定稿时立刻复用（避免再重建段或重复解码）。
       const existingInflight = finalizing.get(sessionId)?.get(epoch)
-      if (final && existingInflight) return { text: await existingInflight }
+      if (final && existingInflight) return await existingInflight
       let sessSegs = segments.get(sessionId)
       if (!sessSegs) {
         sessSegs = new Map<number, Segment>()
@@ -856,12 +859,12 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
           }
         }
       }
-      if (!final) return { text, endpoint, isSpeech }
+      if (!final) return { text, model: seg.model, endpoint, isSpeech }
       if (seg.freed || recognizerDisposed) return { text: '' }
       // 并发 final 守卫：同 epoch 已在定稿 → 等待并复用其结果。
       const inflightMap = finalizing.get(sessionId)
       const inflightP = inflightMap?.get(epoch)
-      if (inflightP) return { text: await inflightP }
+      if (inflightP) return await inflightP
       // 同步摘除本段（先于 free）：否则 senseP 窗口内 reset()/dispose() 会遍历 segments
       // 对已 free 的 stream/vad 二次释放（WASM double-free Blocker）。
       sessSegs.delete(epoch)
@@ -910,7 +913,8 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         const sense = await senseP
         // 空串掩蔽修复：SenseVoice 返回空/空白视同未产出，回退 zipformer 定稿。
         return (sense && sense.trim() ? sense : settled) || ''
-      })().then((finalText) => {
+      })().then((text): Transcript => {
+        const finalText = { text, model: seg.model }
         if ((resetGen.get(sessionId) ?? 0) !== myGen) return finalText
         cacheFinal(sessionId, epoch, finalText)
         const ff = finalizing.get(sessionId)
@@ -919,18 +923,18 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         return finalText
       }).catch((e) => {
         // I7 修复：与 .then 同口径校验代际——旧定稿在 reset+新会话 epoch=0 后抛错不得删新登记。
-        if ((resetGen.get(sessionId) ?? 0) !== myGen) return ''
+        if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: '' }
         const ff = finalizing.get(sessionId)
         ff?.delete(epoch)
         if (ff && ff.size === 0) finalizing.delete(sessionId)
         console.warn('[dsh-voice-mode] finalize failed: ' + redactSecrets(e))
-        return ''
+        return { text: '' }
       })
       if (!inflightMap) {
-        finalizing.set(sessionId, new Map<number, Promise<string>>())
+        finalizing.set(sessionId, new Map<number, Promise<Transcript>>())
       }
       finalizing.get(sessionId)!.set(epoch, finalizeP)
-      return { text: await finalizeP }
+      return await finalizeP
     })
     } finally {
       releaseRecognizer()
@@ -1004,7 +1008,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         if (seg) freeSegment(seg)
         sessSegs?.delete(epoch)
         if (sessSegs?.size === 0) segments.delete(sessionId)
-        cacheFinal(sessionId, epoch, '')
+        cacheFinal(sessionId, epoch, { text: '' })
         return
       }
       // 清该会话全部世代的段（嵌套 Map 按 sessionId 整组回收）。
@@ -1160,7 +1164,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         asr: {
           repo: spec.repo,
           lang,
-          ready: asrFiles.every((f) => f.exists),
+          ready: asrFiles.every((f) => f.exists && f.size > 0),
           files: asrFiles,
           failLatchMs: Math.max(0, (failUntil.get(lang) ?? 0) - Date.now()),
         },
@@ -1321,6 +1325,7 @@ export function handleAsrRequest(
         // P2-1：透传 Silero VAD 端点提示（客户端收到即定稿）。
         // 打断根治阶段一：透传 VAD 帧级 isSpeech（undefined 不序列化，兼容旧客户端与无 VAD 信息路径）。
         const body: Record<string, unknown> = { text: out.text }
+        if (out.model) body.model = out.model
         if (out.endpoint) body.endpoint = true
         if (out.isSpeech !== undefined) body.isSpeech = out.isSpeech
         respondJson(res, 200, body)

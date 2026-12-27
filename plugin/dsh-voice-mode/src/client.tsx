@@ -65,11 +65,12 @@ let isSpeechFalseRun = 0
 let lastReenterAt = 0
 /** 跨会话切换收口时暂存的定稿草稿（防旧会话 A 的迟到定稿写进新会话 B 的输入框；切回 A 时回填）。 */
 const MAX_STASHED_DRAFTS = 16
-type StashedDraft = { text: string; manual: boolean }
+type DraftPreview = { draft: string; tail: string }
+type StashedDraft = { text: string; manual: boolean; preview?: DraftPreview }
 const stashedSessionDrafts = new Map<string, StashedDraft>()
 // 卸载后的旧引擎也可能在同一会话重新挂载后才返回。由当前实例展示并阻止误发。
 const draftListeners = new Set<(sid: string) => void>()
-function stashSessionDraft(sessionId: string, text: string, manual = false): void {
+function stashSessionDraft(sessionId: string, text: string, manual = false, preview?: DraftPreview): void {
   const clean = text.trim()
   if (!sessionId || !clean) return
   const prev = stashedSessionDrafts.get(sessionId)
@@ -77,6 +78,7 @@ function stashSessionDraft(sessionId: string, text: string, manual = false): voi
   stashedSessionDrafts.set(sessionId, {
     text: composeDraft(prev?.text ?? '', '', clean),
     manual: manual || !!prev?.manual,
+    preview: prev?.preview ?? preview,
   })
   while (stashedSessionDrafts.size > MAX_STASHED_DRAFTS) {
     const oldest = stashedSessionDrafts.keys().next().value
@@ -3411,6 +3413,11 @@ export function MicButton({
       autoSendTimerRef.current = null
       autoSendPendingRef.current = null
       const eng = engineRef.current
+      if (eng?.hasPendingFinals?.()) {
+        // 有新段在等识别结果，非空定稿会重排计时，空定稿由 onState 恢复。
+        autoSendPendingRef.current = snapshot
+        return
+      }
       // #93 底噪能维持 speech。新开口由 onState/onPartial 取消计时。
       if (eng && eng.holding) return
       // 到点前 AI 已开播 / 自动发送被关 → 不发（文字已留在草稿）。
@@ -3934,7 +3941,7 @@ export function MicButton({
         interruptLevel,
       })
       // P1-5 延迟埋点链：ASR 侧三枚时间戳（说完/端点/定稿上传）入链。
-      engine.onTelemetry((e) => bus.stampTelemetry(e.stage, e.at))
+      engine.onTelemetry((e) => { if (engineRef.current === engine) bus.stampTelemetry(e.stage, e.at) })
       // P1-2：播放引擎 AudioContext 需手势栈预热（decode/start 才不会被静音）。
       bus.warmAudio()
       // 工具提示音上下文预热：进入语音模式处于用户手势栈（点麦克风），
@@ -3946,9 +3953,15 @@ export function MicButton({
         // 预热失败不阻塞（toolBeep 首次播放时仍会尝试）
       }
 
+      // 连续几段可能交错返回。直到该批定稿收齐，一直保留首次开口时的附件集合。
+      let spokenAttachments: string | undefined
       engine.onState((s) => {
+        if (engineRef.current !== engine) return
         bus.setUi({ state: s })
-        if (s === 'speech') cancelAutoSend({ keepPending: true }) // 再开口：取消延迟发送，继续累积
+        if (s === 'speech') {
+          spokenAttachments ??= attachmentsRef.current
+          cancelAutoSend({ keepPending: true })
+        }
         if (s === 'listening' || s === 'wake') {
           // Issue #93：空定稿/短噪声弃段结束（或带 pending 的新段结束）时做两件事：
           // 1) 剥掉该段残留的 live partial 尾（ghost 文本；onSegment 未调用时无人清理）；
@@ -3970,6 +3983,7 @@ export function MicButton({
             // 先于 settle 发 listening，但此刻并非空定稿/弃段；必须等 pendingFinals 清空。
             // 最后一个定稿 settle 时仍会先 restoreState→并再次触发本回调，不丢恢复机会。
             if (engineRef.current?.hasPendingFinals?.()) return
+            spokenAttachments = undefined
             let recovered = draftRef.current
             if (lastPartialRef.current) {
               recovered = composeDraft(recovered, lastPartialRef.current, '')
@@ -4001,6 +4015,7 @@ export function MicButton({
         }
       })
       engine.onError((key) => {
+        if (engineRef.current !== engine) return
         bus.setUi({ error: t(key as 'recognitionFail') })
       })
       engine.onNotice((key) => {
@@ -4029,17 +4044,22 @@ export function MicButton({
         bus.setNotice(t(key as 'partialFail'))
       })
       engine.onLevel((l) => {
+        if (engineRef.current !== engine) return
         // 波形：14 根滚动条
         const cur = bus.ui.levels
         const next = cur.length < WAVE_BARS ? [...cur, l] : [...cur.slice(1), l]
         bus.setUi({ levels: next })
       })
+      // 每个引擎独立记住自己实际写过的草稿。切换会话后组件引用已指向另一份草稿。
+      let preview: DraftPreview | undefined
+      let heldDraft: string | InsertedDraft | null = null
       engine.onPartial((text) => {
         // M6：退出后迟到 partial 不写草稿——asr.ts 的 emit 不查 active，退出后
         // engineRef.current 已置 null；迟到回调若继续写，会把旧会话的半句写进
         // 新会话草稿（退出后 state 为空串，wake 门恒真 + 无实例比对时必发生）。
         // 比对进入时捕获的引擎实例（本闭包的创建者），过期即整条忽略。
         if (engineRef.current !== engine || onceRef.current) return
+        spokenAttachments ??= attachmentsRef.current
         bus.setUi({ partial: text })
         // 空 partial（刚起口未解出字）不剥 live 尾（批 3 复审 OQ-2：剥了下一拍
         // 又补回，输入框可见闪烁；host partial 为段内累计，空即当前段尚无文本）。
@@ -4079,6 +4099,7 @@ export function MicButton({
           partialActions.setDraft(composed)
           draftRef.current = composed
           lastPartialRef.current = text.trim()
+          preview = { draft: composed, tail: lastPartialRef.current }
         } catch {
           // 写草稿失败不阻断——预览仍在状态条
         }
@@ -4088,22 +4109,34 @@ export function MicButton({
         // 先判归属，旧引擎不能重置新会话的字幕、计时器或发送状态。
         if (!mountedRef.current || sidRef.current !== sid || engineRef.current !== engine) {
           if (trimmed && meta?.flushed) {
-            stashSessionDraft(sid, trimmed)
+            stashSessionDraft(sid, trimmed, false, preview)
+            preview = undefined
             bus.setNotice(t('sessionSwitchFlushedNotice'))
           }
           return
         }
-        // 定稿进草稿（可编辑 Q13）。发送语义：累积模式——连续多段拼成一条消息，
-        // 静音到「发送阈值」（断句后额外等固定 AUTO_SEND_EXTRA_MS=1200ms，批 5 与 silenceMs 解耦）或按住 Ctrl / hold 松手才发，
-        // 不再每段定稿立即发送（长句碎片化/丢字的根因）。
-        // once 等待中关麦后迟到的定稿：这句话已经发出去了，之后的残段不再写草稿/发送。
-        if (onceRef.current) return
+        preview = undefined
+        if (onceRef.current) return // 本轮已提交，关麦后的残段不能进入下一稿。
         resetIdle()
         submitInFlightRef.current = false // Issue #15 批 3（审查 I-2）：新段=新提交周期
         bus.setUi({ partial: '' }) // 定稿即清实时字幕（防旧 partial 遮蔽思考/朗读状态条）
         // I17：空定稿不得进入 beginOnceWait（不会提交新回合，否则干等 30s noStart 兜底）；
         // hold 松手产生的空定稿直接清标记并短延迟退出。
         if (!trimmed) {
+          // 连续按住时前句已写入，末句识别为空。仅恢复这一次明确的松手意图。
+          if (meta?.force && heldDraft && !engine.holding && !engine.hasPendingFinals?.()) {
+            const saved = heldDraft
+            heldDraft = null
+            if (!document.hidden && bootNow().mode === 'hold' && bootNow().autoSend !== false &&
+                !stashedSessionDrafts.has(sid) && stillCurrent(saved)) {
+              if (holdReleaseExitRef.current) {
+                clearHoldExit()
+                beginOnceWait()
+              }
+              submitDraftNow(saved)
+              return
+            }
+          }
           if (holdReleaseExitRef.current && meta?.force) {
             clearHoldExit()
             setTimeout(() => {
@@ -4112,23 +4145,31 @@ export function MicButton({
           }
           return
         }
+        heldDraft = null
         // 新定稿取代旧的提交意图。写入失败不能提交之前的草稿。
         cancelAutoSend()
         cancelPendingSubmit()
         correctCycleRef.current++
         // 临时文本上屏后才插入芯片，原来的文本偏移已不再可用。不要连临时稿一起发出。
+        const attachmentsChanged = spokenAttachments !== undefined && spokenAttachments !== attachmentsRef.current
+        if (!engine.holding && !engine.hasPendingFinals?.()) spokenAttachments = undefined
         const changedToRich = lastPartialRef.current !== '' && protectedInput()
         const composed = composeDraft(draftRef.current, lastPartialRef.current, trimmed)
         lastPartialRef.current = ''
-        const nextDraft = changedToRich || stashedSessionDrafts.has(sid) ? null : writeFinal(trimmed, composed)
+        const nextDraft = attachmentsChanged || changedToRich || stashedSessionDrafts.has(sid) ? null : writeFinal(trimmed, composed)
         if (nextDraft === null) {
           retainFinal(sid, trimmed)
-          if (holdReleaseExitRef.current || bootNow().mode === 'once') void exitModeRef.current('manual')
+          if (!engine.holding && !engine.hasPendingFinals?.() && (holdReleaseExitRef.current || bootNow().mode === 'once')) {
+            void exitModeRef.current('manual')
+          }
           return
         }
         // 连续按压时，前一次松手的慢定稿可能和后一句在同一拍返回。
         // 先保序写入，等最后一次松手定稿再关麦提交。
-        if (meta?.force && bootNow().mode === 'hold' && (engine.holding || engine.hasPendingFinals?.())) return
+        if (meta?.force && bootNow().mode === 'hold' && (engine.holding || engine.hasPendingFinals?.())) {
+          if (bootNow().autoSend !== false) heldDraft = nextDraft
+          return
+        }
         if (holdReleaseExitRef.current && meta?.force) {
           // hold 松手那一段（force；按住途中的 30s 滚段不算）：会发送 → 进 once 等待，回复结束再退
           // （不朗读也一样——立刻退会取消纠错 RTT 内的在途提交）；不发送（自动发送关）→ 没有回复可等，直接退。
@@ -4147,7 +4188,7 @@ export function MicButton({
           bus.setNotice(t('tabSwitchFlushedNotice'))
           return
         }
-        // 强制发送（按住 Ctrl / hold 松手）恒立即提交，绕过播放门与 autoSend 开关。
+        // 持续聆听下 Ctrl 松手是明确发送意图。按住说话模式仍尊重自动发送设置。
         if (meta?.force) {
           cancelAutoSend()
           // 按住说话 + 关闭自动发送：松手只定稿，不发送。
@@ -4198,9 +4239,9 @@ export function MicButton({
         const wake = cfg.wakeWord.trim()
         const guide =
           cfg.mode === 'hold'
-            ? IS_MAC
-              ? t('firstUseHoldMac')
-              : t('firstUseHold')
+            ? t(IS_MAC ? 'firstUseHoldMac' : 'firstUseHold', {
+                release: t(cfg.autoSend === false ? 'releaseToDraft' : 'releaseToSend'),
+              })
             : wake
               ? t('firstUseWake', { wake })
               : cfg.mode === 'once'
@@ -4304,7 +4345,9 @@ export function MicButton({
     }
     const saved = stashedSessionDrafts.get(sessionId)
     if (saved) {
-      if (saved.manual || writeFinal(saved.text, composeDraft(draftRef.current, '', saved.text)) === null) {
+      const preview = saved.preview
+      const modified = preview && (protectedInput() || draftRef.current !== preview.draft)
+      if (saved.manual || modified || writeFinal(saved.text, composeDraft(draftRef.current, preview?.tail ?? '', saved.text)) === null) {
         showPending(sessionId)
       } else stashedSessionDrafts.delete(sessionId)
     }
@@ -4739,6 +4782,7 @@ export function MicButton({
   const on = local === 'on'
   const busy = bus.ui.state === 'transcribing' || bus.ui.state === 'loading-model'
   const holdMode = bootNow().mode === 'hold'
+  const release = t(bootNow().autoSend === false ? 'releaseToDraft' : 'releaseToSend')
   // 当前草稿：官方 InputActions 无 getDraft（仅 setDraft/submit），草稿与机器
   // phase 的事实源为 useInput 标准 prop；值变化即重渲染，draftRef/phaseRef 在
   // 事件回调里读最新值（phase 用于提交重试门控：避免把「提交在途」当失败重发）。
@@ -4795,7 +4839,7 @@ export function MicButton({
         : t('recognizing')
       : holdMode
         ? holding
-          ? t('releaseToSend')
+          ? release
           : t('holdToTalk')
         : bus.ui.state === 'wake'
           ? t('sayWake').replace('{wake}', bus.ui.wakeWord || t('wakeWord'))
@@ -5228,15 +5272,15 @@ export function MicButton({
         ? `${
             holdMode
               ? IS_MAC
-                ? t('titleHoldMac')
-                : t('titleHold')
+                ? t('titleHoldMac', { release })
+                : t('titleHold', { release })
               : bootNow().mode === 'once'
                 ? t('titleOnce')
                 : IS_MAC
                   ? t('titleToggleMac')
                   : t('titleToggle')
           }${shortcutDisp ? t('titleShortcutSuffix', { keys: shortcutDisp }) : ''}`
-        : `${holdMode ? t('titleEnterHold') : t('titleEnter')}${shortcutSuffix}`
+        : `${holdMode ? t('titleEnterHold', { release }) : t('titleEnter')}${shortcutSuffix}`
 
   return (
     <>
@@ -5485,6 +5529,7 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
   if (!isActive || b.ui.boot?.showStatusBar === false) return <></>
 
   const manualBargeIn = b.ui.boot?.bargeInMode === 'manual' || b.ui.bargeInDetectFallback === true
+  const release = t(b.ui.mode === 'hold' && b.ui.boot?.autoSend === false ? 'releaseToDraft' : 'releaseToSend')
   const stateText =
     b.ui.state === 'loading-model'
       ? t('loadingModel')
@@ -5493,7 +5538,7 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
           ? t('recognizingSec').replace('{sec}', String(transcribingSec))
           : t('recognizing')
         : b.ui.holding
-          ? t('barHolding')
+          ? t('barHolding', { release })
           : b.ui.state === 'wake'
             ? t('sayWake').replace('{wake}', b.ui.wakeWord || t('wakeWord'))
             : b.ui.state === 'speech'
@@ -5510,8 +5555,8 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
                   ? b.ui.ttsNotice || t('thinking')
                   : b.ui.mode === 'hold'
                     ? IS_MAC
-                      ? t('barHoldMac')
-                      : t('barHold')
+                      ? t('barHoldMac', { release })
+                      : t('barHold', { release })
                     : b.ui.mode === 'once'
                       ? t('barOnce')
                       : t('barListening')

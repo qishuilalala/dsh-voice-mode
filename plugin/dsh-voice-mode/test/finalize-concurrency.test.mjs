@@ -385,7 +385,8 @@ await t('A 在途被 discardSegment 弃段（落 null）→ 随后 B 定稿：�
   FINAL_DELAYS.push(600) // A 的定稿响应延迟（让 A 在途，其序号稍后落 null）
   await say(AMP_A, 800)
   await say(SIL_AMP, 2000) // → A 定稿在途（序号 1）
-  await h.engine.discardSegment() // 弃段：A 的序号落 null（不 emit，但**必须**推进保序游标）
+  await h.engine.discardSegment()
+  assert.equal(h.engine.hasPendingFinals(), false, '旧段明确作废后不得占用新段的保序游标')
   await say(SIL_AMP, 400) // 弃段后静默一小段：prePad 复位为静音 → B 段与用例①同样的块对齐
   // （否则假 host 的「块均值」会在语音→静音过渡块产出伪影「甲」，与本例无关）
   await say(AMP_B, 800) // B（频段乙）

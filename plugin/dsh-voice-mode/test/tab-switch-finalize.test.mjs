@@ -72,7 +72,7 @@ test('1. AsrEngine.flushAndStop：同步关停麦克风音轨，并将未满静�
     if (u.includes('/asr') && u.includes('final=1')) {
       const call = ++finalCalls
       if (finalGate) await finalGate.promise
-      return new Response(JSON.stringify({ text: `定稿#${call}` }), { status: 200 })
+      return new Response(JSON.stringify({ text: call === 6 ? '' : `定稿#${call}` }), { status: 200 })
     }
     return new Response(JSON.stringify({ text: '', isSpeech: true }), { status: 200 })
   }
@@ -161,6 +161,19 @@ test('1. AsrEngine.flushAndStop：同步关停麦克风音轨，并将未满静�
     assert.deepEqual(saved, ['定稿#4'])
     assert.equal(segs.length, 3, '超时后的旧句只交还暂存，不能进入当前录音')
     await eng.stop()
+    await holdEng.start()
+    holdEng.beginHeld()
+    for (let i = 0; i < 6; i++) workletPort.onmessage({ data: frame })
+    holdEng.endHeld(false)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(holdSegs.at(-1), { text: '', meta: { force: true } }, '松手空定稿也是本次录音的结束信号')
+    const count = holdSegs.length
+    holdEng.beginHeld()
+    for (let i = 0; i < 6; i++) workletPort.onmessage({ data: frame })
+    holdEng.endHeld(true)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(holdSegs.length, count, '明确取消没有发送意图')
+    await holdEng.stop()
   } finally {
     globalThis.URL.createObjectURL = origBlob
     globalThis.AudioContext = saved.AudioContext
@@ -283,6 +296,10 @@ test('2. MicButton 切标签页与跨会话（A→B→A）：切页定稿只进�
     assert.equal(micA.active, true, '切回标签页后应恢复麦克风采集')
 
     // 2) 跨会话切换 A → B：A 正在说第二句，切到 B 时不得污染 B 草稿，切回 A 时自动补进 A 草稿
+    micA.state = 'speech'
+    micA.partialFn('再对比')
+    await r.render()
+    assert.equal(drafts.A, '先查一下这个接口文档 再对比')
     let saveLate
     const flush = micA.flushAndStop.bind(micA)
     micA.flushAndStop = (ms, save) => { saveLate = save; return flush(ms) }
@@ -298,6 +315,7 @@ test('2. MicButton 切标签页与跨会话（A→B→A）：切页定稿只进�
     await r.flush()
     assert.ok(drafts.A.includes('再对比方案二'), `切回会话 A 时暂存语音应自动回填草稿（实际：${drafts.A}）`)
 
+    assert.equal(drafts.A, '先查一下这个接口文档 再对比方案二', '切回后替换原临时尾，不能重复输入')
     // 3) 超过收口预算才回来的结果只可在原会话内人工处理。已打的字不能动。
     sid = 'B'
     drafts.B = '会话 B 独立输入'

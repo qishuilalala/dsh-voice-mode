@@ -397,7 +397,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
 
   const emit = (listeners: Set<(t: string, meta?: SegmentMeta) => void>, text: string, meta?: SegmentMeta): void => {
     const t = text.trim()
-    if (!t) return
+    if (!t && !meta?.force) return
     for (const fn of listeners) {
       try {
         fn(t, meta)
@@ -425,10 +425,15 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
 
   /** 落定一个定稿序号：有文本入缓冲待按序发；null = 不发（仅推进保序游标）。 */
   const settleFinal = (seq: number, item: Final): void => {
-    pendingFinals.set(seq, item)
     const late = lateFinals.get(seq)
+    if (!late && seq < nextEmitSeq) return // 主动作废的旧段，游标已跨过
+    pendingFinals.set(seq, item)
     if (late) late.drain()
     else flushOrderedFinals()
+    wakeDrainWaiters()
+  }
+  const forgetFinals = (): void => {
+    while (nextEmitSeq <= finalizeSeq) pendingFinals.delete(nextEmitSeq++)
     wakeDrainWaiters()
   }
   const detachFinals = (last: number, save?: (text: string) => void): void => {
@@ -439,7 +444,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
         const item = pendingFinals.get(cursor)
         pendingFinals.delete(cursor)
         lateFinals.delete(cursor++)
-        if (item?.discardGen === generation) save?.(item.text)
+        if (item?.discardGen === generation && item.text) save?.(item.text)
       }
     }
     const batch = { generation, drain }
@@ -606,8 +611,10 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
         if (res.status !== 202 && ++partialFailStreak >= 3) emit(noticeListeners, 'partialFail')
         return
       }
-      const out = (await res.json()) as { text?: string; endpoint?: boolean; isSpeech?: boolean }
+      const out = (await res.json()) as { text?: string; model?: 'zh' | 'en'; endpoint?: boolean; isSpeech?: boolean }
       if (epoch !== segmentEpoch || !active) return
+      // 下载或切换期间宿主可能仍使用旧模型，旧宿主未返回 model 时沿用段首设置。
+      if (out.model) segmentEnglish = out.model === 'en'
       // 唤醒词门：wake 待机态下 partial 只用于匹配，命中 → 转入聆听（**不丢段**）。
       if (state === 'wake' && wakeEnabled) {
         uploadedSamples = Math.max(uploadedSamples, from + samples.length)
@@ -880,7 +887,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
     const wasYielded = yieldedSegment
     yieldedSegment = false
     // 等待宿主定稿期间可能切换语言，保留本段附和词判定范围。
-    const english = segmentEnglish
+    const requestedEnglish = segmentEnglish
     // B1 修复：hold 段因 3MB 上限裁过头时，在定稿入口消费标记并给出 5s 瞬态提示（原错贴在 403 分支）。
     const wasHoldTrimmed = holdTrimmed
     holdTrimmed = false
@@ -1041,15 +1048,16 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
           continue
         }
         // 容错：网关/宿主偶发 5xx 或响应非 JSON 时，不打断状态机也不误报——重试。
-        let out: { text?: string }
+        let out: { text?: string; model?: 'zh' | 'en' }
         try {
-          out = (await res.json()) as { text?: string }
+          out = await res.json()
         } catch {
           if (attempt === MAX_FINAL_ATTEMPTS - 1) console.warn('[dsh-voice-mode] finalize response is not JSON (retries exhausted)')
           continue
         }
         const rawText = out.text ?? ''
         const finalText = consumedWake ? stripWakePrefix(rawText, wakeWord) : rawText
+        const english = out.model ? out.model === 'en' : requestedEnglish
         const backchannel = (wasSalvaged || wasYielded) && matchBackchannel(finalText, english)
         if (!canSettle()) {
           settle(canRead(res) && finalText && !backchannel ? { text: finalText } : null)
@@ -1089,8 +1097,8 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
           if (wasHoldTrimmed) emit(noticeListeners, 'holdTrimmedNotice')
           settle({ text: finalText, meta })
         } else {
-          // 空文本：不得 emit，但必须落定该序号——否则保序游标被卡，后续定稿永不发射。
-          settle(null)
+          // 按住说话的松手也有序落定，末句为空时通知客户端收尾。取消、失败和被动收口没有提交意图。
+          settle(meta.force && config.mode === 'hold' && !draining ? { text: '', meta } : null)
           if (consumedWake && active && !speechActive && !holdActive) {
             // D5：本段只说了唤醒词（剥完为空）→ **不关命令窗口**，保持聆听等用户补命令。
             // 「唤醒词…停顿（> silenceMs）…命令」是高频交互；若回待机态，后面的命令会被当
@@ -1622,6 +1630,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
     inFlush = true
     segmentEpoch++ // 迟到的请求结果全部作废
     discardGen++ // 弃段令牌推进：作废在途定稿（会话结束不得 emit）
+    forgetFinals()
     forcePending = false
     holdActive = false
     holdTrimmed = false
@@ -1752,6 +1761,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       const myStartSeq = startSeq
       segmentEpoch++
       discardGen++ // 弃段令牌推进：作废在途定稿（新会话不得 emit 上一会话的文本）
+      forgetFinals()
       // Issue #15 批 7（审查 M3）：新一次启动重置连败计数（上一会话的失败不计入本次）。
       partialFailStreak = 0
       detectFailStreak = 0
@@ -1939,6 +1949,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       segmentEpoch++
       const myEpoch = segmentEpoch
       discardGen++ // 弃段令牌推进：作废在途定稿（打断弃段不得 emit）
+      forgetFinals()
       holdTrimmed = false
       // Issue #15 批 7（审查 M3）：段边界重置连败计数（同 clearWakeSegment 口径）。
       partialFailStreak = 0

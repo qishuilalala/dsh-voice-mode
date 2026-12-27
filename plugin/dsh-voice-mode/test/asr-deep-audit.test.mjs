@@ -99,7 +99,7 @@ const audio = async (ms, amp = 0.2) => {
   await flush()
 }
 
-for (const [path, lang, partial, final, drop] of [
+for (const [path, lang, partial, final, drop, actualModel] of [
   ['yield', 'en', 'Okay', 'Okay.', true],
   ['yield', 'en', 'Right', 'Right!', true],
   ['salvage', 'en', '', 'Okay.', true],
@@ -109,8 +109,10 @@ for (const [path, lang, partial, final, drop] of [
   ['salvage', 'zh', '', '嗯。', true],
   ['yield', 'en', 'Okay', 'Okay, keep going.', false],
   ['normal', 'en', 'Right', 'Right!', false],
+  ['yield', 'zh', 'Okay', 'Okay.', true, 'en'],
+  ['salvage', 'en', '', '嗯。', true, 'zh'],
 ]) {
-  test(`附和词定稿 ${path}/${lang} ${final} → ${drop ? '忽略' : '保留'}`, async () => {
+  test(`附和词定稿 ${path}/${lang}/${actualModel ?? 'fallback'} ${final} → ${drop ? '忽略' : '保留'}`, async () => {
     let model = lang
     let playing = path === 'salvage'
     let yields = 0
@@ -121,10 +123,10 @@ for (const [path, lang, partial, final, drop] of [
       if (p.get('final') === '1') {
         finals++
         model = lang === 'en' ? 'zh' : 'en' // 等待定稿时修改设置不能改变本句语义
-        return Response.json({ text: final })
+        return Response.json({ text: final, model: actualModel })
       }
       if (path === 'yield') playing = true // partial 回来前刚好开始朗读
-      return Response.json({ text: partial })
+      return Response.json({ text: partial, model: actualModel })
     }
     const eng = createAsrEngine({
       basePath: '/voice-mode', silenceMs: 1500, isPlaying: () => playing,

@@ -232,7 +232,9 @@ await t('新模型就绪失败时保留旧 recognizer（不先 free，继续用�
   await feed(rt, 's', false, 0)
   lang = 'en'
   globalThis.__failRepo = EN_MODEL_REPO
-  await feed(rt, 's', false, 1)
+  assert.equal((await feed(rt, 's', false, 1)).model, 'zh', '下载未完成时必须报告实际模型')
+  assert.equal((await feed(rt, 's', true, 1)).model, 'zh')
+  assert.equal((await feed(rt, 's', true, 1)).model, 'zh', '重试必须保留原段语言')
   assert.equal(globalThis.__recs.length, 1, '新模型下载失败不得重建 recognizer')
   assert.equal(globalThis.__recs[0].rec.freeCalls, 0, '旧 recognizer 在新模型就绪前不得 free')
   assert.ok(
@@ -336,6 +338,16 @@ await t('modelStatus.asr.lang/repo 跟随当前流式模型', async () => {
   rt.dispose()
 })
 
+await t('空的识别文件不得上报模型已就绪', async () => {
+  resetGlobals()
+  materializeEn()
+  const rt = makeRuntime(() => 'en')
+  assert.equal(rt.modelStatus().asr.ready, true)
+  writeFileSync(join(tmp, EN_MODEL_REPO, 'tokens.txt'), '')
+  assert.equal(rt.modelStatus().asr.ready, false)
+  rt.dispose()
+})
+
 await t('配置/客户端/引擎接线：streamingAsrModel 下发并门控英文 backchannel 与端点', async () => {
   const src = (f) => readFileSync(join(here, '..', 'src', f), 'utf8')
   const indexSrc = src('index.ts')
@@ -347,7 +359,7 @@ await t('配置/客户端/引擎接线：streamingAsrModel 下发并门控英文
   assert.match(clientSrc, /streamingAsrModel: \(\) => \(bus\.ui\.boot\?\.streamingAsrModel === 'en' \? 'en' : 'zh'\)/, 'ASR 配置未透传')
   assert.match(asrSrc, /segmentEnglish = settings\.streamingAsrModel\?\.\(\) === 'en'/, '段首未记录语言')
   assert.match(asrSrc, /matchBackchannel\(out\.text \?\? '', segmentEnglish\)/, '英文 partial 未按本段语言门控')
-  assert.match(asrSrc, /const english = segmentEnglish[\s\S]*matchBackchannel\(finalText, english\)/, '英文定稿未使用发起时的段语言')
+  assert.match(asrSrc, /const requestedEnglish = segmentEnglish[\s\S]*const english = out\.model .* : requestedEnglish[\s\S]*matchBackchannel\(finalText, english\)/, '英文定稿未使用发起时的段语言')
   assert.match(hostSrc, /endpointConfirmMs\(seg\.lastText, spokenMs, seg\.model === 'en'\)/, '英文端点连词未按段模型门控')
 })
 
