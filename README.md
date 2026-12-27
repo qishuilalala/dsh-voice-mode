@@ -24,8 +24,8 @@
 
 ## 当前状态
 
-- **宿主与跨平台兼容**：已对 `dsh 0.1.1-rc.2` 至 `0.4.0-alpha.1` 完成客户端注入锚点、宿主/浏览器双端类型检查与隔离运行态验证（矩阵 13/37/34）；完整版本证据、操作系统/架构/浏览器兼容表及未覆盖边界见[兼容契约](docs/compat-contract.md)。
-- **已发布版本**：`v0.7.62`（2026-12-24）在 v0.7.61 的 Issue #93 修复上修正两处回归：并发定稿保序时不再提前/重复恢复旧自动发送（`hasPendingFinals` 门控），`ECHO_TAIL_MS` 回退为 400ms（900ms 实测会整段吞掉朗读结束后的短回复）。保留 v0.7.61 的高底噪自动发送修复、默认开启 `noiseSuppression`（可关闭）与 `llmCorrect` 独立模型设置。`v0.7.61`（2026-12-24）首次包含 Issue #93 修复；`v0.7.60`（2026-12-24）兼容 dsh `0.3.0-rc.5`、`0.4.0-alpha.1` 并把 `engines.dsh` 上界放宽至 `<0.5.0-0`（矩阵 13/37/34）；`v0.7.59`（2026-12-23）恢复搜索与分发入口：完整中英根/插件 README、npm 中英双语描述（229 字符）与 36 项关键词、GitHub 双语简介、dsh-plugin.org 必填收录声明与分发审计；并包含 v0.7.57 的英文流式识别修正。安装：[npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases) · 历史见 [CHANGELOG](CHANGELOG.md)。
+- **宿主与跨平台兼容**：已对 `dsh 0.1.1-rc.2` 至 `0.4.0-rc.1` 完成客户端注入锚点、宿主/浏览器双端类型检查与隔离运行态验证（矩阵 12/39/36）；完整版本证据、操作系统/架构/浏览器兼容表及未覆盖边界见[兼容契约](docs/compat-contract.md)。
+- **已发布版本**：`v0.7.63`（2026-12-27）兼容 dsh `0.4.0-alpha.3` 与 `0.4.0-rc.1`（矩阵 12/39/36）；`v0.7.62`（2026-12-24）在 v0.7.61 的 Issue #93 修复上修正两处回归：并发定稿保序时不再提前/重复恢复旧自动发送（`hasPendingFinals` 门控），`ECHO_TAIL_MS` 回退为 400ms（900ms 实测会整段吞掉朗读结束后的短回复）。保留 v0.7.61 的高底噪自动发送修复、默认开启 `noiseSuppression`（可关闭）与 `llmCorrect` 独立模型设置。`v0.7.61`（2026-12-24）首次包含 Issue #93 修复；`v0.7.60`（2026-12-24）兼容 dsh `0.3.0-rc.5`、`0.4.0-alpha.1` 并把 `engines.dsh` 上界放宽至 `<0.5.0-0`（当时矩阵 13/37/34）；`v0.7.59`（2026-12-23）恢复搜索与分发入口：完整中英根/插件 README、npm 中英双语描述（229 字符）与 36 项关键词、GitHub 双语简介、dsh-plugin.org 必填收录声明与分发审计；并包含 v0.7.57 的英文流式识别修正。安装：[npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases) · 历史见 [CHANGELOG](CHANGELOG.md)。
 - **未发布改动**：暂无；下一版在 [`[Unreleased]`](CHANGELOG.md#unreleased) 累计。
 - **验证边界**：CI 检查覆盖类型、单测、构建产物一致性与全新安装加载，不等同真实麦克风声学或全平台硬件验收；包声明范围为 `>=0.1.1-rc.2 <0.5.0-0`，未列于兼容契约的版本不做兼容承诺。
 

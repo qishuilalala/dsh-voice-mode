@@ -2,7 +2,7 @@
 /**
  * 锚点健康检查（防回归 I-2）。
  * 读取 package.json 的 dsh.client.inject 锚点，逐一校验这些锚点包在「目标 dsh 版本线」
- * 上是否存在（默认 0.1.1-rc.2 与 0.1.2-alpha.4）。
+ * 上是否存在（默认现行验证矩阵，与 verify-dual.sh 的 DEFAULT_VERSIONS 保持一致）。
  *
  * 目的：dsh 每次 minor 升级都可能删/改客户端锚点包（0.1.1→0.1.2 已删 dsh-client-runtime、
  * 降级 dsh-client-ui-slots；0.2.3 线起 dsh-client-ui-settings-plugins 停发）。升级 dsh 前先跑本脚本，
@@ -42,9 +42,8 @@ const DEFAULT_TARGETS = [
   '0.2.2-rc.1',
   '0.2.2-rc.5',
   '0.2.3-alpha.4',
-  '0.3.0-rc.4',
   '0.3.0-rc.5',
-  '0.4.0-alpha.1',
+  '0.4.0-rc.1',
 ]
 const targets = process.argv.slice(2).length ? process.argv.slice(2) : DEFAULT_TARGETS
 
