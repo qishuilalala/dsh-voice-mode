@@ -54,6 +54,12 @@ Restart the DSH host process after installing or updating the bundle. On the fir
 
 ---
 
+### Dictating with quotes or attachments (unreleased on main)
+
+When the draft contains a quote or attachment, live text stays in the captions. The final text is inserted once at the end of the selection, preserving the selection and chips. In this mode the plugin skips whole-draft correction and direct steering. A literal `> ` can trigger the same protection because some hosts only expose a text representation of a quote.
+
+If the editor refuses insertion, the attachment changes during recognition, or a result returns after the tab or session has stopped waiting, check the original conversation. You can copy, insert or discard the recovered text. Inserting it does not send it. Recovery holds up to 16 conversations in this page's memory. Refreshing or closing the page clears it. An unsuccessful recognition request has no final text to recover.
+
 ## Gestures & Shortcuts (Windows / Linux vs macOS)
 
 | Action | Windows / Linux | macOS | Behaviour |
@@ -61,10 +67,10 @@ Restart the DSH host process after installing or updating the bundle. On the fir
 | Enter / exit voice mode | `Ctrl+Shift+V` | `⌃ Control + ⇧ Shift + V` | App-wide toggle (uses `Control` on macOS by default, not `⌘ Command`; customizable or clearable in Settings → Shortcuts) |
 | Toggle from composer | `Alt+Enter` | `⌥ Option + Return` | Toggles voice mode while focused in the chat composer without inserting a newline; leaves `Ctrl/⌘ + Enter` intact for sending |
 | Continuous listening (`toggle`) | Speak directly; hold `Ctrl` to send now | Speak directly; hold `⌃ Control` to send now | Splits into draft after ~1500 ms silence and auto-sends after ~1.2 s more quiet; hold `Ctrl` / `⌃ Control` ≥250 ms while speaking to send immediately on release |
-| Push-to-talk (`hold`) — pointer/touch | Hold the mic button, release to send | Hold the mic button, release to send | From idle, **hold the mic button directly to start recording**, release to send, and voice mode auto-exits once the reply finishes; swipe up or press `Esc` to cancel |
-| Push-to-talk (`hold`) — keyboard | Hold `Ctrl` (≥220 ms) | Hold `⌃ Control` (≥220 ms) | While voice mode is active, hold `Ctrl` / `⌃ Control` to record continuously and release to send; `Esc`, window blur, or pressing another key combo cancels the segment |
+| Push-to-talk (`hold`) — pointer/touch | Hold the mic button | Hold the mic button | Hold to record even from idle. Release to send by default, or keep a draft if auto-send is off. Slide up or press `Esc` to cancel. |
+| Push-to-talk (`hold`) — keyboard | Hold `Ctrl` (≥220 ms) | Hold `⌃ Control` (≥220 ms) | After entering voice mode, hold to record. Release to send or keep a draft if auto-send is off. Press `Esc`, switch windows or use a key combination to cancel. |
 | One-shot (`once`) | Speak one turn; auto-exits after reply | Speak one turn; auto-exits after reply | Turns off the mic after sending and exits once read-aloud finishes; holding mic or `Ctrl` / `⌃ Control` during playback interrupts and resumes listening |
-| Interrupt / stop reading | Speak / hold `Ctrl` / `Esc` | Speak / hold `⌃ Control` / `Esc` | Under `auto`, speaking interrupts immediately; under `manual` (or `detect` without native AEC), hold mic or `Ctrl` / `⌃ Control` during playback; `Esc` stops reading, double-`Esc` exits |
+| Interrupt / stop reading | Speak / hold `Ctrl` / `Esc` | Speak / hold `⌃ Control` / `Esc` | Under `auto`, speaking interrupts immediately; under `manual` (or `detect` without native AEC), hold mic or `Ctrl` / `⌃ Control` during playback; `Esc` stops reading the current reply, double-`Esc` exits |
 | Quick settings menu | Right-click mic button (or Menu key) | Right-click / two-finger click mic | On touch devices, tap `⋯` next to the mic (or 450 ms idle long-press outside `hold` mode) to switch modes, read-aloud scope, captions, status bar, and auto-send |
 
 ---
@@ -92,7 +98,7 @@ Restart the DSH host process after installing or updating the bundle. On the fir
 | `silenceMs` | `1500` | Silence duration in milliseconds (`500`–`30000`) that ends a spoken sentence |
 | `idleTimeoutMinutes` | `5` | Minutes of inactivity before auto-exiting voice mode (`1`–`120`; playback and running turns renew activity, capped at 2 hours) |
 | `modelHost` | empty (official) | Model download mirror override (e.g. `https://hf-mirror.com` for mainland China); applies on the next download attempt |
-| `autoSend` | `true` | Auto-send after silence (consecutive segments join into one message); when off, transcripts stay in the draft (holding `Ctrl` or releasing in `hold` still sends); **applies live** |
+| `autoSend` | `true` | Send after a pause or on push-to-talk release. Turn off to keep drafts. In continuous mode you can still explicitly send by holding and releasing `Ctrl` while speaking. Applies immediately. |
 | `autoResume` | `false` | Automatically re-enter voice mode when switching back to your last active voice session (off by default) |
 | `mode` | `toggle` | Interaction mode: `toggle` continuous listening / `hold` push-to-talk / `once` single turn then auto-exit; **applies live** |
 | `readAloud` | `voice` | Read-aloud scope: `voice` only in voice mode / `always` all replies in the visible session (including typed prompts) / `off` never; **applies live** |
