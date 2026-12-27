@@ -58,7 +58,7 @@
 
 ## 接管复核补记（v0.7.64）
 
-本节由 v0.7.64 发布前的接管复核补充；上文保留原记录。发布结果以 [STATE](../rules/STATE.md) 为准。
+本节由 v0.7.64 发布前的接管复核补充；上文保留原记录。发布结果：源码 `0c6b083`、lib/tag 提交 `7495569`、tag `v0.7.64`；npm `latest=0.7.64`、`gitHead=7495569` 且带 provenance，GitHub Release 与 Release workflow 均成功。完整地址与运行态见 [STATE](../rules/STATE.md)。
 
 ### 对旧结论的更正
 
