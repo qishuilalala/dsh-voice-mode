@@ -1,13 +1,13 @@
-globalThis.__DSHVM_BUILD_TAG__ = "5fa6c5b";
+globalThis.__DSHVM_BUILD_TAG__ = "0872d6a";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
-import { dirname as dirname2, join as join5 } from "node:path";
+import { dirname as dirname2, join as join7 } from "node:path";
 import { homedir as homedir2 } from "node:os";
 import { rm } from "node:fs/promises";
 
 // src/asr-host.ts
-import { statSync } from "node:fs";
+import { statSync as statSync2 } from "node:fs";
 
 // node_modules/.pnpm/@voice-mode+core@file+vendor+voice-mode-core-0.1.0.tgz/node_modules/@voice-mode/core/dist/segmenter.js
 var DEFAULT_TABLE_PLACEHOLDER = "\u6B64\u5904\u7701\u7565\u4E00\u4E2A\u8868\u683C\u3002";
@@ -1187,7 +1187,7 @@ var B64_TABLE = (() => {
 })();
 
 // src/asr-host.ts
-import { join as join2 } from "node:path";
+import { join as join4 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
@@ -1323,11 +1323,185 @@ if (parentPort) {
 // src/asr-host.ts
 import sherpa_onnx from "sherpa-onnx";
 
-// src/models.ts
+// src/model-integrity.ts
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
-import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { join as join2 } from "node:path";
+
+// scripts/model-tree.mjs
+import { randomUUID } from "node:crypto";
+import { readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+var MANIFEST = ".model-tree.json";
+var KOKORO_TREE = {
+  subdir: "espeak-ng-data",
+  sentinel: "espeak-ng-data/phontab",
+  minFiles: 355,
+  requiredFiles: ["phonindex", "phondata", "intonations"].map((name2) => "espeak-ng-data/" + name2)
+};
+function isSafeModelRel(rel, subdir) {
+  if (typeof rel !== "string" || !rel.startsWith(subdir + "/")) return false;
+  if (rel.includes("\\") || rel.includes("\0")) return false;
+  return !rel.split("/").some((seg) => seg === "" || seg === "." || seg === "..");
+}
+var isDataFile = (rel) => !rel.endsWith(".part") && !rel.includes("/.");
+function modelTreeIndex(files, { subdir, minFiles = 1, sentinel, requiredFiles = [] }, previous) {
+  const sizes = /* @__PURE__ */ new Map();
+  for (const file of files) {
+    const rel = file?.rel;
+    if (!isSafeModelRel(rel, subdir) || !isDataFile(rel)) continue;
+    const size = file.size ?? previous?.get(rel);
+    if (size !== void 0 && (!Number.isSafeInteger(size) || size <= 0)) return null;
+    sizes.set(rel, size);
+  }
+  if (!sizes.size || sizes.size < minFiles || sentinel && !sizes.has(sentinel)) return null;
+  if (!requiredFiles.every((rel) => sizes.has(rel))) return null;
+  return sizes;
+}
+function remoteModelTree(listing, options, previous) {
+  const files = options.revision ? listing.filter((e) => e.type === "file").map((e) => ({ rel: e.path, size: e.size })) : (listing.siblings ?? []).map((f) => ({ rel: f.rfilename, size: f.size }));
+  return modelTreeIndex(files, options, previous);
+}
+async function treeFileSize(path, expected) {
+  const st = await stat(path).catch(() => null);
+  return st?.isFile() && st.size > 0 && (expected === void 0 || st.size === expected) ? st.size : 0;
+}
+async function snapshot(repoDir, sizes) {
+  const files = [];
+  for (const [rel, expected] of sizes) {
+    const size = await treeFileSize(join(repoDir, rel), expected);
+    if (!size) return null;
+    files.push({ rel, size });
+  }
+  return files;
+}
+async function legacyComplete(options) {
+  const { repoDir, subdir, sentinel, minFiles } = options;
+  if (!sentinel || !minFiles || !await treeFileSize(join(repoDir, sentinel))) return false;
+  const pending = [subdir];
+  const files = [];
+  while (pending.length) {
+    const dir = pending.pop();
+    const entries = await readdir(join(repoDir, dir), { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const rel = dir + "/" + entry.name;
+      if (!isDataFile(rel)) continue;
+      if (entry.isDirectory()) pending.push(rel);
+      else if (entry.isFile()) {
+        const size = await treeFileSize(join(repoDir, rel));
+        if (size) files.push({ rel, size });
+      }
+    }
+  }
+  return !!modelTreeIndex(files, options);
+}
+async function localModelTree(options) {
+  const { repoDir, subdir } = options;
+  let files;
+  try {
+    files = JSON.parse(await readFile(join(repoDir, subdir, MANIFEST), "utf8"))?.files;
+  } catch (error) {
+    return { complete: error.code === "ENOENT" && await legacyComplete(options), sizes: null };
+  }
+  if (!Array.isArray(files) || !files.every((f) => Number.isSafeInteger(f?.size))) return { complete: false, sizes: null };
+  const sizes = modelTreeIndex(files, options);
+  const complete = !!sizes && sizes.size === files.length && !!await snapshot(repoDir, sizes);
+  return { complete, sizes };
+}
+async function saveModelTree({ repoDir, subdir }, sizes) {
+  const files = await snapshot(repoDir, sizes);
+  if (!files) return false;
+  const path = join(repoDir, subdir, MANIFEST);
+  const tmp = path + "." + randomUUID() + ".part";
+  try {
+    await writeFile(tmp, JSON.stringify({ files }));
+    await rename(tmp, path);
+    return true;
+  } catch {
+    await unlink(tmp).catch(() => void 0);
+    return false;
+  }
+}
+
+// src/model-integrity.ts
+var verifiedCache = /* @__PURE__ */ new Map();
+var cacheKey = (st) => `${st.size}:${st.ino}:${st.ctimeMs}`;
+async function sha256OfFile(path) {
+  const hash = createHash("sha256");
+  const { createReadStream } = await import("node:fs");
+  await new Promise((resolve, reject) => {
+    const stream = createReadStream(path);
+    stream.on("data", (c) => hash.update(c));
+    stream.on("error", reject);
+    stream.on("end", () => resolve());
+  });
+  return hash.digest("hex");
+}
+var hasVerifiedFile = (path) => verifiedCache.has(path);
+function rememberFile(path, st, expected) {
+  verifiedCache.set(path, `${cacheKey(st)}:${expected}`);
+}
+async function verifyFile(path, st, expected) {
+  if (verifiedCache.get(path) === `${cacheKey(st)}:${expected}`) return true;
+  if (await sha256OfFile(path).catch(() => "") !== expected) return false;
+  rememberFile(path, st, expected);
+  return true;
+}
+function localModelStatus(dir, specs, kokoro) {
+  let signature = "";
+  let valid;
+  let treeReady;
+  let checking;
+  const read = (name2) => {
+    try {
+      const st = statSync(join2(dir, name2));
+      return st.isFile() ? st : void 0;
+    } catch {
+      return void 0;
+    }
+  };
+  return (canScan = true) => {
+    const stats = specs.map((f) => read(f.file));
+    const files = specs.map(({ file: name2 }, i) => ({ name: name2, exists: !!stats[i], size: stats[i]?.size ?? 0 }));
+    const key = stats.map((st) => st ? cacheKey(st) : "-").join("/");
+    if (signature !== key) {
+      signature = key;
+      valid = treeReady = checking = void 0;
+    }
+    const complete = files.every((f) => f.size > 0) && (!kokoro || KOKORO_TREE.requiredFiles.every((name2) => (read(name2)?.size ?? 0) > 0));
+    if (!complete) {
+      treeReady = checking = void 0;
+      return { files, ready: false, loading: false };
+    }
+    if (canScan && !checking && valid !== false && (kokoro || valid === void 0)) {
+      const check = (async () => {
+        if (!valid) {
+          for (const [i, spec] of specs.entries()) {
+            const st = stats[i];
+            if (!st || !await verifyFile(join2(dir, spec.file), st, spec.sha256)) return false;
+          }
+        }
+        return true;
+      })();
+      checking = check;
+      void check.then(async (ok) => {
+        if (checking !== check) return;
+        valid = ok;
+        const tree = ok && (!kokoro || (await localModelTree({ ...KOKORO_TREE, repoDir: dir }).catch(() => null))?.complete === true);
+        if (checking === check) {
+          treeReady = tree;
+          checking = void 0;
+        }
+      });
+    }
+    return { files, ready: valid === true && treeReady === true, loading: !!checking && treeReady === void 0 };
+  };
+}
+
+// src/models.ts
+import { createWriteStream } from "node:fs";
+import { mkdir, rename as rename2, stat as stat2, unlink as unlink2 } from "node:fs/promises";
+import { join as join3 } from "node:path";
 var HOST_PRIMARY = "https://huggingface.co";
 var HOST_FALLBACK = "https://hf-mirror.com";
 var ALLOWED_MODEL_HOSTNAMES = ["huggingface.co", "hf.co", "hf-mirror.com"];
@@ -1357,19 +1531,6 @@ function redirectHostAllowed(finalUrl, allowCustomHost) {
     return false;
   }
 }
-var verifiedCache = /* @__PURE__ */ new Map();
-var cacheKey = (st) => `${st.size}:${st.ino}:${st.ctimeMs}`;
-async function sha256OfFile(path) {
-  const hash = createHash("sha256");
-  const { createReadStream } = await import("node:fs");
-  await new Promise((resolve, reject) => {
-    const stream = createReadStream(path);
-    stream.on("data", (c) => hash.update(c));
-    stream.on("error", reject);
-    stream.on("end", () => resolve());
-  });
-  return hash.digest("hex");
-}
 var MODEL_FETCH_HEADERS_TIMEOUT_MS = 6e4;
 var MODEL_BODY_IDLE_TIMEOUT_MS = 12e4;
 function makeIdleWatch(ac, ms) {
@@ -1397,19 +1558,14 @@ async function fetchWithHeadersTimeout(url, init, ac = new AbortController()) {
 }
 async function ensureModelFile(opts) {
   const { repoDir, spec, primaryHost, broadcast } = opts;
-  const localPath = join(repoDir, spec.file);
+  const localPath = join3(repoDir, spec.file);
   const partPath = `${localPath}.part`;
-  const existing = await stat(localPath).catch(() => null);
+  const existing = await stat2(localPath).catch(() => null);
   if (existing?.isFile()) {
-    if (verifiedCache.get(localPath) === `${cacheKey(existing)}:${spec.sha256}`) return true;
-    const ok = await sha256OfFile(localPath).catch(() => "") === spec.sha256;
-    if (ok) {
-      verifiedCache.set(localPath, `${cacheKey(existing)}:${spec.sha256}`);
-      return true;
-    }
-    await unlink(localPath).catch(() => void 0);
+    if (await verifyFile(localPath, existing, spec.sha256)) return true;
+    await unlink2(localPath).catch(() => void 0);
   }
-  await mkdir(join(repoDir, spec.file.includes("/") ? spec.file.slice(0, spec.file.lastIndexOf("/")) : ""), {
+  await mkdir(join3(repoDir, spec.file.includes("/") ? spec.file.slice(0, spec.file.lastIndexOf("/")) : ""), {
     recursive: true
   }).catch(() => void 0);
   const hosts = [...new Set([primaryHost, HOST_PRIMARY, HOST_FALLBACK].filter(Boolean))];
@@ -1443,7 +1599,7 @@ async function downloadVerified(opts) {
   }
   async function downloadBody() {
     const url = `${host}/${repo}/resolve/${spec.revision ?? "main"}/${spec.file}`;
-    const partSt = await stat(partPath).catch(() => null);
+    const partSt = await stat2(partPath).catch(() => null);
     const resumeFrom = partSt?.isFile() ? partSt.size : 0;
     const headers = { "user-agent": "dsh-voice-mode" };
     if (resumeFrom > 0) headers.range = `bytes=${resumeFrom}-`;
@@ -1456,10 +1612,10 @@ async function downloadVerified(opts) {
     if (res.status === 416) {
       await res.body?.cancel().catch(() => void 0);
       if (await sha256OfFile(partPath).catch(() => "") === spec.sha256) {
-        await rename(partPath, localPath);
+        await rename2(partPath, localPath);
         return true;
       }
-      await unlink(partPath).catch(() => void 0);
+      await unlink2(partPath).catch(() => void 0);
       return false;
     }
     if (res.status !== 200 && res.status !== 206) {
@@ -1530,53 +1686,24 @@ async function downloadVerified(opts) {
     idle.stop();
     const actual = await sha256OfFile(partPath).catch(() => "");
     if (actual !== spec.sha256) {
-      await unlink(partPath).catch(() => void 0);
+      await unlink2(partPath).catch(() => void 0);
       return false;
     }
-    await rename(partPath, localPath);
-    const st = await stat(localPath).catch(() => null);
-    if (st) verifiedCache.set(localPath, `${cacheKey(st)}:${spec.sha256}`);
+    await rename2(partPath, localPath);
+    const st = await stat2(localPath).catch(() => null);
+    if (st) rememberFile(localPath, st, spec.sha256);
     return true;
   }
-}
-function isSafeModelRel(rel, subdir) {
-  if (!rel.startsWith(subdir + "/")) return false;
-  if (rel.includes("\\") || rel.includes("\0")) return false;
-  return !rel.split("/").some((seg) => seg === "" || seg === "." || seg === "..");
-}
-var TREE_MANIFEST = ".model-tree.json";
-async function countTreeFiles(dir) {
-  const ents = await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => []);
-  return ents.filter((e) => e.isFile() && !e.name.endsWith(".part") && e.name !== TREE_MANIFEST).length;
-}
-async function treeCompleteLocally(repoDir, subdir, sentinel, minFiles) {
-  const subRoot = join(repoDir, subdir);
-  const raw = await readFile(join(subRoot, TREE_MANIFEST), "utf8").catch(() => null);
-  if (raw !== null) {
-    try {
-      const m = JSON.parse(raw);
-      const files = m.files ?? [];
-      if (files.length > 0) {
-        for (const f of files) {
-          const st = await stat(join(repoDir, f.rel)).catch(() => null);
-          if (!st?.isFile() || st.size !== f.size) return false;
-        }
-        return true;
-      }
-    } catch {
-    }
-  }
-  if (!sentinel || !minFiles) return false;
-  if (!(await stat(join(repoDir, sentinel)).catch(() => null))?.isFile()) return false;
-  return await countTreeFiles(subRoot) >= minFiles;
 }
 async function ensureModelTree(opts) {
   const { repo, repoDir, subdir, primaryHost, allowCustomHost, broadcast } = opts;
   const hosts = [...new Set([primaryHost, HOST_PRIMARY, HOST_FALLBACK].filter(Boolean))];
-  const subRoot = join(repoDir, subdir);
-  if (await treeCompleteLocally(repoDir, subdir, opts.sentinel, opts.minFiles)) return true;
+  const subRoot = join3(repoDir, subdir);
+  const local = await localModelTree(opts);
+  if (local.complete) return true;
   await mkdir(subRoot, { recursive: true }).catch(() => void 0);
-  let tree = [];
+  const listing = opts.revision ? "/tree/" + opts.revision + "?recursive=true" : "?blobs=true";
+  let tree = null;
   for (const host of hosts) {
     if (opts.signal?.aborted) break;
     const listAc = new AbortController();
@@ -1585,7 +1712,7 @@ async function ensureModelTree(opts) {
     else opts.signal?.addEventListener("abort", onListAbort, { once: true });
     const listIdle = makeIdleWatch(listAc, opts.idleTimeoutMs ?? MODEL_BODY_IDLE_TIMEOUT_MS);
     try {
-      const res = await fetchWithHeadersTimeout(host + "/api/models/" + repo + "?blobs=true", {
+      const res = await fetchWithHeadersTimeout(host + "/api/models/" + repo + listing, {
         headers: { "user-agent": "dsh-voice-mode" }
       }, listAc);
       if (!redirectHostAllowed(res.url, allowCustomHost)) {
@@ -1594,9 +1721,8 @@ async function ensureModelTree(opts) {
       }
       if (res.ok) {
         listIdle.kick();
-        const j = await res.json();
-        tree = (j.siblings ?? []).map((s) => s.rfilename ?? "").filter((f) => isSafeModelRel(f, subdir));
-        if (tree.length > 0) break;
+        tree = remoteModelTree(await res.json(), opts, local.sizes);
+        if (tree) break;
       } else {
         await res.body?.cancel().catch(() => void 0);
       }
@@ -1607,27 +1733,32 @@ async function ensureModelTree(opts) {
       opts.signal?.removeEventListener("abort", onListAbort);
     }
   }
-  if (tree.length === 0) return false;
+  if (!tree) return false;
   let allOk = true;
   let done = 0;
   const queue = [...tree];
+  const total = queue.length;
   const worker = async () => {
     for (; ; ) {
-      const rel = queue.shift();
-      if (rel === void 0) return;
-      const localPath = join(repoDir, rel);
+      const entry = queue.shift();
+      if (!entry) return;
+      const [rel, expected] = entry;
+      const localPath = join3(repoDir, rel);
       const partPath = localPath + ".part";
-      const localSt = await stat(localPath).catch(() => null);
-      if (localSt?.isFile() && localSt.size > 0) {
+      if (await treeFileSize(localPath, expected)) {
         done++;
         continue;
       }
-      await mkdir(join(repoDir, rel.slice(0, rel.lastIndexOf("/"))), { recursive: true }).catch(() => void 0);
+      if (rel === opts.sentinel && (rel === KOKORO_TREE.sentinel || hasVerifiedFile(localPath))) {
+        allOk = false;
+        continue;
+      }
+      await mkdir(join3(repoDir, rel.slice(0, rel.lastIndexOf("/"))), { recursive: true }).catch(() => void 0);
       let ok = false;
       for (const host of hosts) {
         try {
           const encodedRel = rel.split("/").map(encodeURIComponent).join("/");
-          const url = host + "/" + repo + "/resolve/main/" + encodedRel;
+          const url = host + "/" + repo + "/resolve/" + (opts.revision ?? "main") + "/" + encodedRel;
           const ac = new AbortController();
           const onAbort = () => ac.abort(opts.signal?.reason);
           if (opts.signal?.aborted) onAbort();
@@ -1696,8 +1827,8 @@ async function ensureModelTree(opts) {
                 }
               })();
             });
-            if (size > 0) {
-              await rename(partPath, localPath);
+            if (size > 0 && (expected === void 0 || size === expected)) {
+              await rename2(partPath, localPath);
               ok = true;
               break;
             }
@@ -1711,24 +1842,14 @@ async function ensureModelTree(opts) {
       }
       if (ok) {
         done++;
-        broadcast("asr-progress", { file: rel, percent: Math.round(done / tree.length * 100) });
+        broadcast("asr-progress", { file: rel, percent: Math.round(done / total * 100) });
       } else {
         allOk = false;
       }
     }
   };
   await Promise.all(Array.from({ length: 8 }, () => worker()));
-  if (allOk) {
-    const files = [];
-    for (const rel of tree) {
-      const st = await stat(join(repoDir, rel)).catch(() => null);
-      if (st?.isFile()) files.push({ rel, size: st.size });
-    }
-    if (files.length === tree.length) {
-      await writeFile(join(subRoot, TREE_MANIFEST), JSON.stringify({ files })).catch(() => void 0);
-    }
-  }
-  return allOk;
+  return allOk && saveModelTree(opts, tree);
 }
 
 // src/asr-host.ts
@@ -1831,11 +1952,11 @@ function createAsrRuntime(options) {
     if (event === "asr-progress") lastProgress = payload;
     broadcast(event, payload);
   };
-  const vadDir = join2(cacheDir, VAD_REPO);
-  const senseDir = join2(cacheDir, SENSE_REPO);
+  const vadDir = join4(cacheDir, VAD_REPO);
+  const senseDir = join4(cacheDir, SENSE_REPO);
   const normalizedModelHost = () => validateModelHost(modelHost(), allowCustomHost) ?? HOST_PRIMARY;
   const desiredStreamingModel = () => resolveStreamingAsrModel(streamingAsrModel?.() ?? "zh");
-  const modelDir = (spec) => join2(cacheDir, spec.repo);
+  const modelDir = (spec) => join4(cacheDir, spec.repo);
   const freeSegment = (s) => {
     if (s.freed) return;
     s.freed = true;
@@ -1869,6 +1990,19 @@ function createAsrRuntime(options) {
   const segments = /* @__PURE__ */ new Map();
   const finalized = /* @__PURE__ */ new Map();
   const finalizing = /* @__PURE__ */ new Map();
+  const cacheFinal = (sessionId, epoch, result) => {
+    const fm = finalized.get(sessionId)?.results ?? /* @__PURE__ */ new Map();
+    fm.set(epoch, result);
+    finalized.set(sessionId, { results: fm, updated: Date.now() });
+    if (fm.size > 32) {
+      const busy = finalizing.get(sessionId);
+      for (const [k] of fm) {
+        if (busy?.has(k)) continue;
+        fm.delete(k);
+        break;
+      }
+    }
+  };
   const resetGen = /* @__PURE__ */ new Map();
   let recognizer = null;
   let recognizerDisposed = false;
@@ -1914,7 +2048,7 @@ function createAsrRuntime(options) {
     const dir = modelDir(spec);
     return spec.files.every((f) => {
       try {
-        const st = statSync(join2(dir, f.file));
+        const st = statSync2(join4(dir, f.file));
         return st.isFile() && st.size > 0;
       } catch {
         return false;
@@ -1954,11 +2088,11 @@ function createAsrRuntime(options) {
       const created = createOnlineRecognizer({
         modelConfig: {
           transducer: {
-            encoder: join2(dir, spec.encoder),
-            decoder: join2(dir, spec.decoder),
-            joiner: join2(dir, spec.joiner)
+            encoder: join4(dir, spec.encoder),
+            decoder: join4(dir, spec.decoder),
+            joiner: join4(dir, spec.joiner)
           },
-          tokens: join2(dir, spec.tokens),
+          tokens: join4(dir, spec.tokens),
           numThreads: 4,
           provider: "cpu",
           debug: 0
@@ -1987,7 +2121,7 @@ function createAsrRuntime(options) {
   let vadLoading = null;
   let vadFailAt = 0;
   const ensureVadModel = async () => {
-    if (vadModelReady) return join2(vadDir, VAD_FILES[0].file);
+    if (vadModelReady) return join4(vadDir, VAD_FILES[0].file);
     if (Date.now() < vadFailAt) return null;
     if (!vadLoading) {
       vadLoading = (async () => {
@@ -1998,7 +2132,7 @@ function createAsrRuntime(options) {
           }
         }
         vadModelReady = true;
-        return join2(vadDir, VAD_FILES[0].file);
+        return join4(vadDir, VAD_FILES[0].file);
       })().finally(() => {
         vadLoading = null;
         lastProgress = null;
@@ -2027,7 +2161,7 @@ function createAsrRuntime(options) {
     const vadPath = await ensureVadModel();
     if (!vadPath || seg.freed || recognizerDisposed) return null;
     if (seg.vad) return seg.vad;
-    seg.vad = newVad(vadPath, 0.5, silenceMs() / 1e3);
+    seg.vad = newVad(vadPath, 0.5, seg.silenceMs / 1e3);
     return seg.vad;
   };
   const detectVads = /* @__PURE__ */ new Map();
@@ -2049,7 +2183,7 @@ function createAsrRuntime(options) {
   let senseFailAt = 0;
   let senseWorkerFailAt = 0;
   const ensureSenseModel = async () => {
-    if (senseModelReady) return join2(senseDir, SENSE_FILES[0].file);
+    if (senseModelReady) return join4(senseDir, SENSE_FILES[0].file);
     if (Date.now() < senseFailAt) return null;
     if (!senseLoading) {
       senseLoading = (async () => {
@@ -2060,7 +2194,7 @@ function createAsrRuntime(options) {
           }
         }
         senseModelReady = true;
-        return join2(senseDir, SENSE_FILES[0].file);
+        return join4(senseDir, SENSE_FILES[0].file);
       })().finally(() => {
         senseLoading = null;
         lastProgress = null;
@@ -2152,22 +2286,23 @@ function createAsrRuntime(options) {
     if (bargeInMode() === "manual" && !manualPressed) {
       return { text: "" };
     }
+    const myGen = resetGen.get(sessionId) ?? 0;
+    const segmentSilence = silenceMs();
+    const stale = () => recognizerDisposed || (resetGen.get(sessionId) ?? 0) !== myGen;
     const rec = await getRecognizer();
     if (!rec) return { text: "", loading: true };
     try {
-      if (recognizerDisposed) return { text: "" };
+      if (stale()) return { text: "" };
       if (!final && senseVoice()) {
         void getSenseWorker().catch(() => {
         });
       }
       return await withSegLock(`${sessionId}\0${epoch}`, async () => {
-        if (recognizerDisposed) return { text: "" };
-        const finMap = finalized.get(sessionId);
-        const myGen = resetGen.get(sessionId) ?? 0;
-        const cached2 = finMap?.get(epoch);
-        if (cached2 !== void 0) return { text: cached2 };
+        if (stale()) return { text: "" };
+        const cached2 = finalized.get(sessionId)?.results.get(epoch);
+        if (cached2 !== void 0) return cached2;
         const existingInflight = finalizing.get(sessionId)?.get(epoch);
-        if (final && existingInflight) return { text: await existingInflight };
+        if (final && existingInflight) return await existingInflight;
         let sessSegs = segments.get(sessionId);
         if (!sessSegs) {
           sessSegs = /* @__PURE__ */ new Map();
@@ -2180,7 +2315,7 @@ function createAsrRuntime(options) {
             return { text: "" };
           }
           const segModel = recognizerModel ?? "zh";
-          seg = { stream: rec.createStream(), fed: 0, model: segModel, padSec: STREAMING_MODELS[segModel].finalizePadSec, vad: null, pendingEndpoint: null, lastText: "", allSamples: [], lastActivity: Date.now(), freed: false };
+          seg = { stream: rec.createStream(), fed: 0, model: segModel, padSec: STREAMING_MODELS[segModel].finalizePadSec, vad: null, silenceMs: segmentSilence, pendingEndpoint: null, lastText: "", allSamples: [], lastActivity: Date.now(), freed: false };
           sessSegs.set(epoch, seg);
         }
         seg.lastActivity = Date.now();
@@ -2237,11 +2372,11 @@ function createAsrRuntime(options) {
             }
           }
         }
-        if (!final) return { text, endpoint, isSpeech };
+        if (!final) return { text, model: seg.model, endpoint, isSpeech };
         if (seg.freed || recognizerDisposed) return { text: "" };
         const inflightMap = finalizing.get(sessionId);
         const inflightP = inflightMap?.get(epoch);
-        if (inflightP) return { text: await inflightP };
+        if (inflightP) return await inflightP;
         sessSegs.delete(epoch);
         if (sessSegs.size === 0) segments.delete(sessionId);
         const evictWedgedSenseWorker = () => {
@@ -2285,39 +2420,27 @@ function createAsrRuntime(options) {
           }
           const sense = await senseP;
           return (sense && sense.trim() ? sense : settled) || "";
-        })().then((finalText) => {
+        })().then((text2) => {
+          const finalText = { text: text2, model: seg.model };
           if ((resetGen.get(sessionId) ?? 0) !== myGen) return finalText;
-          let fm = finalized.get(sessionId);
-          if (!fm) {
-            fm = /* @__PURE__ */ new Map();
-            finalized.set(sessionId, fm);
-          }
-          fm.set(epoch, finalText);
-          if (fm.size > 32) {
-            const busy = finalizing.get(sessionId);
-            for (const [k] of fm) {
-              if (busy?.has(k)) continue;
-              fm.delete(k);
-              break;
-            }
-          }
+          cacheFinal(sessionId, epoch, finalText);
           const ff = finalizing.get(sessionId);
           ff?.delete(epoch);
           if (ff && ff.size === 0) finalizing.delete(sessionId);
           return finalText;
         }).catch((e) => {
-          if ((resetGen.get(sessionId) ?? 0) !== myGen) return "";
+          if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: "" };
           const ff = finalizing.get(sessionId);
           ff?.delete(epoch);
           if (ff && ff.size === 0) finalizing.delete(sessionId);
           console.warn("[dsh-voice-mode] finalize failed: " + redactSecrets(e));
-          return "";
+          return { text: "" };
         });
         if (!inflightMap) {
           finalizing.set(sessionId, /* @__PURE__ */ new Map());
         }
         finalizing.get(sessionId).set(epoch, finalizeP);
-        return { text: await finalizeP };
+        return await finalizeP;
       });
     } finally {
       releaseRecognizer();
@@ -2332,14 +2455,11 @@ function createAsrRuntime(options) {
           sessSegs.delete(epoch);
         }
       }
-      if (sessSegs.size === 0) {
-        segments.delete(sid);
-        finalized.delete(sid);
-      }
+      if (sessSegs.size === 0) segments.delete(sid);
     }
-    for (const sid of finalized.keys()) {
+    for (const [sid, cache] of finalized) {
       if (segments.has(sid) || finalizing.has(sid)) continue;
-      finalized.delete(sid);
+      if (now - cache.updated > SEGMENT_IDLE_MS) finalized.delete(sid);
     }
     for (const [sid, at] of detectVadLastUse) {
       if (now - at > SEGMENT_IDLE_MS) {
@@ -2360,6 +2480,7 @@ function createAsrRuntime(options) {
   };
   return {
     feed,
+    generation: (sessionId) => resetGen.get(sessionId) ?? 0,
     detect: async (sessionId, samples) => {
       const vad = await ensureDetectVad(sessionId);
       if (!vad) return { isSpeech: false };
@@ -2369,8 +2490,16 @@ function createAsrRuntime(options) {
       while (!vad.isEmpty()) vad.pop();
       return { isSpeech: speech };
     },
-    reset: (sessionId) => {
+    reset: (sessionId, epoch) => {
       const sessSegs = segments.get(sessionId);
+      if (epoch !== void 0) {
+        const seg = sessSegs?.get(epoch);
+        if (seg) freeSegment(seg);
+        sessSegs?.delete(epoch);
+        if (sessSegs?.size === 0) segments.delete(sessionId);
+        cacheFinal(sessionId, epoch, { text: "" });
+        return;
+      }
       if (sessSegs) {
         for (const [, s] of sessSegs) {
           freeSegment(s);
@@ -2459,14 +2588,14 @@ function createAsrRuntime(options) {
         name: n.file,
         exists: (() => {
           try {
-            return statSync(join2(specDir, n.file)).isFile();
+            return statSync2(join4(specDir, n.file)).isFile();
           } catch {
             return false;
           }
         })(),
         size: (() => {
           try {
-            return statSync(join2(specDir, n.file)).size;
+            return statSync2(join4(specDir, n.file)).size;
           } catch {
             return 0;
           }
@@ -2474,21 +2603,21 @@ function createAsrRuntime(options) {
       }));
       const vadSize = (() => {
         try {
-          return statSync(join2(vadDir, VAD_FILES[0].file)).size;
+          return statSync2(join4(vadDir, VAD_FILES[0].file)).size;
         } catch {
           return 0;
         }
       })();
       const senseSize = (() => {
         try {
-          return statSync(join2(senseDir, SENSE_FILES[0].file)).size;
+          return statSync2(join4(senseDir, SENSE_FILES[0].file)).size;
         } catch {
           return 0;
         }
       })();
       const senseAllExist = SENSE_FILES.every((f) => {
         try {
-          const st = statSync(join2(senseDir, f.file));
+          const st = statSync2(join4(senseDir, f.file));
           return st.isFile() && st.size > 0;
         } catch {
           return false;
@@ -2500,7 +2629,7 @@ function createAsrRuntime(options) {
         asr: {
           repo: spec.repo,
           lang,
-          ready: asrFiles.every((f) => f.exists),
+          ready: asrFiles.every((f) => f.exists && f.size > 0),
           files: asrFiles,
           failLatchMs: Math.max(0, (failUntil.get(lang) ?? 0) - Date.now())
         },
@@ -2543,6 +2672,7 @@ var respondJson = (res, status, payload) => {
   res.end(JSON.stringify(payload));
 };
 function handleAsrRequest(asr, activeSessionId, req, res) {
+  const generation = activeSessionId ? asr.generation?.(activeSessionId) : void 0;
   const chunks = [];
   let received = 0;
   let tooLarge = false;
@@ -2592,8 +2722,20 @@ function handleAsrRequest(asr, activeSessionId, req, res) {
       respondJson(res, 403, { code: "unknown_session", error: "not the active voice session" });
       return;
     }
+    if (generation !== asr.generation?.(sessionId)) {
+      respondJson(res, 200, { text: "" });
+      return;
+    }
     if (reset) {
-      asr.reset(sessionId);
+      if (url.searchParams.get("scope") === "segment") {
+        if (!epochParam?.trim()) {
+          respondJson(res, 400, { code: "bad_request", error: "missing epoch" });
+          return;
+        }
+        asr.reset(sessionId, epoch);
+      } else {
+        asr.reset(sessionId);
+      }
       respondJson(res, 200, { ok: true });
       return;
     }
@@ -2618,6 +2760,7 @@ function handleAsrRequest(asr, activeSessionId, req, res) {
         return;
       }
       const body = { text: out.text };
+      if (out.model) body.model = out.model;
       if (out.endpoint) body.endpoint = true;
       if (out.isSpeech !== void 0) body.isSpeech = out.isSpeech;
       respondJson(res, 200, body);
@@ -3014,7 +3157,7 @@ var TtsQueue = class {
    */
   closed = false;
   /** 为某会话入队一句；若泵空闲则启动。 */
-  enqueue(sessionId, text) {
+  enqueue(sessionId, text, turn) {
     if (this.closed) return;
     if (this.awaitTurnEnd) this.openTurns.add(sessionId);
     let q = this.queues.get(sessionId);
@@ -3026,20 +3169,27 @@ var TtsQueue = class {
       console.warn("[dsh-voice-mode] TTS queue overflow, dropping oldest sentence");
       q.pending.shift();
     }
-    q.pending.push({ text, epoch: q.epoch });
+    q.pending.push({ text, epoch: q.epoch, turn });
     void this.pump(sessionId, q);
   }
   /**
-   * 弃掉某会话的所有积压并作废正在合成的句子（打断）。之后入队的句子
+   * 弃掉某会话的积压并作废正在合成的句子。onlyTurn 指定时仅撤销匹配回合。之后入队的句子
    * 获得新 epoch 正常播放。同时立刻中止在途合成（本地引擎杀子进程释放 CPU）。
    */
-  cancel(sessionId) {
+  cancel(sessionId, onlyTurn) {
     const q = this.queues.get(sessionId);
     const wasBusy = Boolean(q?.busy);
     if (q) {
-      this.clearBackoff(q);
-      q.epoch++;
-      q.pending.length = 0;
+      if (onlyTurn !== void 0) {
+        q.pending = q.pending.filter((item) => item.turn !== onlyTurn);
+        if (q.activeTurn !== onlyTurn) return;
+        q.epoch++;
+        for (const item of q.pending) item.epoch = q.epoch;
+      } else {
+        this.clearBackoff(q);
+        q.epoch++;
+        q.pending.length = 0;
+      }
     }
     const othersBusy = [...this.queues].some(([sid, other]) => sid !== sessionId && other.busy);
     if (wasBusy && !othersBusy) this.engine.interrupt?.();
@@ -3062,6 +3212,7 @@ var TtsQueue = class {
       while (q.pending.length > 0) {
         if (this.closed) break;
         const item = q.pending.shift();
+        q.activeTurn = item.turn;
         const MAX_SYNTH_ATTEMPTS = 3;
         const startedAt = Date.now();
         let buf = null;
@@ -3113,6 +3264,7 @@ var TtsQueue = class {
         const mime = frameMime ?? this.engine.mime;
         const dataFrame = {
           sessionId,
+          turn: item.turn,
           sentenceId,
           chunkId: 0,
           final: false,
@@ -3127,6 +3279,7 @@ var TtsQueue = class {
         }
         const finalFrame = {
           sessionId,
+          turn: item.turn,
           sentenceId,
           chunkId: 1,
           final: true,
@@ -3148,6 +3301,7 @@ var TtsQueue = class {
         this.onError?.(sessionId);
       }
     } finally {
+      q.activeTurn = void 0;
       q.busy = false;
       if (this.queues.get(sessionId) !== q) return;
       if (this.closed) return;
@@ -3243,8 +3397,7 @@ function resolveNativeRuntime(opts = {}) {
 
 // src/tts-local.ts
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-import { join as join3 } from "node:path";
-import { statSync as statSync2 } from "node:fs";
+import { join as join5 } from "node:path";
 var TTS_MODEL_REPO = "csukuangfj/sherpa-onnx-vits-zh-ll";
 var KOKORO_MODEL_DIR_INT8 = "csukuangfj/kokoro-int8-multi-lang-v1_1";
 var KOKORO_MODEL_DIR_FP32 = "csukuangfj/kokoro-multi-lang-v1_1";
@@ -3304,12 +3457,12 @@ function pcmToWav(pcm, sampleRate) {
 var VITS_SPEC = {
   files: TTS_MODEL_FILES,
   workerPaths: (dir) => ({
-    model: join3(dir, "model.onnx"),
-    lexicon: join3(dir, "lexicon.txt"),
-    tokens: join3(dir, "tokens.txt"),
-    date: join3(dir, "date.fst"),
-    phone: join3(dir, "phone.fst"),
-    number: join3(dir, "number.fst")
+    model: join5(dir, "model.onnx"),
+    lexicon: join5(dir, "lexicon.txt"),
+    tokens: join5(dir, "tokens.txt"),
+    date: join5(dir, "date.fst"),
+    phone: join5(dir, "phone.fst"),
+    number: join5(dir, "number.fst")
   }),
   defaultVoice: "suyingxue",
   toSid: voiceToSid
@@ -3325,14 +3478,14 @@ var KOKORO_SHARED_FILES = [
   { file: "phone-zh.fst", sha256: "1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7" }
 ];
 var kokoroWorkerPaths = (dir, modelFile) => ({
-  model: join3(dir, modelFile),
-  voices: join3(dir, "voices.bin"),
-  tokens: join3(dir, "tokens.txt"),
-  dataDir: join3(dir, "espeak-ng-data"),
-  lexicon: [join3(dir, "lexicon-us-en.txt"), join3(dir, "lexicon-zh.txt")].join(","),
-  date: join3(dir, "date-zh.fst"),
-  phone: join3(dir, "phone-zh.fst"),
-  number: join3(dir, "number-zh.fst"),
+  model: join5(dir, modelFile),
+  voices: join5(dir, "voices.bin"),
+  tokens: join5(dir, "tokens.txt"),
+  dataDir: join5(dir, "espeak-ng-data"),
+  lexicon: [join5(dir, "lexicon-us-en.txt"), join5(dir, "lexicon-zh.txt")].join(","),
+  date: join5(dir, "date-zh.fst"),
+  phone: join5(dir, "phone-zh.fst"),
+  number: join5(dir, "number-zh.fst"),
   lang: ""
 });
 function kokoroSpec(model) {
@@ -3360,7 +3513,7 @@ function createSherpaLocalEngine(options) {
   const kokoroModel = options.model ?? "int8";
   const spec = options.kind === "kokoro" ? kokoroSpec(kokoroModel) : VITS_SPEC;
   const repoName = options.kind === "kokoro" ? kokoroModelDir(kokoroModel) : TTS_MODEL_REPO;
-  const repoDir = join3(cacheDir, repoName);
+  const repoDir = join5(cacheDir, repoName);
   const workerPath = fileURLToPath2(new URL("./tts-vits-worker.cjs", import.meta.url));
   let child = null;
   let childInit = false;
@@ -3381,6 +3534,7 @@ function createSherpaLocalEngine(options) {
   let speed = 1;
   let ready = null;
   let engineLoading = false;
+  const localStatus = localModelStatus(repoDir, spec.files, options.kind === "kokoro");
   let engineError;
   let engineErrorCode;
   let nextId = 1;
@@ -3447,15 +3601,12 @@ function createSherpaLocalEngine(options) {
               const treeOk = await ensureModelTree({
                 repo: repoName,
                 repoDir,
-                subdir: "espeak-ng-data",
+                ...KOKORO_TREE,
+                revision: spec.files[0].revision,
                 primaryHost: modelHost(),
                 allowCustomHost,
                 broadcast: trackedBroadcast,
-                signal: dlAbort.signal,
-                // I-3：本地完整则 0 网络；无清单的旧缓存以哨兵 + 文件数兜底。
-                // 取上游整树文件数（HF API 实测 int8/fp32 均 355）：低于它一律联网补全，半成品树不会被误判完整。
-                sentinel: "espeak-ng-data/phontab",
-                minFiles: 355
+                signal: dlAbort.signal
               });
               if (closed) return;
               if (!treeOk) throw new Error("local TTS model download failed: espeak-ng-data");
@@ -3544,31 +3695,21 @@ function createSherpaLocalEngine(options) {
       }
     },
     status() {
-      const files = spec.files.map((f) => {
-        const p2 = join3(repoDir, f.file);
-        let exists = false;
-        let size = 0;
-        try {
-          const st = statSync2(p2);
-          exists = st.isFile();
-          size = st.size;
-        } catch {
-        }
-        return { name: f.file, exists, size };
-      });
+      const local = localStatus(!starting && !closed);
+      const loading = engineLoading || local.loading;
       return {
         engine: options.kind,
         ready: childInit === true,
-        loading: engineLoading,
+        loading,
         error: engineError,
         errorCode: engineErrorCode,
         progress: downloadProgress ?? void 0,
         local: {
           repo: repoName,
-          ready: files.every((f) => f.exists),
-          loading: engineLoading,
+          ready: local.ready,
+          loading,
           error: engineError,
-          files
+          files: local.files
         }
       };
     },
@@ -3730,6 +3871,9 @@ var en = {
   enterFail: "Failed to enter voice mode",
   disabled: "Voice mode disabled (plugin enabled=false)",
   sendFailKept: "Send failed; text kept in draft",
+  draftNotInserted: "Speech could not be inserted. Nothing was sent. Copy the text below or try again.",
+  retryDraft: "Insert into draft",
+  discardDraft: "Discard transcript",
   micDenied: "Microphone denied: allow mic access for this site",
   micBusy: "Microphone is in use by another program \u2014 close it and retry",
   micUnavailable: "Microphone unavailable",
@@ -3742,26 +3886,27 @@ var en = {
   buttonListening: "Listening",
   holdToTalk: "Hold to talk",
   releaseToSend: "Release to send",
+  releaseToDraft: "Release to keep draft",
   entering: "Entering\u2026",
   voiceBtn: "Voice",
   ariaActive: "Voice mode active",
   ariaEnter: "Enter voice mode",
   ariaPendingCancelHint: "activate again to cancel",
-  titleHold: "Hold-to-talk mode \xB7 hold mic or Ctrl to speak, release to send; Esc cancels, double-Esc exits",
-  titleHoldMac: "Hold-to-talk mode \xB7 hold mic or \u2303 Control to speak, release to send; Esc cancels, double-Esc exits",
+  titleHold: "Hold-to-talk mode \xB7 hold mic or Ctrl to speak, {release}; Esc cancels, double-Esc exits",
+  titleHoldMac: "Hold-to-talk mode \xB7 hold mic or \u2303 Control to speak, {release}; Esc cancels, double-Esc exits",
   titleToggle: "Continuous listening \xB7 hold and release Ctrl while speaking to send now; Esc stops playback, click or double-Esc exits",
   titleToggleMac: "Continuous listening \xB7 hold and release \u2303 Control while speaking to send now; Esc stops playback, click or double-Esc exits",
   titleOnce: "One-shot mode \xB7 speak once to auto-send, exits after the reply finishes reading; click or double-Esc to exit",
   titleEnter: "Enter voice mode",
-  titleEnterHold: "Hold to talk: press and hold the mic directly to speak (release to send), or use the shortcut to enter",
+  titleEnterHold: "Hold to talk: press and hold the mic directly to speak ({release}), or use the shortcut to enter",
   titleShortcutSuffix: " (shortcut: {keys})",
   titleShortcutComposerSuffix: " (shortcut: {keys}; in composer: {composerKeys})",
   loadingModel: "Loading model\u2026",
   listening: "Listening\u2026",
   thinking: "Thinking\u2026",
-  barHold: "Hold to talk \xB7 hold the mic button or Ctrl to speak, release to send (Esc cancels)",
-  barHoldMac: "Hold to talk \xB7 hold the mic button or \u2303 Control to speak, release to send (Esc cancels)",
-  barHolding: "Recording \u2014 release to send (slide up or press Esc to cancel)",
+  barHold: "Hold to talk \xB7 hold the mic button or Ctrl to speak, {release} (Esc cancels)",
+  barHoldMac: "Hold to talk \xB7 hold the mic button or \u2303 Control to speak, {release} (Esc cancels)",
+  barHolding: "Recording \u2014 {release} (slide up or press Esc to cancel)",
   barOnce: "One-shot \xB7 speak your request; sends on pause and exits after reading",
   barListening: "Voice mode \xB7 listening\u2026",
   wakeWord: "Wake word",
@@ -3956,7 +4101,7 @@ var en = {
   descSilence: "Silence pause before a sentence is committed (default 1500 ms; at least 250 ms of speech required, guards against noise triggers)",
   descIdle: "Auto-exit voice mode after idle minutes (default 5; a 30-second countdown warning appears before exit)",
   descModelHost: "ASR model download source (official source / mirror, or any custom URL)",
-  descAutoSend: "Auto-send once quiet (consecutive segments join into one message; off = draft only; holding Ctrl while speaking sends immediately; in hold mode, releasing sends)",
+  descAutoSend: "Send after a pause or when you release push-to-talk. Turn off to keep a draft. In continuous mode, hold Ctrl while speaking to send immediately.",
   // 批 7N 重做 5/5：clarify that toggling takes effect on next session entry (not the current one).
   descAutoResume: "Auto-resume voice mode when switching back to the last voice session (default off; takes effect on next session entry \u2014 auto-enters voice mode and restores the last session; when disabled, you must press Ctrl+Shift+V to re-enter)",
   descSpokenFormat: "Inject spoken-format prompt into voice replies (colloquial, short sentences, no Markdown; default on, live)",
@@ -3983,21 +4128,21 @@ var en = {
   ttsRetryingNotice: "Retrying read-aloud ({attempt}/{max})\u2026",
   tabPreemptedNotice: "Voice mode was taken over by another tab",
   firstUseToggle: "Speak directly \u2014 pauses commit and send; speak or hold the mic to interrupt replies",
-  firstUseHold: "Hold the mic button or Ctrl to speak, release to send; press Esc or slide up to cancel",
-  firstUseHoldMac: "Hold the mic button or \u2303 Control (Ctrl, not \u2318 Command) to speak, release to send; Esc cancels",
+  firstUseHold: "Hold the mic button or Ctrl to speak, {release}; press Esc or slide up to cancel",
+  firstUseHoldMac: "Hold the mic button or \u2303 Control (Ctrl, not \u2318 Command) to speak, {release}; Esc cancels",
   firstUseOnce: "Speak one request \u2014 it sends after a pause and exits once the reply finishes reading",
   firstUseWake: 'Say the wake word "{wake}" to start speaking (or say it together with your request)',
   modeInlineToggle: "Speak directly after entering \u2014 pauses auto-send; hold and release Ctrl while speaking to send now",
   modeInlineToggleMac: "Speak directly after entering \u2014 pauses auto-send; hold and release \u2303 Control while speaking to send now",
-  modeInlineHold: "Hold the mic directly from idle, or enter voice mode and hold Ctrl to speak, release to send, Esc to cancel",
-  modeInlineHoldMac: "Hold the mic directly from idle, or enter voice mode and hold \u2303 Control (not \u2318 Command) to speak, release to send, Esc to cancel",
+  modeInlineHold: "Hold the mic directly from idle, or enter voice mode and hold Ctrl to speak, {release}, Esc to cancel",
+  modeInlineHoldMac: "Hold the mic directly from idle, or enter voice mode and hold \u2303 Control (not \u2318 Command) to speak, {release}, Esc to cancel",
   modeInlineOnce: "Speak one request to auto-send; exits voice mode automatically once the reply finishes reading",
   bargeInInlineDetect: "Probes native echo cancellation: speak to interrupt when active; switches to hold-to-interrupt on open speakers",
   bargeInInlineAuto: "Speak directly to interrupt playback (recommended with headphones or in quiet rooms)",
   bargeInInlineManual: "Best for speakers: speak normally when idle; hold mic or Ctrl during playback to interrupt without echo false triggers",
   bargeInInlineManualMac: "Best for speakers: speak normally when idle; hold mic or \u2303 Control during playback to interrupt without echo false triggers",
-  shortcutBuiltInNote: "Built-in keys: hold Ctrl to speak in Hold-to-talk (release sends); hold and release Ctrl in Continuous mode to send now; Esc stops playback/cancels, double-Esc exits.",
-  shortcutBuiltInNoteMac: "Built-in keys (Mac): hold \u2303 Control (not \u2318 Command) to speak in Hold-to-talk; hold and release \u2303 Control in Continuous mode to send now; Esc stops/cancels, double-Esc exits.",
+  shortcutBuiltInNote: "Built-in keys: hold Ctrl to speak in Hold-to-talk ({release}); hold and release Ctrl in Continuous mode to send now; Esc stops playback/cancels, double-Esc exits.",
+  shortcutBuiltInNoteMac: "Built-in keys (Mac): hold \u2303 Control (not \u2318 Command) to speak in Hold-to-talk ({release}); hold and release \u2303 Control in Continuous mode to send now; Esc stops/cancels, double-Esc exits.",
   descBackchannelYield: 'When the user says a short answer like "mm-hmm/right" while the agent is reading aloud, yield automatically (skip the current TTS sentence + drop frames for 1.5s; if the user really wants to speak, the existing hardBreak takes over; off = no yielding, behavior matches before this change). Only triggers in hold-to-talk mode: in continuous-listening mode speech is not recognized during playback (speaking is treated as an interrupt)',
   // Issue #15 batch 1 / ADR-0012: barge-in speech salvage.
   descBargeInSalvage: "When you speak to interrupt while the agent is reading aloud, keep what you said from speech onset to break confirmation and merge it into recognition (fixes swallowed break-in speech; off = discard pre-break audio; recommended off only on speakers without echo cancellation)",
@@ -5007,11 +5152,11 @@ var MimoTtsEngine2 = class {
 // src/settings-store.ts
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join as join4 } from "node:path";
+import { dirname, join as join6 } from "node:path";
 var SETTINGS_FILE_NAME = "voice-mode.settings.json";
 function settingsFilePath(profileHome) {
-  const home = typeof profileHome === "string" && profileHome ? profileHome : process.env.DSH_HOME || join4(homedir(), ".dsh");
-  return join4(home, SETTINGS_FILE_NAME);
+  const home = typeof profileHome === "string" && profileHome ? profileHome : process.env.DSH_HOME || join6(homedir(), ".dsh");
+  return join6(home, SETTINGS_FILE_NAME);
 }
 function pickKnownKeys(input, keys) {
   const out = {};
@@ -5098,7 +5243,7 @@ function parseLegacyVoiceSection(text) {
 function readLegacyVoiceSettings(dir, keys) {
   for (const name2 of ["settings.yaml", "settings.yaml.imported"]) {
     try {
-      const parsed = parseLegacyVoiceSection(readFileSync(join4(dir, name2), "utf8"));
+      const parsed = parseLegacyVoiceSection(readFileSync(join6(dir, name2), "utf8"));
       const picked = pickKnownKeys(parsed, keys);
       if (Object.keys(picked).length > 0) return picked;
     } catch {
@@ -5141,7 +5286,7 @@ var respondJson2 = (res, status, payload) => {
 var VOICE_SPOKEN_SECTION = "voice-mode:spoken-format";
 var VOICE_SPOKEN_SECTION_ORDER = 10300;
 var inject = ["webServer", "settings", "sessions"];
-var defaultModelCacheDir = () => process.platform === "win32" ? join5(process.env.LOCALAPPDATA ?? join5(homedir2(), "AppData", "Local"), "dsh-voice-mode", "models") : join5(homedir2(), ".cache", "dsh-voice-mode", "models");
+var defaultModelCacheDir = () => process.platform === "win32" ? join7(process.env.LOCALAPPDATA ?? join7(homedir2(), "AppData", "Local"), "dsh-voice-mode", "models") : join7(homedir2(), ".cache", "dsh-voice-mode", "models");
 var VOICE_SETTINGS_DEFAULTS = {
   ttsEngine: "edge",
   kokoroModel: "int8",
@@ -5834,6 +5979,12 @@ function apply(ctx, config) {
       return;
     }
     vset = next;
+    if (prev.readAloud !== next.readAloud) {
+      if (next.readAloud === "off" && activeVoiceSession) queue.cancel(activeVoiceSession);
+      if (prev.readAloud === "always" && focusedSessionId && focusedSessionId !== activeVoiceSession) {
+        queue.cancel(focusedSessionId);
+      }
+    }
     broadcast("display", displayOf(next));
     const reason = engineRebuildReason(prev, next, engineKind, activeKokoroModel);
     if (reason === "engine-switch") {
@@ -5936,7 +6087,6 @@ function apply(ctx, config) {
       queue,
       broadcast,
       (state) => {
-        const turn = turnOfSession.get(sessionId)?.turn;
         if (state === "listening") {
           tapInFlight.delete(sessionId);
           if (focusedSessionId !== sessionId && activeVoiceSession !== sessionId) {
@@ -5944,14 +6094,20 @@ function apply(ctx, config) {
           }
         }
         if ((turnGen.get(sessionId) ?? 0) !== gen) return;
-        setTurn(sessionId, state, turn);
+        setTurn(sessionId, state, pos?.turn);
       },
-      vset.readAloud !== "off",
-      () => readMuted.has(sessionId) || turnGen.get(sessionId) !== gen
+      pos?.turn,
+      () => readMuted.has(sessionId) || turnGen.get(sessionId) !== gen || vset.readAloud === "off" || sessionId !== activeVoiceSession && vset.readAloud !== "always"
     );
   });
-  ctx.on("agent/turn-stopping", ({ agent }) => queue.noteTurnEnd(agent.id));
-  ctx.on("agent/error", ({ agent }) => queue.noteTurnEnd(agent.id));
+  const finishTurn = (sessionId) => {
+    if (sessionId === activeVoiceSession && vset.readAloud !== "off" && !readMuted.has(sessionId) && !queue.isIdle(sessionId)) {
+      broadcast("tts-busy", { sessionId, turn: turnOfSession.get(sessionId)?.turn });
+    }
+    queue.noteTurnEnd(sessionId);
+  };
+  ctx.on("agent/turn-stopping", ({ agent }) => finishTurn(agent.id));
+  ctx.on("agent/error", ({ agent }) => finishTurn(agent.id));
   ctx.on("agent/pre-step", ({ agent, turn, step }, next) => {
     const sid = agent.id;
     if (sid === activeVoiceSession || sid === focusedSessionId) turnOfSession.set(sid, { turn, step });
@@ -6342,7 +6498,7 @@ function apply(ctx, config) {
             respondJson2(res, 400, { code: "bad_request", error: "invalid json" });
             return;
           }
-          const dirs = engine === "kokoro" ? [kokoroModelDir("int8"), kokoroModelDir("fp32")].map((d) => join5(config.cacheDir, d)) : [join5(config.cacheDir, TTS_MODEL_REPO)];
+          const dirs = engine === "kokoro" ? [kokoroModelDir("int8"), kokoroModelDir("fp32")].map((d) => join7(config.cacheDir, d)) : [join7(config.cacheDir, TTS_MODEL_REPO)];
           void Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true }))).then(() => {
             if (engineKind === engine) {
               queue.setEngine(makeEngine(engine));
@@ -6481,11 +6637,13 @@ function apply(ctx, config) {
           let sessionId;
           let keepAsr = false;
           let isInterrupt = false;
+          let targetTurn;
           try {
             const parsed = JSON.parse(body || "{}");
             sessionId = parsed.sessionId;
             keepAsr = parsed.keepAsr === true;
             isInterrupt = parsed.reason === "interrupt";
+            if (typeof parsed.turn === "number" && Number.isSafeInteger(parsed.turn)) targetTurn = parsed.turn;
           } catch {
           }
           if (sessionId && (sessionId === activeVoiceSession || sessionId === focusedSessionId)) {
@@ -6493,9 +6651,15 @@ function apply(ctx, config) {
               respondJson2(res, 429, { code: "rate_limited", error: "rate limited" });
               return;
             }
+            const currentTurn = turnOfSession.get(sessionId)?.turn;
+            if (targetTurn !== void 0 && currentTurn !== void 0 && targetTurn !== currentTurn) {
+              queue.cancel(sessionId, targetTurn);
+              respondJson2(res, 200, { ok: true });
+              return;
+            }
             queue.cancel(sessionId);
             if (isInterrupt) queue.abandonTurn(sessionId);
-            readMuted.set(sessionId, { turn: turnOfSession.get(sessionId)?.turn ?? null, streams: 0 });
+            readMuted.set(sessionId, { turn: currentTurn ?? null, streams: 0 });
             if (!keepAsr && sessionId === activeVoiceSession) asr.reset(sessionId);
           }
           respondJson2(res, 200, { ok: true });
@@ -6796,7 +6960,7 @@ function collectBody(req, res, maxBytes, onBody) {
   req.on("error", () => {
   });
 }
-async function* tapActiveStream(sessionId, inner, queue, broadcast, onTurn, speak = true, muted = () => false) {
+async function* tapActiveStream(sessionId, inner, queue, broadcast, onTurn, turn, muted) {
   const segmenter = new SentenceSegmenter();
   let firstTokenBroadcast = false;
   let firstSentenceBroadcast = false;
@@ -6806,7 +6970,7 @@ async function* tapActiveStream(sessionId, inner, queue, broadcast, onTurn, spea
     if (flushed) return;
     flushed = true;
     for (const s of segmenter.flush()) {
-      if (speak && !muted()) queue.enqueue(sessionId, s);
+      if (!muted()) queue.enqueue(sessionId, s, turn);
     }
   };
   try {
@@ -6822,7 +6986,7 @@ async function* tapActiveStream(sessionId, inner, queue, broadcast, onTurn, spea
             firstSentenceBroadcast = true;
             broadcast("latency", { sessionId, stage: "first-sentence-text" });
           }
-          if (speak && !muted()) queue.enqueue(sessionId, s);
+          if (!muted()) queue.enqueue(sessionId, s, turn);
         }
       }
       if (chunk.type === "tool-call-delta" && chunk.name) {

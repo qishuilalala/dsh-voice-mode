@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "5fa6c5b";
+globalThis.__DSHVM_BUILD_TAG__ = "0872d6a";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -780,9 +780,15 @@ var PARTIAL_MIN_S = 0.4;
 var PARTIAL_MAX_S = 30;
 var HOLD_SECOND_MAX_BYTES = 3 * 1024 * 1024;
 var BUFFER_SIZE = 1024;
-function createAsrEngine(config, sessionId) {
+function createAsrEngine(settings, sessionId) {
+  const config = { ...settings, mode: settings.mode ?? "toggle" };
+  let segmentEnglish = false;
+  const beginSegment = () => {
+    config.silenceMs = settings.silenceMs;
+    segmentEnglish = settings.streamingAsrModel?.() === "en";
+  };
   const wakeWord = (config.wakeWord ?? "").trim().toLowerCase().replace(/[\s\u3000]+/g, "");
-  const wakeEnabled = wakeWord !== "" && config.mode !== "hold";
+  let wakeEnabled = wakeWord !== "" && config.mode !== "hold";
   let runtimeBargeInMode = config.bargeInMode ?? "auto";
   let state = "idle";
   const stateListeners = /* @__PURE__ */ new Set();
@@ -833,12 +839,13 @@ function createAsrEngine(config, sessionId) {
   let lastPollAt = 0;
   let partialInFlight = false;
   let resetGate = Promise.resolve();
-  let hostResetPending = false;
+  let resettingSession;
   let segmentEpoch = 0;
   let discardGen = 0;
   let finalizeSeq = 0;
   let nextEmitSeq = 1;
   const pendingFinals = /* @__PURE__ */ new Map();
+  const lateFinals = /* @__PURE__ */ new Map();
   let wakeSilenceMs = 0;
   let wakeConsumed = false;
   let forcePending = false;
@@ -875,7 +882,7 @@ function createAsrEngine(config, sessionId) {
   };
   const emit = (listeners2, text, meta) => {
     const t3 = text.trim();
-    if (!t3) return;
+    if (!t3 && !meta?.force) return;
     for (const fn of listeners2) {
       try {
         fn(t3, meta);
@@ -888,13 +895,37 @@ function createAsrEngine(config, sessionId) {
       const item = pendingFinals.get(nextEmitSeq);
       pendingFinals.delete(nextEmitSeq);
       nextEmitSeq++;
-      if (item && item.discardGen === discardGen && (active || draining)) emit(transcriptListeners, item.text, item.meta);
+      if (item && item.discardGen === discardGen && (active || draining)) {
+        emit(transcriptListeners, item.text, draining ? { force: false, flushed: true } : item.meta);
+      }
     }
   };
   const settleFinal = (seq, item) => {
+    const late = lateFinals.get(seq);
+    if (!late && seq < nextEmitSeq) return;
     pendingFinals.set(seq, item);
-    flushOrderedFinals();
+    if (late) late.drain();
+    else flushOrderedFinals();
     wakeDrainWaiters();
+  };
+  const forgetFinals = () => {
+    while (nextEmitSeq <= finalizeSeq) pendingFinals.delete(nextEmitSeq++);
+    wakeDrainWaiters();
+  };
+  const detachFinals = (last, save) => {
+    const generation = discardGen;
+    let cursor = nextEmitSeq;
+    const drain = () => {
+      while (cursor <= last && pendingFinals.has(cursor)) {
+        const item = pendingFinals.get(cursor);
+        pendingFinals.delete(cursor);
+        lateFinals.delete(cursor++);
+        if (item?.discardGen === generation && item.text) save?.(item.text);
+      }
+    };
+    const batch = { generation, drain };
+    while (nextEmitSeq <= last) lateFinals.set(nextEmitSeq++, batch);
+    drain();
   };
   const resetFailStreaks = () => {
     partialFailStreak = 0;
@@ -1009,6 +1040,7 @@ function createAsrEngine(config, sessionId) {
       }
       const out = await res.json();
       if (epoch !== segmentEpoch || !active) return;
+      if (out.model) segmentEnglish = out.model === "en";
       if (state === "wake" && wakeEnabled) {
         uploadedSamples = Math.max(uploadedSamples, from2 + samples.length);
         partialFailStreak = 0;
@@ -1028,7 +1060,7 @@ function createAsrEngine(config, sessionId) {
       if (state === "loading-model") setState("speech");
       emit(partialListeners, wakeConsumed ? stripWakePrefix(out.text ?? "", wakeWord) : out.text ?? "");
       if (config.backchannelYield !== false && // 默认 true（I10 豁免）；显式 false 时跳过
-      speechActive && (config.isPlaying?.() ?? false) && matchBackchannel(out.text ?? "", config.streamingAsrModel?.() === "en")) {
+      speechActive && (config.isPlaying?.() ?? false) && matchBackchannel(out.text ?? "", segmentEnglish)) {
         yieldedSegment = true;
         config.onBackchannel?.();
       }
@@ -1096,18 +1128,22 @@ function createAsrEngine(config, sessionId) {
       }
     }
   };
-  const resetHostStream = () => {
+  const resetHostStream = (epoch) => {
     const prev = resetGate;
     let release;
     resetGate = new Promise((r) => {
       release = r;
     });
+    const gate = resetGate;
+    if (epoch === void 0) resettingSession = gate;
     return (async () => {
       await prev;
       try {
-        await fetch(`${asrUrl(false)}&reset=1`, { method: "POST", signal: AbortSignal.timeout(5e3) });
+        const scope = epoch === void 0 ? "" : "&scope=segment";
+        await fetch(`${asrUrl(false, void 0, epoch)}&reset=1${scope}`, { method: "POST", signal: AbortSignal.timeout(5e3) });
       } catch {
       }
+      if (resettingSession === gate) resettingSession = void 0;
       release();
     })();
   };
@@ -1126,8 +1162,7 @@ function createAsrEngine(config, sessionId) {
   const clearWakeSegment = () => {
     partialFailStreak = 0;
     detectFailStreak = 0;
-    segmentEpoch++;
-    discardGen++;
+    const wakeEpoch = segmentEpoch++;
     segment = [];
     segmentMs = 0;
     speechMs = 0;
@@ -1140,7 +1175,7 @@ function createAsrEngine(config, sessionId) {
     holdTrimmed = false;
     prePad = [];
     uploadedSamples = 0;
-    void resetHostStream();
+    void resetHostStream(wakeEpoch);
   };
   const finalizeSegment = (force = false, flushed = false) => {
     if (segment.length === 0) return;
@@ -1165,6 +1200,7 @@ function createAsrEngine(config, sessionId) {
       settleFinal(mySeq, item ? { ...item, discardGen: discardSnapshot } : null);
     };
     const canSettle = () => (active || draining) && discardGen === discardSnapshot;
+    const canRead = (res) => canSettle() || res.status === 200 && lateFinals.get(mySeq)?.generation === discardSnapshot;
     const meta = flushed ? { force: forcePending, flushed: true } : { force: forcePending };
     const consumedWake = wakeConsumed;
     wakeConsumed = false;
@@ -1172,6 +1208,7 @@ function createAsrEngine(config, sessionId) {
     salvagedSegment = false;
     const wasYielded = yieldedSegment;
     yieldedSegment = false;
+    const requestedEnglish = segmentEnglish;
     const wasHoldTrimmed = holdTrimmed;
     holdTrimmed = false;
     forcePending = false;
@@ -1185,9 +1222,12 @@ function createAsrEngine(config, sessionId) {
     utteranceEndAt = null;
     setState("transcribing");
     void (async () => {
-      if (hostResetPending) {
-        hostResetPending = false;
-        await resetGate;
+      if (resettingSession) {
+        await resettingSession;
+        if (!canSettle()) {
+          settle(null);
+          return;
+        }
       }
       emitTelemetry("submitted");
       const MAX_FINAL_ATTEMPTS = 3;
@@ -1220,7 +1260,7 @@ function createAsrEngine(config, sessionId) {
           if (attempt === MAX_FINAL_ATTEMPTS - 1) console.warn("[dsh-voice-mode] finalize fetch failed (retries exhausted)");
           continue;
         }
-        if (!canSettle()) {
+        if (!canRead(res)) {
           settle(null);
           return;
         }
@@ -1247,7 +1287,7 @@ function createAsrEngine(config, sessionId) {
               }
             }, 5e3);
           });
-          if (!canSettle()) {
+          if (!canRead(res)) {
             settle(null);
             return;
           }
@@ -1287,7 +1327,7 @@ function createAsrEngine(config, sessionId) {
             } catch {
             }
           }
-          if (!canSettle()) {
+          if (!canRead(res)) {
             settle(null);
             return;
           }
@@ -1315,17 +1355,19 @@ function createAsrEngine(config, sessionId) {
           if (attempt === MAX_FINAL_ATTEMPTS - 1) console.warn("[dsh-voice-mode] finalize response is not JSON (retries exhausted)");
           continue;
         }
+        const rawText = out.text ?? "";
+        const finalText = consumedWake ? stripWakePrefix(rawText, wakeWord) : rawText;
+        const english = out.model ? out.model === "en" : requestedEnglish;
+        const backchannel = (wasSalvaged || wasYielded) && matchBackchannel(finalText, english);
         if (!canSettle()) {
-          settle(null);
+          settle(canRead(res) && finalText && !backchannel ? { text: finalText } : null);
           return;
         }
         if (myRound === telemetryRound) emitTelemetry("final-ready");
         resetFailStreaks();
         restoreState();
-        const rawText = out.text ?? "";
-        const finalText = consumedWake ? stripWakePrefix(rawText, wakeWord) : rawText;
         if (finalText) {
-          if ((wasSalvaged || wasYielded) && matchBackchannel(finalText)) {
+          if (backchannel) {
             emit(noticeListeners, "backchannelDropped");
             if (active && wakeEnabled && !speechActive && !holdActive) setState("listening");
             settle(null);
@@ -1334,7 +1376,7 @@ function createAsrEngine(config, sessionId) {
           if (wasHoldTrimmed) emit(noticeListeners, "holdTrimmedNotice");
           settle({ text: finalText, meta });
         } else {
-          settle(null);
+          settle(meta.force && config.mode === "hold" && !draining ? { text: "", meta } : null);
           if (consumedWake && active && !speechActive && !holdActive) {
             setState("listening");
           }
@@ -1468,7 +1510,6 @@ function createAsrEngine(config, sessionId) {
         if (uploadedSamples > 0) {
           uploadedSamples = 0;
           segmentEpoch++;
-          hostResetPending = true;
           void resetHostStream();
         }
       }
@@ -1480,6 +1521,7 @@ function createAsrEngine(config, sessionId) {
         prePad = [];
       } else if (rms > SPEECH_RMS) {
         if (segment.length === 0) {
+          beginSegment();
           for (const p of prePad) segment.push(p);
         }
         prePad = [];
@@ -1502,6 +1544,7 @@ function createAsrEngine(config, sessionId) {
         if (speechActive) finalizeSegment(true);
       } else {
         if (!speechActive) {
+          beginSegment();
           speechActive = true;
           detectChunks = [];
           detectSent = 0;
@@ -1531,8 +1574,7 @@ function createAsrEngine(config, sessionId) {
         if (speechMs >= MIN_SPEECH_MS) {
           finalizeSegment();
         } else {
-          segmentEpoch++;
-          discardGen++;
+          const noiseEpoch = segmentEpoch++;
           segment = [];
           speechActive = false;
           salvagedSegment = false;
@@ -1544,7 +1586,7 @@ function createAsrEngine(config, sessionId) {
           prePad = [];
           utteranceEndAt = null;
           uploadedSamples = 0;
-          void resetHostStream();
+          void resetHostStream(noiseEpoch);
           setState("listening");
         }
       }
@@ -1699,6 +1741,7 @@ function createAsrEngine(config, sessionId) {
     inFlush = true;
     segmentEpoch++;
     discardGen++;
+    forgetFinals();
     forcePending = false;
     holdActive = false;
     holdTrimmed = false;
@@ -1758,9 +1801,20 @@ function createAsrEngine(config, sessionId) {
     drainWaiters = [];
     for (const fn of list) fn();
   };
-  return {
+  const engine = {
     get state() {
       return state;
+    },
+    setMode(mode) {
+      if (mode === config.mode) return;
+      config.mode = mode;
+      wakeEnabled = wakeWord !== "" && mode !== "hold";
+      if (active) {
+        holdActive = false;
+        preRoll = [];
+        void engine.discardSegment();
+      }
+      if (active || state === "wake" || state === "listening") setState(wakeEnabled ? "wake" : "listening");
     },
     get holding() {
       return holdActive;
@@ -1775,9 +1829,9 @@ function createAsrEngine(config, sessionId) {
       if (!pass && gateQueryScope) preRollSeedWall = null;
       return pass;
     },
-    /** 保序定稿缓冲未清空（含已落定但被更早序号阻塞的项）。 */
+    /** 已分配序号但尚未发射，包括等待响应和等候前句的两种情况。 */
     hasPendingFinals() {
-      return pendingFinals.size > 0;
+      return nextEmitSeq <= finalizeSeq;
     },
     /** 作废抢救种子（客户端放弃本次检测时调用——语义见 AsrEngine.invalidateSalvageSeed）。
      *  Issue #15 R15-5：补「从未问过门控」的放弃路径（确认帧数未达门槛 / 迟滞衰减归零）：
@@ -1797,6 +1851,7 @@ function createAsrEngine(config, sessionId) {
       const myStartSeq = startSeq;
       segmentEpoch++;
       discardGen++;
+      forgetFinals();
       partialFailStreak = 0;
       detectFailStreak = 0;
       lastPollAt = 0;
@@ -1838,7 +1893,7 @@ function createAsrEngine(config, sessionId) {
       await stopRecorder();
       if (startSeq === myStopSeq) setState("idle");
     },
-    async flushAndStop(timeoutMs = 3e3) {
+    async flushAndStop(timeoutMs = 3e3, saveLate) {
       stopRequested = true;
       inFlush = true;
       const myFlushCtx = audioCtx;
@@ -1912,6 +1967,7 @@ function createAsrEngine(config, sessionId) {
         draining = false;
       }
       if (startSeq === myStopSeq) {
+        if (nextEmitSeq <= targetSeq) detachFinals(targetSeq, saveLate);
         await stopRecorder();
         if (startSeq === myStopSeq) setState("idle");
       }
@@ -1928,8 +1984,9 @@ function createAsrEngine(config, sessionId) {
       if (!active || holdActive) return;
       holdActive = true;
       holdTrimmed = false;
-      segmentEpoch++;
-      discardGen++;
+      const previousEpoch = segmentEpoch++;
+      if (segment.length > 0) void resetHostStream(previousEpoch);
+      beginSegment();
       wakeConsumed = false;
       salvagedSegment = false;
       yieldedSegment = false;
@@ -1952,6 +2009,7 @@ function createAsrEngine(config, sessionId) {
       segmentEpoch++;
       const myEpoch = segmentEpoch;
       discardGen++;
+      forgetFinals();
       holdTrimmed = false;
       partialFailStreak = 0;
       detectFailStreak = 0;
@@ -1985,6 +2043,7 @@ function createAsrEngine(config, sessionId) {
         const seeded = preRoll.slice(i);
         const seededMs = seeded.reduce((n, c) => n + c.length / SAMPLE_RATE2 * 1e3, 0);
         if (seeded.length > 0 && seededMs > 0) {
+          beginSegment();
           for (const c of seeded) segment.push(c);
           segmentMs = seededMs;
           speechMs = seededMs;
@@ -2012,7 +2071,6 @@ function createAsrEngine(config, sessionId) {
       holdActive = false;
       if (cancel) {
         segmentEpoch++;
-        discardGen++;
         holdTrimmed = false;
         segment = [];
         uploadedSamples = 0;
@@ -2082,6 +2140,7 @@ function createAsrEngine(config, sessionId) {
       };
     }
   };
+  return engine;
 }
 
 // src/aec.ts
@@ -2283,6 +2342,9 @@ var zh = {
   enterFail: "\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F\u5931\u8D25",
   disabled: "\u8BED\u97F3\u6A21\u5F0F\u5DF2\u7981\u7528\uFF08\u63D2\u4EF6 enabled=false\uFF09",
   sendFailKept: "\u53D1\u9001\u5931\u8D25\uFF0C\u5DF2\u4FDD\u7559\u5728\u8349\u7A3F",
+  draftNotInserted: "\u8BED\u97F3\u672A\u5199\u5165\uFF0C\u672A\u53D1\u9001\u3002\u53EF\u590D\u5236\u4E0B\u65B9\u6587\u5B57\u6216\u91CD\u8BD5\u3002",
+  retryDraft: "\u91CD\u65B0\u586B\u5165\u8349\u7A3F",
+  discardDraft: "\u4E22\u5F03\u8FD9\u6BB5\u8BED\u97F3\u6587\u5B57",
   micDenied: "\u9EA6\u514B\u98CE\u88AB\u62D2\u7EDD\uFF1A\u8BF7\u5728\u6D4F\u89C8\u5668\u5730\u5740\u680F\u5141\u8BB8\u9EA6\u514B\u98CE\u6743\u9650",
   micBusy: "\u9EA6\u514B\u98CE\u88AB\u5176\u4ED6\u7A0B\u5E8F\u5360\u7528\uFF1A\u8BF7\u5173\u95ED\u5360\u7528\u7A0B\u5E8F\u540E\u91CD\u8BD5",
   micUnavailable: "\u9EA6\u514B\u98CE\u4E0D\u53EF\u7528",
@@ -2295,26 +2357,27 @@ var zh = {
   buttonListening: "\u8046\u542C\u4E2D",
   holdToTalk: "\u6309\u4F4F\u8BF4\u8BDD",
   releaseToSend: "\u677E\u5F00\u53D1\u9001",
+  releaseToDraft: "\u677E\u5F00\u4FDD\u7559\u8349\u7A3F",
   entering: "\u8FDB\u5165\u4E2D\u2026",
   voiceBtn: "\u8BED\u97F3",
   ariaActive: "\u8BED\u97F3\u6A21\u5F0F\u8FDB\u884C\u4E2D",
   ariaEnter: "\u8FDB\u5165\u8BED\u97F3\u5BF9\u8BDD\u6A21\u5F0F",
   ariaPendingCancelHint: "\u518D\u6309\u4E00\u6B21\u53D6\u6D88",
-  titleHold: "\u6309\u4F4F\u8BF4\u8BDD\u6A21\u5F0F \xB7 \u6309\u4F4F\u9EA6\u514B\u98CE\u6216\u957F\u6309 Ctrl \u8BF4\u8BDD\uFF0C\u677E\u5F00\u53D1\u9001\uFF1BEsc \u653E\u5F03\u672C\u53E5\uFF0C\u53CC\u51FB Esc \u9000\u51FA",
-  titleHoldMac: "\u6309\u4F4F\u8BF4\u8BDD\u6A21\u5F0F \xB7 \u6309\u4F4F\u9EA6\u514B\u98CE\u6216\u957F\u6309 \u2303 Control \u8BF4\u8BDD\uFF0C\u677E\u5F00\u53D1\u9001\uFF1BEsc \u653E\u5F03\u672C\u53E5\uFF0C\u53CC\u51FB Esc \u9000\u51FA",
+  titleHold: "\u6309\u4F4F\u8BF4\u8BDD\u6A21\u5F0F \xB7 \u6309\u4F4F\u9EA6\u514B\u98CE\u6216\u957F\u6309 Ctrl \u8BF4\u8BDD\uFF0C{release}\uFF1BEsc \u653E\u5F03\u672C\u53E5\uFF0C\u53CC\u51FB Esc \u9000\u51FA",
+  titleHoldMac: "\u6309\u4F4F\u8BF4\u8BDD\u6A21\u5F0F \xB7 \u6309\u4F4F\u9EA6\u514B\u98CE\u6216\u957F\u6309 \u2303 Control \u8BF4\u8BDD\uFF0C{release}\uFF1BEsc \u653E\u5F03\u672C\u53E5\uFF0C\u53CC\u51FB Esc \u9000\u51FA",
   titleToggle: "\u6301\u7EED\u8046\u542C\u4E2D \xB7 \u8BF4\u8BDD\u65F6\u6309\u4F4F Ctrl \u677E\u5F00\u53EF\u7ACB\u5373\u53D1\u9001\uFF1B\u5355\u51FB Esc \u505C\u8BFB\uFF0C\u70B9\u51FB\u6216\u53CC\u51FB Esc \u9000\u51FA",
   titleToggleMac: "\u6301\u7EED\u8046\u542C\u4E2D \xB7 \u8BF4\u8BDD\u65F6\u6309\u4F4F \u2303 Control \u677E\u5F00\u53EF\u7ACB\u5373\u53D1\u9001\uFF1B\u5355\u51FB Esc \u505C\u8BFB\uFF0C\u70B9\u51FB\u6216\u53CC\u51FB Esc \u9000\u51FA",
   titleOnce: "\u8BF4\u5B8C\u5C31\u5173 \xB7 \u8BF4\u5B8C\u81EA\u52A8\u53D1\u9001\uFF0C\u56DE\u590D\u6717\u8BFB\u5B8C\u6BD5\u81EA\u52A8\u9000\u51FA\uFF1B\u5355\u51FB\u9EA6\u514B\u98CE\u6216\u53CC\u51FB Esc \u9000\u51FA",
   titleEnter: "\u8FDB\u5165\u8BED\u97F3\u5BF9\u8BDD\u6A21\u5F0F",
-  titleEnterHold: "\u6309\u4F4F\u8BF4\u8BDD\uFF1A\u76F4\u63A5\u6309\u4F4F\u9EA6\u514B\u98CE\u5373\u53EF\u8BF4\u8BDD\uFF08\u677E\u624B\u53D1\u9001\uFF09\uFF0C\u6216\u6309\u5FEB\u6377\u952E\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F",
+  titleEnterHold: "\u6309\u4F4F\u8BF4\u8BDD\uFF1A\u76F4\u63A5\u6309\u4F4F\u9EA6\u514B\u98CE\u5373\u53EF\u8BF4\u8BDD\uFF08{release}\uFF09\uFF0C\u6216\u6309\u5FEB\u6377\u952E\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F",
   titleShortcutSuffix: "\uFF08\u5FEB\u6377\u952E\uFF1A{keys}\uFF09",
   titleShortcutComposerSuffix: "\uFF08\u5FEB\u6377\u952E\uFF1A{keys}\uFF1B\u8F93\u5165\u6846\u5185\uFF1A{composerKeys}\uFF09",
   loadingModel: "\u6B63\u5728\u52A0\u8F7D\u6A21\u578B\u2026",
   listening: "\u8046\u542C\u4E2D\u2026",
   thinking: "\u601D\u8003\u4E2D\u2026",
-  barHold: "\u6309\u4F4F\u8BF4\u8BDD \xB7 \u6309\u4F4F\u9EA6\u514B\u98CE\u6309\u94AE\u6216\u957F\u6309 Ctrl \u8BF4\u8BDD\uFF0C\u677E\u5F00\u53D1\u9001\uFF08Esc \u53D6\u6D88\uFF09",
-  barHoldMac: "\u6309\u4F4F\u8BF4\u8BDD \xB7 \u6309\u4F4F\u9EA6\u514B\u98CE\u6309\u94AE\u6216\u957F\u6309 \u2303 Control \u8BF4\u8BDD\uFF0C\u677E\u5F00\u53D1\u9001\uFF08Esc \u53D6\u6D88\uFF09",
-  barHolding: "\u6B63\u5728\u6536\u97F3\uFF0C\u677E\u5F00\u53D1\u9001\uFF08\u4E0A\u6ED1\u6216\u6309 Esc \u53D6\u6D88\uFF09",
+  barHold: "\u6309\u4F4F\u8BF4\u8BDD \xB7 \u6309\u4F4F\u9EA6\u514B\u98CE\u6309\u94AE\u6216\u957F\u6309 Ctrl \u8BF4\u8BDD\uFF0C{release}\uFF08Esc \u53D6\u6D88\uFF09",
+  barHoldMac: "\u6309\u4F4F\u8BF4\u8BDD \xB7 \u6309\u4F4F\u9EA6\u514B\u98CE\u6309\u94AE\u6216\u957F\u6309 \u2303 Control \u8BF4\u8BDD\uFF0C{release}\uFF08Esc \u53D6\u6D88\uFF09",
+  barHolding: "\u6B63\u5728\u6536\u97F3\uFF0C{release}\uFF08\u4E0A\u6ED1\u6216\u6309 Esc \u53D6\u6D88\uFF09",
   barOnce: "\u8BF4\u5B8C\u5C31\u5173 \xB7 \u76F4\u63A5\u8BF4\u51FA\u4E00\u53E5\uFF0C\u505C\u987F\u81EA\u52A8\u53D1\u9001\uFF0C\u8BFB\u5B8C\u81EA\u52A8\u9000\u51FA",
   barListening: "\u8BED\u97F3\u6A21\u5F0F \xB7 \u8046\u542C\u4E2D\u2026",
   wakeWord: "\u5524\u9192\u8BCD",
@@ -2511,7 +2574,7 @@ var zh = {
   descSilence: "\u8BF4\u5B8C\u6574\u4E00\u53E5\u7684\u9759\u97F3\u505C\u987F\u6BEB\u79D2\u6570\uFF08\u9ED8\u8BA4 1500 \u6BEB\u79D2\uFF0C\u7ED9\u601D\u8003\u505C\u987F\u7559\u7A7A\u95F4\uFF1B\u81F3\u5C11 250ms \u8BED\u97F3\u624D\u5224\u53E5\uFF0C\u9632\u77ED\u4FC3\u566A\u58F0\u8BEF\u89E6\u53D1\uFF09",
   descIdle: "\u65E0\u6D3B\u52A8\u81EA\u52A8\u9000\u51FA\u8BED\u97F3\u6A21\u5F0F\u7684\u5206\u949F\u6570\uFF08\u9ED8\u8BA4 5\uFF1B\u9000\u51FA\u524D 30 \u79D2\u4F1A\u6709\u5012\u6570\u9884\u8B66\uFF09",
   descModelHost: "ASR \u6A21\u578B\u4E0B\u8F7D\u6E90\uFF08\u5B98\u65B9\u6E90 / \u56FD\u5185\u955C\u50CF\uFF0C\u6216\u9009\u300C\u81EA\u5B9A\u4E49\u300D\u586B\u4EFB\u610F\u955C\u50CF\uFF09",
-  descAutoSend: "\u9759\u97F3\u5230\u70B9\u81EA\u52A8\u53D1\u9001\uFF08\u8FDE\u7EED\u591A\u6BB5\u62FC\u6210\u4E00\u6761\uFF1B\u5173=\u53EA\u8FDB\u8349\u7A3F\uFF1B\u8BF4\u8BDD\u8FC7\u7A0B\u4E2D\u6309\u4F4F Ctrl \u53EF\u7ACB\u5373\u53D1\u9001\uFF0Chold \u6A21\u5F0F\u677E\u624B\u5373\u53D1\u9001\uFF09",
+  descAutoSend: "\u5F00\u542F\u540E\uFF0C\u505C\u987F\u6216\u6309\u4F4F\u8BF4\u8BDD\u540E\u677E\u624B\u4F1A\u53D1\u9001\u3002\u5173\u95ED\u540E\u53EA\u5199\u8349\u7A3F\u3002\u6301\u7EED\u8046\u542C\u6A21\u5F0F\u4E0B\uFF0C\u8BF4\u8BDD\u8FC7\u7A0B\u4E2D\u6309\u4F4F Ctrl \u53EF\u7ACB\u5373\u53D1\u9001\u3002",
   // 批 7N 重做 5/5：明确「开启后下次进入语音会话即生效」——消除「点完为何不立即恢复」的预期差。
   descAutoResume: "\u5207\u6362\u56DE\u4E0A\u6B21\u8BED\u97F3\u4F1A\u8BDD\u65F6\u81EA\u52A8\u6062\u590D\u8BED\u97F3\u6A21\u5F0F\uFF08\u9ED8\u8BA4\u5173\uFF1B\u5F00\u542F\u540E\u4E0B\u6B21\u8FDB\u5165\u8BED\u97F3\u4F1A\u8BDD\u5373\u751F\u6548\u2014\u2014\u81EA\u52A8\u8FDB\u5165\u8BED\u97F3\u6A21\u5F0F + \u6062\u590D\u4E0A\u6B21\u4F1A\u8BDD\uFF1B\u5173\u95ED\u5219\u9700\u624B\u52A8\u6309 Ctrl+Shift+V \u91CD\u65B0\u8FDB\u5165\uFF09",
   descSpokenFormat: "\u8BED\u97F3\u4F1A\u8BDD\u6CE8\u5165\u53E3\u8BED\u5316\u63D0\u793A\u8BCD\uFF08\u56DE\u590D\u53E3\u8BED\u5316\u3001\u77ED\u53E5\u3001\u4E0D\u7528 Markdown \u6392\u7248\u7B26\u53F7\uFF0C\u6717\u8BFB\u66F4\u987A\u66F4\u5FEB\uFF1B\u9ED8\u8BA4\u5F00\uFF0C\u6539\u52A8\u5373\u65F6\u751F\u6548\uFF09",
@@ -2539,21 +2602,21 @@ var zh = {
   ttsRetryingNotice: "\u6717\u8BFB\u91CD\u8BD5\u4E2D\uFF08{attempt}/{max}\uFF09\u2026",
   tabPreemptedNotice: "\u8BED\u97F3\u6A21\u5F0F\u5DF2\u88AB\u53E6\u4E00\u6807\u7B7E\u9875\u63A5\u7BA1",
   firstUseToggle: "\u76F4\u63A5\u5F00\u53E3\u8BF4\u8BDD\uFF0C\u505C\u987F\u81EA\u52A8\u586B\u5165\u5E76\u53D1\u9001\uFF1BAI \u6717\u8BFB\u65F6\u5F00\u53E3\u6216\u957F\u6309\u9EA6\u514B\u98CE\u5373\u53EF\u6253\u65AD",
-  firstUseHold: "\u6309\u4F4F\u9EA6\u514B\u98CE\u6309\u94AE\u6216\u957F\u6309 Ctrl \u8BF4\u8BDD\uFF0C\u677E\u5F00\u53D1\u9001\uFF1B\u6309 Esc \u6216\u4E0A\u6ED1\u53EF\u53D6\u6D88\u672C\u53E5",
-  firstUseHoldMac: "\u6309\u4F4F\u9EA6\u514B\u98CE\u6309\u94AE\uFF0C\u6216\u957F\u6309\u952E\u76D8\u5DE6\u4E0B\u89D2 \u2303 Control\uFF08Ctrl\uFF0C\u975E \u2318 Command\uFF09\u8BF4\u8BDD\uFF0C\u677E\u5F00\u53D1\u9001\uFF1BEsc \u53D6\u6D88",
+  firstUseHold: "\u6309\u4F4F\u9EA6\u514B\u98CE\u6309\u94AE\u6216\u957F\u6309 Ctrl \u8BF4\u8BDD\uFF0C{release}\uFF1B\u6309 Esc \u6216\u4E0A\u6ED1\u53EF\u53D6\u6D88\u672C\u53E5",
+  firstUseHoldMac: "\u6309\u4F4F\u9EA6\u514B\u98CE\u6309\u94AE\uFF0C\u6216\u957F\u6309\u952E\u76D8\u5DE6\u4E0B\u89D2 \u2303 Control\uFF08Ctrl\uFF0C\u975E \u2318 Command\uFF09\u8BF4\u8BDD\uFF0C{release}\uFF1BEsc \u53D6\u6D88",
   firstUseOnce: "\u76F4\u63A5\u8BF4\u51FA\u4E00\u53E5\uFF0C\u505C\u987F\u81EA\u52A8\u53D1\u9001\uFF0CAI \u6717\u8BFB\u5B8C\u81EA\u52A8\u9000\u51FA\u8BED\u97F3\u6A21\u5F0F",
   firstUseWake: "\u5148\u8BF4\u5524\u9192\u8BCD\u300C{wake}\u300D\u5F00\u542F\u8BC6\u522B\uFF08\u4E5F\u53EF\u8FDE\u7740\u6307\u4EE4\u4E00\u8D77\u8BF4\uFF09",
   modeInlineToggle: "\u8FDB\u5165\u540E\u76F4\u63A5\u5F00\u53E3\u8BF4\u8BDD\uFF0C\u505C\u987F\u81EA\u52A8\u53D1\u9001\uFF1B\u8BF4\u8BDD\u65F6\u6309\u4F4F Ctrl \u677E\u5F00\u53EF\u7ACB\u5373\u53D1\u9001",
   modeInlineToggleMac: "\u8FDB\u5165\u540E\u76F4\u63A5\u5F00\u53E3\u8BF4\u8BDD\uFF0C\u505C\u987F\u81EA\u52A8\u53D1\u9001\uFF1B\u8BF4\u8BDD\u65F6\u6309\u4F4F \u2303 Control \u677E\u5F00\u53EF\u7ACB\u5373\u53D1\u9001",
-  modeInlineHold: "\u672A\u5F00\u542F\u65F6\u53EF\u76F4\u63A5\u6309\u4F4F\u9EA6\u514B\u98CE\u8BF4\u8BDD\uFF1B\u5F00\u542F\u540E\u4E5F\u53EF\u957F\u6309\u952E\u76D8 Ctrl \u8BF4\u8BDD\u3001\u677E\u5F00\u53D1\u9001\uFF0CEsc \u53D6\u6D88",
-  modeInlineHoldMac: "\u672A\u5F00\u542F\u65F6\u53EF\u76F4\u63A5\u6309\u4F4F\u9EA6\u514B\u98CE\u8BF4\u8BDD\uFF1B\u5F00\u542F\u540E\u4E5F\u53EF\u957F\u6309\u952E\u76D8\u5DE6\u4E0B\u89D2 \u2303 Control\uFF08\u975E \u2318 Command\uFF09\u8BF4\u8BDD\u3001\u677E\u5F00\u53D1\u9001\uFF0CEsc \u53D6\u6D88",
+  modeInlineHold: "\u672A\u5F00\u542F\u65F6\u53EF\u76F4\u63A5\u6309\u4F4F\u9EA6\u514B\u98CE\u8BF4\u8BDD\uFF1B\u5F00\u542F\u540E\u4E5F\u53EF\u957F\u6309\u952E\u76D8 Ctrl \u8BF4\u8BDD\u3001{release}\uFF0CEsc \u53D6\u6D88",
+  modeInlineHoldMac: "\u672A\u5F00\u542F\u65F6\u53EF\u76F4\u63A5\u6309\u4F4F\u9EA6\u514B\u98CE\u8BF4\u8BDD\uFF1B\u5F00\u542F\u540E\u4E5F\u53EF\u957F\u6309\u952E\u76D8\u5DE6\u4E0B\u89D2 \u2303 Control\uFF08\u975E \u2318 Command\uFF09\u8BF4\u8BDD\u3001{release}\uFF0CEsc \u53D6\u6D88",
   modeInlineOnce: "\u8FDB\u5165\u540E\u8BF4\u51FA\u4E00\u53E5\u5373\u81EA\u52A8\u53D1\u9001\uFF0C\u7B49\u672C\u8F6E\u56DE\u590D\u6717\u8BFB\u5B8C\u6BD5\u540E\u81EA\u52A8\u9000\u51FA\u8BED\u97F3\u6A21\u5F0F",
   bargeInInlineDetect: "\u81EA\u52A8\u68C0\u6D4B\u672C\u673A\u6D88\u56DE\u58F0\uFF1A\u8033\u673A/\u539F\u751F\u6D88\u56DE\u58F0\u6B63\u5E38\u65F6\u5F00\u53E3\u5373\u6253\u65AD\uFF0C\u5916\u653E\u65E0\u6D88\u56DE\u58F0\u65F6\u81EA\u52A8\u5207\u4E3A\u957F\u6309\u6253\u65AD",
   bargeInInlineAuto: "\u64AD\u653E\u56DE\u590D\u65F6\u76F4\u63A5\u5F00\u53E3\u8BF4\u8BDD\u5373\u53EF\u6253\u65AD\uFF08\u63A8\u8350\u4F69\u6234\u8033\u673A\u6216\u5B89\u9759\u73AF\u5883\u4F7F\u7528\uFF09",
   bargeInInlineManual: "\u5916\u653E\u63A8\u8350\uFF1A\u5E73\u65F6\u76F4\u63A5\u8BF4\u8BDD\uFF0CAI \u6717\u8BFB\u671F\u95F4\u9700\u6309\u4F4F\u9EA6\u514B\u98CE\u6216 Ctrl \u624D\u6253\u65AD\uFF0C\u907F\u514D\u626C\u58F0\u5668\u56DE\u58F0\u81EA\u6253\u65AD",
   bargeInInlineManualMac: "\u5916\u653E\u63A8\u8350\uFF1A\u5E73\u65F6\u76F4\u63A5\u8BF4\u8BDD\uFF0CAI \u6717\u8BFB\u671F\u95F4\u9700\u6309\u4F4F\u9EA6\u514B\u98CE\u6216 \u2303 Control \u624D\u6253\u65AD\uFF0C\u907F\u514D\u626C\u58F0\u5668\u56DE\u58F0\u81EA\u6253\u65AD",
-  shortcutBuiltInNote: "\u5185\u7F6E\u6309\u952E\uFF1A\u6309\u4F4F\u8BF4\u8BDD\u4E0B\u957F\u6309 Ctrl \u8BF4\u8BDD\u3001\u677E\u5F00\u53D1\u9001\uFF1B\u6301\u7EED\u8046\u542C\u4E0B\u6309\u4F4F Ctrl \u677E\u5F00\u7ACB\u5373\u53D1\u9001\uFF1B\u5355\u51FB Esc \u505C\u6B62\u6717\u8BFB/\u53D6\u6D88\u672C\u53E5\uFF0C\u53CC\u51FB Esc \u9000\u51FA\u3002",
-  shortcutBuiltInNoteMac: "\u5185\u7F6E\u6309\u952E\uFF08Mac\uFF09\uFF1A\u6309\u4F4F\u8BF4\u8BDD\u4E0B\u957F\u6309\u5DE6\u4E0B\u89D2 \u2303 Control\uFF08\u975E \u2318 Command\uFF09\u8BF4\u8BDD\u3001\u677E\u5F00\u53D1\u9001\uFF1B\u6301\u7EED\u8046\u542C\u4E0B\u6309\u4F4F \u2303 Control \u677E\u5F00\u7ACB\u5373\u53D1\u9001\uFF1B\u5355\u51FB Esc \u505C\u8BFB/\u53D6\u6D88\uFF0C\u53CC\u51FB Esc \u9000\u51FA\u3002",
+  shortcutBuiltInNote: "\u5185\u7F6E\u6309\u952E\uFF1A\u6309\u4F4F\u8BF4\u8BDD\u4E0B\u957F\u6309 Ctrl \u8BF4\u8BDD\u3001{release}\uFF1B\u6301\u7EED\u8046\u542C\u4E0B\u6309\u4F4F Ctrl \u677E\u5F00\u7ACB\u5373\u53D1\u9001\uFF1B\u5355\u51FB Esc \u505C\u6B62\u6717\u8BFB/\u53D6\u6D88\u672C\u53E5\uFF0C\u53CC\u51FB Esc \u9000\u51FA\u3002",
+  shortcutBuiltInNoteMac: "\u5185\u7F6E\u6309\u952E\uFF08Mac\uFF09\uFF1A\u6309\u4F4F\u8BF4\u8BDD\u4E0B\u957F\u6309\u5DE6\u4E0B\u89D2 \u2303 Control\uFF08\u975E \u2318 Command\uFF09\u8BF4\u8BDD\u3001{release}\uFF1B\u6301\u7EED\u8046\u542C\u4E0B\u6309\u4F4F \u2303 Control \u677E\u5F00\u7ACB\u5373\u53D1\u9001\uFF1B\u5355\u51FB Esc \u505C\u8BFB/\u53D6\u6D88\uFF0C\u53CC\u51FB Esc \u9000\u51FA\u3002",
   descBackchannelYield: "\u6717\u8BFB\u671F\u7528\u6237\u8BF4\u300C\u55EF/\u5BF9\u300D\u7B49\u77ED\u5E94\u7B54\u65F6\u81EA\u52A8\u8BA9\u4F4D\uFF08\u8DF3\u8FC7\u5F53\u524D TTS \u53E5 + \u77ED\u6682\u4E22\u5E27 1.5s\uFF1B\u771F\u8981\u8BF4\u5219\u539F hardBreak \u63A5\u7BA1\uFF1B\u5173 = \u4E0D\u8BA9\u4F4D\uFF0C\u884C\u4E3A\u7B49\u540C\u6539\u9020\u524D\uFF09\u3002\u4EC5\u300C\u6309\u4F4F\u8BF4\u8BDD\u300D\u6A21\u5F0F\u64AD\u653E\u671F\u53EF\u89E6\u53D1\uFF1A\u300C\u6301\u7EED\u8046\u542C\u300D\u6A21\u5F0F\u64AD\u653E\u671F\u4E0D\u8BC6\u522B\u8BED\u97F3\uFF0C\u5F00\u53E3\u8BF4\u8BDD\u6309\u6253\u65AD\u5904\u7406",
   // Issue #15 批 1 / ADR-0012：打断语音抢救。
   descBargeInSalvage: "AI \u6717\u8BFB\u65F6\u4F60\u5F00\u53E3\u6253\u65AD\uFF1A\u81EA\u52A8\u4FDD\u7559\u4ECE\u5F00\u53E3\u5230\u6253\u65AD\u751F\u6548\u4E4B\u95F4\u4F60\u8BF4\u7684\u8BDD\uFF0C\u5E76\u5165\u8BC6\u522B\u7EE7\u7EED\u53D1\u9001\uFF08\u4FEE\u300C\u6253\u65AD\u5403\u53E5\u300D\uFF1B\u5173 = \u4E22\u5F03\u6253\u65AD\u524D\u8BED\u97F3\u2014\u2014\u4EC5\u5916\u653E\u4E14\u65E0\u56DE\u58F0\u6D88\u9664\u7684\u73AF\u5883\u5EFA\u8BAE\u5173\uFF09",
@@ -2739,6 +2802,9 @@ var en = {
   enterFail: "Failed to enter voice mode",
   disabled: "Voice mode disabled (plugin enabled=false)",
   sendFailKept: "Send failed; text kept in draft",
+  draftNotInserted: "Speech could not be inserted. Nothing was sent. Copy the text below or try again.",
+  retryDraft: "Insert into draft",
+  discardDraft: "Discard transcript",
   micDenied: "Microphone denied: allow mic access for this site",
   micBusy: "Microphone is in use by another program \u2014 close it and retry",
   micUnavailable: "Microphone unavailable",
@@ -2751,26 +2817,27 @@ var en = {
   buttonListening: "Listening",
   holdToTalk: "Hold to talk",
   releaseToSend: "Release to send",
+  releaseToDraft: "Release to keep draft",
   entering: "Entering\u2026",
   voiceBtn: "Voice",
   ariaActive: "Voice mode active",
   ariaEnter: "Enter voice mode",
   ariaPendingCancelHint: "activate again to cancel",
-  titleHold: "Hold-to-talk mode \xB7 hold mic or Ctrl to speak, release to send; Esc cancels, double-Esc exits",
-  titleHoldMac: "Hold-to-talk mode \xB7 hold mic or \u2303 Control to speak, release to send; Esc cancels, double-Esc exits",
+  titleHold: "Hold-to-talk mode \xB7 hold mic or Ctrl to speak, {release}; Esc cancels, double-Esc exits",
+  titleHoldMac: "Hold-to-talk mode \xB7 hold mic or \u2303 Control to speak, {release}; Esc cancels, double-Esc exits",
   titleToggle: "Continuous listening \xB7 hold and release Ctrl while speaking to send now; Esc stops playback, click or double-Esc exits",
   titleToggleMac: "Continuous listening \xB7 hold and release \u2303 Control while speaking to send now; Esc stops playback, click or double-Esc exits",
   titleOnce: "One-shot mode \xB7 speak once to auto-send, exits after the reply finishes reading; click or double-Esc to exit",
   titleEnter: "Enter voice mode",
-  titleEnterHold: "Hold to talk: press and hold the mic directly to speak (release to send), or use the shortcut to enter",
+  titleEnterHold: "Hold to talk: press and hold the mic directly to speak ({release}), or use the shortcut to enter",
   titleShortcutSuffix: " (shortcut: {keys})",
   titleShortcutComposerSuffix: " (shortcut: {keys}; in composer: {composerKeys})",
   loadingModel: "Loading model\u2026",
   listening: "Listening\u2026",
   thinking: "Thinking\u2026",
-  barHold: "Hold to talk \xB7 hold the mic button or Ctrl to speak, release to send (Esc cancels)",
-  barHoldMac: "Hold to talk \xB7 hold the mic button or \u2303 Control to speak, release to send (Esc cancels)",
-  barHolding: "Recording \u2014 release to send (slide up or press Esc to cancel)",
+  barHold: "Hold to talk \xB7 hold the mic button or Ctrl to speak, {release} (Esc cancels)",
+  barHoldMac: "Hold to talk \xB7 hold the mic button or \u2303 Control to speak, {release} (Esc cancels)",
+  barHolding: "Recording \u2014 {release} (slide up or press Esc to cancel)",
   barOnce: "One-shot \xB7 speak your request; sends on pause and exits after reading",
   barListening: "Voice mode \xB7 listening\u2026",
   wakeWord: "Wake word",
@@ -2965,7 +3032,7 @@ var en = {
   descSilence: "Silence pause before a sentence is committed (default 1500 ms; at least 250 ms of speech required, guards against noise triggers)",
   descIdle: "Auto-exit voice mode after idle minutes (default 5; a 30-second countdown warning appears before exit)",
   descModelHost: "ASR model download source (official source / mirror, or any custom URL)",
-  descAutoSend: "Auto-send once quiet (consecutive segments join into one message; off = draft only; holding Ctrl while speaking sends immediately; in hold mode, releasing sends)",
+  descAutoSend: "Send after a pause or when you release push-to-talk. Turn off to keep a draft. In continuous mode, hold Ctrl while speaking to send immediately.",
   // 批 7N 重做 5/5：clarify that toggling takes effect on next session entry (not the current one).
   descAutoResume: "Auto-resume voice mode when switching back to the last voice session (default off; takes effect on next session entry \u2014 auto-enters voice mode and restores the last session; when disabled, you must press Ctrl+Shift+V to re-enter)",
   descSpokenFormat: "Inject spoken-format prompt into voice replies (colloquial, short sentences, no Markdown; default on, live)",
@@ -2992,21 +3059,21 @@ var en = {
   ttsRetryingNotice: "Retrying read-aloud ({attempt}/{max})\u2026",
   tabPreemptedNotice: "Voice mode was taken over by another tab",
   firstUseToggle: "Speak directly \u2014 pauses commit and send; speak or hold the mic to interrupt replies",
-  firstUseHold: "Hold the mic button or Ctrl to speak, release to send; press Esc or slide up to cancel",
-  firstUseHoldMac: "Hold the mic button or \u2303 Control (Ctrl, not \u2318 Command) to speak, release to send; Esc cancels",
+  firstUseHold: "Hold the mic button or Ctrl to speak, {release}; press Esc or slide up to cancel",
+  firstUseHoldMac: "Hold the mic button or \u2303 Control (Ctrl, not \u2318 Command) to speak, {release}; Esc cancels",
   firstUseOnce: "Speak one request \u2014 it sends after a pause and exits once the reply finishes reading",
   firstUseWake: 'Say the wake word "{wake}" to start speaking (or say it together with your request)',
   modeInlineToggle: "Speak directly after entering \u2014 pauses auto-send; hold and release Ctrl while speaking to send now",
   modeInlineToggleMac: "Speak directly after entering \u2014 pauses auto-send; hold and release \u2303 Control while speaking to send now",
-  modeInlineHold: "Hold the mic directly from idle, or enter voice mode and hold Ctrl to speak, release to send, Esc to cancel",
-  modeInlineHoldMac: "Hold the mic directly from idle, or enter voice mode and hold \u2303 Control (not \u2318 Command) to speak, release to send, Esc to cancel",
+  modeInlineHold: "Hold the mic directly from idle, or enter voice mode and hold Ctrl to speak, {release}, Esc to cancel",
+  modeInlineHoldMac: "Hold the mic directly from idle, or enter voice mode and hold \u2303 Control (not \u2318 Command) to speak, {release}, Esc to cancel",
   modeInlineOnce: "Speak one request to auto-send; exits voice mode automatically once the reply finishes reading",
   bargeInInlineDetect: "Probes native echo cancellation: speak to interrupt when active; switches to hold-to-interrupt on open speakers",
   bargeInInlineAuto: "Speak directly to interrupt playback (recommended with headphones or in quiet rooms)",
   bargeInInlineManual: "Best for speakers: speak normally when idle; hold mic or Ctrl during playback to interrupt without echo false triggers",
   bargeInInlineManualMac: "Best for speakers: speak normally when idle; hold mic or \u2303 Control during playback to interrupt without echo false triggers",
-  shortcutBuiltInNote: "Built-in keys: hold Ctrl to speak in Hold-to-talk (release sends); hold and release Ctrl in Continuous mode to send now; Esc stops playback/cancels, double-Esc exits.",
-  shortcutBuiltInNoteMac: "Built-in keys (Mac): hold \u2303 Control (not \u2318 Command) to speak in Hold-to-talk; hold and release \u2303 Control in Continuous mode to send now; Esc stops/cancels, double-Esc exits.",
+  shortcutBuiltInNote: "Built-in keys: hold Ctrl to speak in Hold-to-talk ({release}); hold and release Ctrl in Continuous mode to send now; Esc stops playback/cancels, double-Esc exits.",
+  shortcutBuiltInNoteMac: "Built-in keys (Mac): hold \u2303 Control (not \u2318 Command) to speak in Hold-to-talk ({release}); hold and release \u2303 Control in Continuous mode to send now; Esc stops/cancels, double-Esc exits.",
   descBackchannelYield: 'When the user says a short answer like "mm-hmm/right" while the agent is reading aloud, yield automatically (skip the current TTS sentence + drop frames for 1.5s; if the user really wants to speak, the existing hardBreak takes over; off = no yielding, behavior matches before this change). Only triggers in hold-to-talk mode: in continuous-listening mode speech is not recognized during playback (speaking is treated as an interrupt)',
   // Issue #15 batch 1 / ADR-0012: barge-in speech salvage.
   descBargeInSalvage: "When you speak to interrupt while the agent is reading aloud, keep what you said from speech onset to break confirmation and merge it into recognition (fixes swallowed break-in speech; off = discard pre-break audio; recommended off only on speakers without echo cancellation)",
@@ -3286,6 +3353,48 @@ function composeDraft(current, tail, addition) {
 function shouldWritePartial(state) {
   return state !== "wake";
 }
+function needsInsert(input) {
+  return !!(input?.quotes?.length || input?.occurrences?.length || input?.claim || input?.draft?.includes("> "));
+}
+function draftRevision(actions) {
+  try {
+    return actions?.captureInsertion?.().draftRev;
+  } catch {
+    return void 0;
+  }
+}
+function insertFinal(actions, text, attachments) {
+  if (!actions?.captureInsertion || !actions.insertText) return null;
+  try {
+    const span = actions.captureInsertion();
+    if (!actions.insertText(text, { ...span, start: span.end })) return null;
+    return { text, revision: draftRevision(actions), attachments };
+  } catch {
+    return null;
+  }
+}
+
+// src/effective-pending.ts
+var NEXT_ENTRY_FIELD_SPECS = [
+  { key: "interruptLevel", label: "interruptLevelLabel" },
+  { key: "bargeInMode", label: "bargeInModeLabel" },
+  { key: "echoGateDb", label: "echoGateDbLabel" },
+  { key: "autoResume", label: "autoResumeLabel" },
+  { key: "wakeWord", label: "wakeWordLabel" },
+  { key: "toolBeep", label: "toolBeepLabel" },
+  { key: "captionFontSize", label: "captionFontSizeLabel" },
+  { key: "captionMaxWidth", label: "captionMaxWidthLabel" },
+  { key: "backchannelYield", label: "backchannelYieldLabel" },
+  { key: "yieldMs", label: "yieldMsLabel" },
+  { key: "bargeInSalvage", label: "bargeInSalvageLabel" },
+  { key: "llmCorrect", label: "llmCorrectLabel" },
+  { key: "noiseSuppression", label: "noiseSuppressionLabel" },
+  { key: "idleTimeoutMinutes", label: "idleTimeoutMinutesLabel" }
+];
+function computePendingFields(effective, value, ready, specs = NEXT_ENTRY_FIELD_SPECS) {
+  if (!ready || !effective) return [];
+  return specs.filter((f) => effective[f.key] !== void 0 && effective[f.key] !== value[f.key]);
+}
 
 // src/mic-gesture.ts
 function isEditingShortcut(combo, mac) {
@@ -3348,7 +3457,7 @@ function applyTurnEvent(o) {
   };
 }
 function cancelPayload(o) {
-  return JSON.stringify({ sessionId: o.sessionId, keepAsr: o.keepAsr, reason: o.reason });
+  return JSON.stringify({ sessionId: o.sessionId, keepAsr: o.keepAsr, reason: o.reason, turn: o.turn });
 }
 function auxClickPending(button, opts) {
   return button === 0 && opts.mac && opts.ctrlKey;
@@ -3656,28 +3765,6 @@ function voiceLangHint(engine, voice) {
   if (lang() === "en" && /^zh-/i.test(v)) return " " + t("voiceHintChineseVoice");
   if (lang() === "zh" && /^en-/i.test(v)) return " " + t("voiceHintEnglishVoice");
   return "";
-}
-
-// src/effective-pending.ts
-var NEXT_ENTRY_FIELD_SPECS = [
-  { key: "interruptLevel", label: "interruptLevelLabel" },
-  { key: "bargeInMode", label: "bargeInModeLabel" },
-  { key: "echoGateDb", label: "echoGateDbLabel" },
-  { key: "autoResume", label: "autoResumeLabel" },
-  { key: "wakeWord", label: "wakeWordLabel" },
-  { key: "toolBeep", label: "toolBeepLabel" },
-  { key: "captionFontSize", label: "captionFontSizeLabel" },
-  { key: "captionMaxWidth", label: "captionMaxWidthLabel" },
-  { key: "backchannelYield", label: "backchannelYieldLabel" },
-  { key: "yieldMs", label: "yieldMsLabel" },
-  { key: "bargeInSalvage", label: "bargeInSalvageLabel" },
-  { key: "llmCorrect", label: "llmCorrectLabel" },
-  { key: "noiseSuppression", label: "noiseSuppressionLabel" },
-  { key: "idleTimeoutMinutes", label: "idleTimeoutMinutesLabel" }
-];
-function computePendingFields(effective, value, ready, specs = NEXT_ENTRY_FIELD_SPECS) {
-  if (!ready || !effective) return [];
-  return specs.filter((f) => effective[f.key] !== void 0 && effective[f.key] !== value[f.key]);
 }
 
 // node_modules/.pnpm/@deepseek-ai+cosmokit@1.10.1/node_modules/@deepseek-ai/cosmokit/lib/index.js
@@ -4568,7 +4655,7 @@ var t2 = {
   brand: "var(--dsw-alias-brand-primary)"
 };
 var BASE_PATH = "/voice-mode";
-var LIVE_CLIENT_FIELDS = /* @__PURE__ */ new Set(["mode", "autoSend"]);
+var LIVE_CLIENT_FIELDS = /* @__PURE__ */ new Set(["mode", "autoSend", "silenceMs", "streamingAsrModel"]);
 function notifySettingsChanged(field, ok) {
   if (ok === false || !LIVE_CLIENT_FIELDS.has(field)) return;
   try {
@@ -4864,13 +4951,13 @@ function NumberField({
       setInvalid(false);
       setHint2(t("numberClamped").replace("{value}", String(clamped)));
       setDraft(String(clamped));
-      void score.set(field, clamped);
+      void Promise.resolve(score.set(field, clamped)).then((ok) => notifySettingsChanged(field, ok));
       return;
     }
     selfClampedRef.current = null;
     setInvalid(false);
     setHint2(null);
-    void score.set(field, n);
+    void Promise.resolve(score.set(field, n)).then((ok) => notifySettingsChanged(field, ok));
   };
   const invalidStyle = invalid ? {
     ...inputStyle,
@@ -6826,7 +6913,9 @@ function VoiceSettingsCard({
                 ]
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 11.5, lineHeight: "17px", color: t2.term }, children: value.mode === "hold" ? IS_MAC_UI ? t("modeInlineHoldMac") : t("modeInlineHold") : value.mode === "once" ? t("modeInlineOnce") : IS_MAC_UI ? t("modeInlineToggleMac") : t("modeInlineToggle") })
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 11.5, lineHeight: "17px", color: t2.term }, children: value.mode === "hold" ? t(IS_MAC_UI ? "modeInlineHoldMac" : "modeInlineHold", {
+              release: t(value.autoSend === false ? "releaseToDraft" : "releaseToSend")
+            }) : value.mode === "once" ? t("modeInlineOnce") : IS_MAC_UI ? t("modeInlineToggleMac") : t("modeInlineToggle") })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "wakeWord", desc: t("descWakeWord"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TextField, { score: scope, field: "wakeWord", value: value.wakeWord ?? "", placeholder: t("wakePlaceholder") }) }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Row, { name: "autoSend", desc: t("descAutoSend"), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CheckRow, { field: "autoSend", checked: value.autoSend !== false, score: scope }) }),
@@ -6867,7 +6956,9 @@ function VoiceSettingsCard({
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", gap: 10, padding: "2px 0 6px" }, children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { flex: 1, fontSize: 11, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary)", display: "flex", flexDirection: "column", gap: 3 }, children: [
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("shortcutNote") }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: IS_MAC_UI ? t("shortcutBuiltInNoteMac") : t("shortcutBuiltInNote") })
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t(IS_MAC_UI ? "shortcutBuiltInNoteMac" : "shortcutBuiltInNote", {
+                release: t(value.autoSend === false ? "releaseToDraft" : "releaseToSend")
+              }) })
             ] }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
               "button",
@@ -7344,23 +7435,26 @@ var isSpeechFalseRun = 0;
 var lastReenterAt = 0;
 var MAX_STASHED_DRAFTS = 16;
 var stashedSessionDrafts = /* @__PURE__ */ new Map();
-function stashSessionDraft(sessionId, text) {
+var draftListeners = /* @__PURE__ */ new Set();
+function stashSessionDraft(sessionId, text, manual = false, preview) {
   const clean2 = text.trim();
   if (!sessionId || !clean2) return;
-  const prev = stashedSessionDrafts.get(sessionId) ?? "";
+  const prev = stashedSessionDrafts.get(sessionId);
   stashedSessionDrafts.delete(sessionId);
-  stashedSessionDrafts.set(sessionId, composeDraft(prev, "", clean2));
+  stashedSessionDrafts.set(sessionId, {
+    text: composeDraft(prev?.text ?? "", "", clean2),
+    manual: manual || !!prev?.manual,
+    preview: prev?.preview ?? preview
+  });
   while (stashedSessionDrafts.size > MAX_STASHED_DRAFTS) {
     const oldest = stashedSessionDrafts.keys().next().value;
     if (oldest === void 0) break;
     stashedSessionDrafts.delete(oldest);
   }
+  for (const notify of draftListeners) notify(sessionId);
 }
-function takeStashedSessionDraft(sessionId) {
-  const saved = stashedSessionDrafts.get(sessionId);
-  if (saved === void 0) return null;
-  stashedSessionDrafts.delete(sessionId);
-  return saved;
+function retainFinal(sid, text) {
+  stashSessionDraft(sid, text, true);
 }
 var INT_CONFIRM_FRAMES = { 0: 3, 1: 2, 2: 1 };
 var presetVoiceCache = null;
@@ -7706,9 +7800,9 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
   let analyser = null;
   let levelBuf = null;
   let nextEndAt = 0;
-  const activeSrcs = /* @__PURE__ */ new Set();
-  let decoding = false;
-  const captionQueue = [];
+  const activeSrcs = /* @__PURE__ */ new Map();
+  const currentCaption = () => activeSrcs.values().next().value?.frame.text ?? null;
+  let decoder = null;
   const warm = () => {
     if (ctx) {
       void ctx.resume?.();
@@ -7792,6 +7886,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
     fallbackAudio.src = url;
     const next = () => {
       if (myGen !== fallbackGen) return;
+      fallbackGen++;
       clearFallbackGuard();
       revokeFallbackUrl();
       fallbackBusy = false;
@@ -7806,6 +7901,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
     fallbackAudio.onended = next;
     fallbackAudio.onerror = next;
     fallbackAudio.onplaying = () => {
+      if (myGen !== fallbackGen) return;
       try {
         onPlayed?.();
       } catch {
@@ -7813,6 +7909,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
       try {
         if (ctx && frame.audio.length) {
           void ctx.decodeAudioData(frame.audio.buffer.slice(0)).then((buf) => {
+            if (myGen !== fallbackGen) return;
             onPlaybackRef?.(buf.getChannelData(0), buf.sampleRate, performance.now());
           }).catch(() => {
           });
@@ -7828,34 +7925,42 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
       next();
     });
   };
+  const decode = async (frame) => {
+    const buf = await ctx.decodeAudioData(frame.audio.buffer.slice(0));
+    decodeFailStreak = 0;
+    return buf;
+  };
   const drainPending = () => {
-    if (decoding || fallbackBusy || !ctx || !duckGain || pending.length === 0) return;
-    decoding = true;
+    if (decoder || fallbackBusy || !ctx || !duckGain || pending.length === 0) return;
+    const ticket = {};
+    decoder = ticket;
     void (async () => {
       try {
         while (pending.length > 0) {
           const frame = pending[0];
-          const buf = await ctx.decodeAudioData(frame.audio.buffer.slice(0));
-          decodeFailStreak = 0;
-          if (pending.length === 0 || pending[0] !== frame) return;
-          pending.shift();
+          const buf = frame.decoded ?? await decode(frame);
+          if (decoder !== ticket || pending[0] !== frame) return;
           const t0 = ctx.currentTime;
           const at = Math.max(t0 + 0.02, nextEndAt);
           const src = ctx.createBufferSource();
           src.buffer = buf;
           src.connect(duckGain);
-          activeSrcs.add(src);
           src.onended = () => {
-            activeSrcs.delete(src);
-            captionQueue.shift();
+            if (!activeSrcs.delete(src)) return;
+            if (activeSrcs.size === 0 && fallbackBusy) {
+              playFallback();
+              return;
+            }
             if (activeSrcs.size === 0 && pending.length === 0) {
               setUi({ playing: false, playingCaption: null });
               onAllPlayed?.();
-            } else if (captionQueue.length > 0) {
-              setUi({ playingCaption: captionQueue[0] });
+            } else if (activeSrcs.size > 0) {
+              setUi({ playingCaption: currentCaption() });
             }
           };
           src.start(at);
+          activeSrcs.set(src, { frame, at });
+          pending.shift();
           nextEndAt = at + buf.duration;
           armResumeWatchdog();
           try {
@@ -7868,25 +7973,16 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
             onPlayed?.();
           } catch {
           }
-          captionQueue.push(frame.text);
-          setUi({ playing: true, playingCaption: captionQueue[0], ttsNotice: null });
+          setUi({ playing: true, playingCaption: currentCaption(), ttsNotice: null });
           fixtureRecorder.mark("tts-sentence", frame.text);
         }
       } catch {
-        for (const src of activeSrcs) {
-          src.onended = null;
-          try {
-            src.stop();
-          } catch {
-          }
-        }
-        activeSrcs.clear();
-        captionQueue.length = 0;
+        if (decoder !== ticket) return;
         if (++decodeFailStreak >= 2) fallback = true;
-        playFallback();
+        if (activeSrcs.size > 0) fallbackBusy = true;
+        else playFallback();
       } finally {
-        decoding = false;
-        if (pending.length > 0 && !fallbackBusy && !fallback && ctx) drainPending();
+        if (decoder === ticket) decoder = null;
       }
     })();
   };
@@ -7901,7 +7997,19 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
       pending.push(frame);
       drainPending();
     },
+    hasPending: () => pending.length > 0,
+    afterCurrent() {
+      const remaining = [];
+      const now = ctx?.currentTime ?? 0;
+      let first = true;
+      for (const [src, { frame, at }] of activeSrcs) {
+        if (!first && at > now) remaining.push({ ...frame, decoded: src.buffer ?? void 0 });
+        first = false;
+      }
+      return remaining.concat(pending);
+    },
     skip() {
+      decoder = null;
       pending.length = 0;
       fallbackGen++;
       clearFallbackGuard();
@@ -7912,7 +8020,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
       fallbackAudio.onerror = null;
       fallbackAudio.onplaying = null;
       fallbackAudio.pause();
-      for (const src of activeSrcs) {
+      for (const src of activeSrcs.keys()) {
         src.onended = null;
         try {
           src.stop();
@@ -7920,7 +8028,6 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
         }
       }
       activeSrcs.clear();
-      captionQueue.length = 0;
       setUi({ playing: false, playingCaption: null });
     },
     warm,
@@ -8228,7 +8335,13 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
         ui.captionLinger = false;
       }
     }
+    const previousScope = ui.boot.readAloud;
     Object.assign(ui, patch);
+    if (ui.boot.readAloud !== previousScope && (ui.boot.readAloud === "off" || previousScope === "always" && !activeSessionId)) {
+      ui.ttsNotice = null;
+      doSkipAudio();
+      return;
+    }
     notify();
   };
   const engine = createAudioEngine(
@@ -8260,6 +8373,8 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
       engine.resetFallback();
       rejectSeqUpTo.clear();
       lastFinalSeq.clear();
+      currentTurn.clear();
+      mutedThrough = null;
       curSentenceId = null;
       curChunks = [];
       curBytes = 0;
@@ -8290,9 +8405,9 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     });
     source.addEventListener("display", (e) => {
       try {
-        ui.boot = { ...ui.boot, ...displaySettings(JSON.parse(e.data)) };
-        if (ui.boot.readAloud === "off" && ui.notice === t("ttsKeyMissingNotice")) ui.notice = null;
-        notify();
+        const boot = { ...ui.boot, ...displaySettings(JSON.parse(e.data)) };
+        if (boot.readAloud === "off" && ui.notice === t("ttsKeyMissingNotice")) ui.notice = null;
+        setUi({ boot });
       } catch {
       }
       settingsScopeInvalidate?.();
@@ -8363,33 +8478,35 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
         }
         if (ev.sessionId === activeSessionId && ev.state) {
           ui.turn = ev.state;
-          if (ev.state === "agent-speaking") ui.ttsDrained = false;
+          if (ev.state === "agent-speaking") {
+            ui.ttsDrained = false;
+            ui.ttsBusy = false;
+          }
           notify();
         }
       } catch {
       }
     });
     let ttsRetryActive = false;
-    source.addEventListener("tts-idle", (e) => {
+    const onQueueState = (busy) => (e) => {
       try {
         const ev = JSON.parse(e.data);
         if (ev.sessionId && ev.turn !== void 0 && ev.turn < (currentTurn.get(ev.sessionId) ?? ev.turn)) return;
-        if (ev.sessionId === activeSessionId) {
-          let changed = false;
-          if (ttsRetryActive) {
-            ttsRetryActive = false;
-            ui.ttsNotice = null;
-            changed = true;
-          }
-          if (!ui.ttsDrained) {
-            ui.ttsDrained = true;
-            changed = true;
-          }
-          if (changed) notify();
+        if (!ev.sessionId || ev.sessionId !== activeSessionId) return;
+        if (busy) {
+          if (ui.ttsDrained || ui.ttsBusy || ui.boot.readAloud === "off" || rejectSeqUpTo.get(ev.sessionId) === STOP_READING_LINE) return;
+          setUi({ ttsBusy: true });
+          return;
         }
+        if (!ttsRetryActive && ui.ttsDrained && !ui.ttsBusy) return;
+        if (ttsRetryActive) ui.ttsNotice = null;
+        ttsRetryActive = false;
+        setUi({ ttsDrained: true, ttsBusy: false });
       } catch {
       }
-    });
+    };
+    source.addEventListener("tts-idle", onQueueState(false));
+    source.addEventListener("tts-busy", onQueueState(true));
     source.addEventListener("latency", (e) => {
       try {
         const ev = JSON.parse(e.data);
@@ -8495,6 +8612,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
   const stopUntilRun = /* @__PURE__ */ new Set();
   const toolPending = /* @__PURE__ */ new Set();
   const currentTurn = /* @__PURE__ */ new Map();
+  let mutedThrough = null;
   const lastFinalSeq = /* @__PURE__ */ new Map();
   let curSentenceId = null;
   let curChunks = [];
@@ -8544,22 +8662,30 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     if (latest.turn === void 0) return replayHistory.filter((l) => l.sessionId === latest.sessionId);
     return replayHistory.filter((l) => l.sessionId === latest.sessionId && l.turn === latest.turn);
   };
+  const queuePlayback = (frame) => {
+    engine.push(frame);
+    if (!ui.playing && engine.hasPending()) notify();
+  };
   const replayLineIntoEngine = (item) => {
     const frame = { sessionId: item.sessionId, seq: REPLAY_SEQ_BASE + ++replaySeq, text: item.text, audio: item.bytes };
     if (item.mime) frame.mime = item.mime;
-    engine.push(frame);
+    queuePlayback(frame);
   };
   const processAudioFrame = (frame) => {
-    if (frame.sessionId === activeSessionId && ui.ttsDrained) {
-      ui.ttsDrained = false;
-      notify();
-    }
     const readAloud = ui.boot.readAloud ?? "voice";
     if (readAloud === "off") return;
     const alwaysHere = readAloud === "always" && frame.sessionId === focusedSessionId && focusOwnerTab === TAB_ID && !(voiceActive === frame.sessionId && voiceOwnerTab !== null && voiceOwnerTab !== TAB_ID);
     if (frame.sessionId !== activeSessionId && !alwaysHere) return;
     const rejectLine = rejectSeqUpTo.get(frame.sessionId);
     if (rejectLine !== void 0 && frame.sentenceId <= rejectLine) return;
+    if (mutedThrough?.sessionId === frame.sessionId && frame.turn !== void 0 && frame.turn <= mutedThrough.turn) return;
+    if (frame.turn !== void 0 && frame.turn > (currentTurn.get(frame.sessionId) ?? -1)) {
+      currentTurn.set(frame.sessionId, frame.turn);
+    }
+    if (frame.sessionId === activeSessionId && ui.ttsDrained) {
+      ui.ttsDrained = false;
+      notify();
+    }
     stampTelemetry("first-tts-chunk");
     if (frame.sentenceId !== curSentenceId) {
       curSentenceId = frame.sentenceId;
@@ -8596,7 +8722,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
         debugLog("tts-drop-container", { bytes: buf.length, head: buf[0], mime: frame.mime ?? null, sentenceId: frame.sentenceId });
         return;
       }
-      engine.push({
+      queuePlayback({
         sessionId: frame.sessionId,
         seq: frame.sentenceId,
         text: frame.text ?? "",
@@ -8605,7 +8731,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
       });
       lastFinalSeq.set(frame.sessionId, frame.sentenceId);
       rememberSpokenLine(frame.sessionId, {
-        turn: currentTurn.get(frame.sessionId),
+        turn: frame.turn ?? currentTurn.get(frame.sessionId),
         bytes: buf,
         mime: frame.mime,
         text: frame.text ?? ""
@@ -8620,6 +8746,8 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     curChunkCount += 1;
   };
   let heldFrames = [];
+  let heldSentences = [];
+  const hasHeldAudio = () => heldSentences.length > 0 || heldFrames.length > 0;
   let holdFlushTimer = null;
   const MAX_HELD_FRAMES = 240;
   const flushHeldFrames = (play) => {
@@ -8629,30 +8757,41 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     }
     const frames = heldFrames;
     heldFrames = [];
+    const sentences = heldSentences;
+    heldSentences = [];
     if (!play) return;
     const drainedBefore = ui.ttsDrained === true;
     debugLog("backchannel-hold-flush", { frames: frames.length, play });
+    for (const sentence of sentences) queuePlayback(sentence);
     for (const f of frames) processAudioFrame(f);
-    if (drainedBefore && heldFrames.length === 0) {
+    if (drainedBefore && !hasHeldAudio()) {
       ui.ttsDrained = true;
       notify();
     }
+  };
+  const flushBeforeReplay = (lines) => {
+    if (!hasHeldAudio()) return;
+    const covered = new Set(lines.map((line) => line.bytes));
+    heldSentences = heldSentences.filter((sentence) => !covered.has(sentence.audio));
+    flushHeldFrames(true);
+  };
+  const armHoldFlush = () => {
+    if (holdFlushTimer !== null) clearTimeout(holdFlushTimer);
+    holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10);
   };
   audioListeners.add((frame) => {
     if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
       heldFrames.push(frame);
       if (heldFrames.length > MAX_HELD_FRAMES) heldFrames.shift();
-      if (holdFlushTimer === null) {
-        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10);
-      }
+      if (holdFlushTimer === null) armHoldFlush();
       return;
     }
-    if (heldFrames.length > 0) flushHeldFrames(true);
+    if (hasHeldAudio()) flushHeldFrames(true);
     processAudioFrame(frame);
   });
   const onVisibilityChange = () => {
     if (typeof document.hidden === "boolean" && document.hidden) return;
-    if (heldFrames.length > 0 && (!backchannelHoldUntil || Date.now() >= backchannelHoldUntil)) flushHeldFrames(true);
+    if (hasHeldAudio() && Date.now() >= backchannelHoldUntil) flushHeldFrames(true);
     engine.recoverIfSuspended();
   };
   try {
@@ -8661,6 +8800,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
   }
   const doSkipAudio = (sidArg) => {
     const sid = sidArg ?? activeSessionId ?? focusedSessionId;
+    ui.ttsBusy = false;
     if (sid) {
       const prevLine = rejectSeqUpTo.get(sid) ?? -1;
       rejectSeqUpTo.set(sid, Math.max(prevLine, lastFinalSeq.get(sid) ?? -1, curSentenceId ?? -1));
@@ -8668,13 +8808,30 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     curSentenceId = null;
     curChunks = [];
     curBytes = 0;
+    curChunkCount = 0;
+    backchannelHoldUntil = 0;
+    flushHeldFrames(false);
+    stopPlayback();
+  };
+  const muteReading = (untilNextRun) => {
+    const sid = activeSessionId ?? focusedSessionId;
+    const turn = sid ? currentTurn.get(sid) : void 0;
+    if (sid) {
+      rejectSeqUpTo.set(sid, STOP_READING_LINE);
+      if (untilNextRun) stopUntilRun.add(sid);
+      else stopUntilRun.delete(sid);
+      if (turn !== void 0) mutedThrough = { sessionId: sid, turn };
+    }
+    doSkipAudio(sid);
+    return turn;
+  };
+  const stopPlayback = () => {
     refActive = false;
     refChunks.length = 0;
     refTotal = 0;
     clearCaptionLinger();
     captionPinned = false;
     ui.captionLinger = false;
-    flushHeldFrames(false);
     engine.stopResumeWatchdog();
     skippingAudio = true;
     try {
@@ -8761,7 +8918,6 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
         playingEndAt = 0;
         notify();
         if (!res.ok) return { ok: false, error: errorText(out, "enterFail") };
-        if (owned === sessionId) setLastVoiceSession(sessionId);
         return {
           ok: owned === sessionId,
           preempted: !out.stale && out.active !== null && out.active !== sessionId,
@@ -8811,9 +8967,9 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
         audioListeners.delete(fn);
       };
     },
-    hasHeldAudio() {
-      return heldFrames.length > 0;
-    },
+    hasHeldAudio,
+    hasPendingAudio: engine.hasPending,
+    muteReading,
     setBackchannelHold(untilMs) {
       if (!untilMs || untilMs <= Date.now()) {
         backchannelHoldUntil = 0;
@@ -8821,16 +8977,21 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
         return;
       }
       backchannelHoldUntil = untilMs;
-      debugLog("backchannel-hold", { untilMs, held: heldFrames.length });
-      if (holdFlushTimer !== null) {
-        clearTimeout(holdFlushTimer);
-        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10);
-      } else if (heldFrames.length > 0) {
-        holdFlushTimer = setTimeout(() => flushHeldFrames(true), Math.max(0, backchannelHoldUntil - Date.now()) + 10);
+      if (ui.playing) {
+        heldSentences = engine.afterCurrent();
+        stopPlayback();
       }
+      debugLog("backchannel-hold", { untilMs, held: heldFrames.length });
+      if (hasHeldAudio()) armHoldFlush();
     },
     skipAudio() {
       doSkipAudio();
+    },
+    skipSentence() {
+      if (!ui.playing) return;
+      const remaining = engine.afterCurrent();
+      stopPlayback();
+      for (const sentence of remaining) queuePlayback(sentence);
     },
     canReplay(readAloudHint) {
       return replayTarget(readAloudHint) !== null;
@@ -8838,8 +8999,8 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     replayLast(readAloudHint) {
       const item = replayTarget(readAloudHint);
       if (!item) return false;
-      engine.skip();
-      if (heldFrames.length > 0) flushHeldFrames(true);
+      stopPlayback();
+      flushBeforeReplay([item]);
       replayLineIntoEngine(item);
       debugLog("tts-replay", { scope: "sentence", bytes: item.bytes.length, textLen: item.text.length });
       return true;
@@ -8850,8 +9011,8 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     replayLastTurn(readAloudHint) {
       const lines = lastTurnLines(readAloudHint);
       if (lines.length === 0) return false;
-      engine.skip();
-      if (heldFrames.length > 0) flushHeldFrames(true);
+      stopPlayback();
+      flushBeforeReplay(lines);
       for (const line of lines) replayLineIntoEngine(line);
       debugLog("tts-replay", { scope: "turn", lines: lines.length });
       return true;
@@ -8917,17 +9078,14 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     },
     stopReading(untilNextRun = false) {
       const sid = activeSessionId ?? focusedSessionId;
-      doSkipAudio(sid);
+      const turn = muteReading(untilNextRun);
       if (!sid) return;
-      rejectSeqUpTo.set(sid, STOP_READING_LINE);
-      if (untilNextRun) stopUntilRun.add(sid);
-      else stopUntilRun.delete(sid);
       void fetch(`${location.origin}${basePath}/cancel`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         // reason=stop-reading：host 据此**不**动回合闸门（否则「停止朗读」后的排空分支
         // 会补发 tts-idle → mode:once 提前退出，R15 Important-1 回归）。
-        body: cancelPayload({ sessionId: sid, keepAsr: true, reason: "stop-reading" }),
+        body: cancelPayload({ sessionId: sid, keepAsr: true, reason: "stop-reading", turn }),
         signal: AbortSignal.timeout(3e3)
       }).catch(() => {
       });
@@ -8947,13 +9105,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
       } catch {
       }
       flushHeldFrames(false);
-      engine.stopResumeWatchdog();
-      skippingAudio = true;
-      try {
-        engine.skip();
-      } finally {
-        skippingAudio = false;
-      }
+      stopPlayback();
       listeners2.clear();
       audioListeners.clear();
     }
@@ -9034,6 +9186,9 @@ html.dshvm-holding, html.dshvm-holding * {
 .dshvm-mic-timer { position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%); padding: 0 3px; border-radius: 4px;
   background: var(--dsw-specific-input-major, transparent); font-size: 9.5px; line-height: 12px; color: var(--dsw-alias-label-tertiary, #8b949e);
   font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.dshvm-recovery { position:absolute; right:0; bottom:calc(100% + 6px); z-index:5; width:min(300px, 68vw); border-radius:10px; padding:10px; background:var(--dsw-alias-bg-layer-3, Canvas); color:var(--dsw-alias-label-primary, CanvasText); box-shadow:0 3px 16px #0002; font-size:13px; white-space:normal; }
+.dshvm-recovery > span { display:block; max-height:20vh; overflow:auto; overflow-wrap:anywhere; user-select:text; margin:6px 0; }
+.dshvm-recovery > button { margin-inline-end:8px; cursor:pointer; color:inherit; }
 .dshvm-mic-group { display: inline-flex; align-items: center; gap: 2px; position: relative; flex: none; }
 .dshvm-mic-more {
   display: none; width: 26px; height: 34px; padding: 0; border: none; border-radius: 999px;
@@ -9086,6 +9241,7 @@ var IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigato
 var ONCE_SETTLE_MS = 1200;
 var ONCE_NO_START_MS = 3e4;
 var ONCE_STALL_MS = 1e4;
+var ONCE_SYNTH_STALL_MS = 12e4 + ONCE_STALL_MS;
 function MicMenu({
   scope,
   anchor,
@@ -9240,6 +9396,8 @@ function MicButton({
   const submitTimerRef = (0, import_react3.useRef)(null);
   const autoSendTimerRef = (0, import_react3.useRef)(null);
   const autoSendPendingRef = (0, import_react3.useRef)(null);
+  const [unwritten, setUnwritten] = (0, import_react3.useState)(null);
+  const configRequest = (0, import_react3.useRef)(0);
   const idleTimerRef = (0, import_react3.useRef)(null);
   const idleWarnTimerRef = (0, import_react3.useRef)(null);
   const idleWarnActiveRef = (0, import_react3.useRef)(false);
@@ -9307,17 +9465,19 @@ function MicButton({
     localRef.current = m;
     setLocal(m);
   };
-  let versionNoticeShown = false;
-  const fetchConfig = async () => {
+  const versionNoticeShown = (0, import_react3.useRef)(false);
+  const fetchConfig = async (refresh = false) => {
+    const request = ++configRequest.current;
     try {
       const res = await fetch(`${location.origin}${BASE_PATH2}/config`, { signal: AbortSignal.timeout(TOGGLE_TIMEOUT_MS) });
       if (!res.ok) return bootNow();
       const c = await res.json();
+      if (!mountedRef.current || request !== configRequest.current) return bootNow();
       try {
         const clientTag = String(BUILD_TAG);
         const hostTag = typeof c.buildTag === "string" ? c.buildTag : "";
-        if (!versionNoticeShown && isVersionMismatch(clientTag, hostTag)) {
-          versionNoticeShown = true;
+        if (!versionNoticeShown.current && isVersionMismatch(clientTag, hostTag)) {
+          versionNoticeShown.current = true;
           const msg = versionMismatchText(t("versionMismatchNotice"), clientTag, hostTag);
           bus.setNotice(msg);
           debugLog("version-mismatch", { client: clientTag, host: hostTag });
@@ -9367,6 +9527,11 @@ function MicButton({
         ttsNeedsKey: c.ttsNeedsKey === true,
         ttsKeyPresent: c.ttsKeyPresent === true
       };
+      if (refresh && bus.activeSessionId && bus.ui.boot) {
+        for (const { key } of NEXT_ENTRY_FIELD_SPECS) {
+          if (key in cur) Object.assign(next, { [key]: cur[key] });
+        }
+      }
       if (next.shortcut && !parseShortcut(next.shortcut)) bus.setNotice(tk("shortcutInvalid"));
       bus.setUi({ boot: next, mode: next.mode, wakeWord: next.wakeWord });
       setRuntimeBoot(next);
@@ -9514,6 +9679,26 @@ function MicButton({
       return text;
     }
   };
+  const protectedInput = () => shouldSkipDraftWriteback(quoteRef.current, attachRef.current);
+  const writeFinal = (text, composed) => {
+    const actions = actionsRef.current;
+    if (editingLocked()) return null;
+    if (protectedInput()) return insertFinal(actions, text, attachmentsRef.current);
+    if (!actions?.setDraft) return null;
+    try {
+      actions.setDraft(composed);
+      draftRef.current = composed;
+      return composed;
+    } catch {
+      return null;
+    }
+  };
+  const editingLocked = () => ["submitting", "adjudicating", "sending"].includes(phaseRef.current);
+  const stillCurrent = (saved) => {
+    if (editingLocked()) return false;
+    if (typeof saved === "string") return !protectedInput() && draftRef.current.trim() === saved.trim();
+    return saved.revision !== void 0 && saved.revision === draftRevision(actionsRef.current) && saved.attachments === attachmentsRef.current;
+  };
   const submitDraftNow = (expectedText) => {
     cancelPendingSubmit();
     const actions = actionsRef.current;
@@ -9522,7 +9707,8 @@ function MicButton({
       submitInFlightRef.current = false;
       return;
     }
-    const draftSnapshot = (expectedText ?? draftRef.current).trim();
+    const inserted = typeof expectedText === "object";
+    const draftSnapshot = (inserted ? expectedText.text : expectedText ?? draftRef.current).trim();
     if (!draftSnapshot) {
       submitInFlightRef.current = false;
       return;
@@ -9553,39 +9739,44 @@ function MicButton({
           }
         };
         doSubmit();
+        if (inserted) return;
         let retryCount = 0;
         submitTimerRef.current = setInterval(() => {
           retryCount++;
           const phase = phaseRef.current;
-          if (retryCount > 3 || phase === "submitting" || phase === "adjudicating" || draftRef.current.trim() !== (wroteBack ? snapshot2 : draftSnapshot)) {
+          if (retryCount > 3 || phase === "submitting" || phase === "adjudicating" || phase === "sending" || protectedInput() || draftRef.current.trim() !== (wroteBack ? snapshot2 : draftSnapshot)) {
             cancelPendingSubmit();
             return;
           }
           doSubmit();
         }, 500);
       };
-      const sid = sidRef.current;
+      const sid = inserted ? null : sidRef.current;
       if (sid && shouldSteerSubmit(runningRef.current, snapshot2)) {
+        const cycle = correctCycleRef.current;
+        const unchanged = () => cycle === correctCycleRef.current && sid === sidRef.current && !protectedInput() && !editingLocked() && draftRef.current.trim() === (wroteBack ? snapshot2 : draftSnapshot);
         void bus.steerSubmit(sid, snapshot2).then((delivered) => {
+          if (!unchanged()) return;
           if (delivered) {
-            if (draftRef.current.trim() === (wroteBack ? snapshot2 : draftSnapshot)) {
-              try {
-                actions?.setDraft?.("");
-              } catch {
-              }
+            try {
+              actions?.setDraft?.("");
+            } catch {
             }
             return;
           }
           submitViaQueue();
-        }).catch(() => submitViaQueue());
+        }).catch(() => {
+          if (unchanged()) submitViaQueue();
+        });
         return;
       }
       submitViaQueue();
     };
-    if (bootNow().llmCorrect === true && !draftSnapshot.startsWith("/")) {
+    if (!inserted && bootNow().llmCorrect === true && !draftSnapshot.startsWith("/")) {
       const myCycle = ++correctCycleRef.current;
       void correctDraft(draftSnapshot).then((finalText) => {
         if (correctCycleRef.current !== myCycle) return;
+        if (protectedInput() || editingLocked() || expectedText === void 0 && bootNow().autoSend === false) return;
         if (submitInFlightRef.current) return;
         if (draftRef.current.trim() !== draftSnapshot) {
           const stripped = lastPartialRef.current ? composeDraft(draftRef.current, lastPartialRef.current, "").trim() : draftRef.current.trim();
@@ -9600,18 +9791,20 @@ function MicButton({
   };
   const scheduleAutoSend = (snapshot2) => {
     cancelAutoSend();
-    autoSendPendingRef.current = snapshot2.trim() || null;
+    autoSendPendingRef.current = snapshot2;
     autoSendTimerRef.current = setTimeout(() => {
       autoSendTimerRef.current = null;
-      autoSendPendingRef.current = null;
       const eng = engineRef.current;
+      if (eng?.hasPendingFinals?.()) return;
+      autoSendPendingRef.current = null;
       if (eng && eng.holding) return;
       if (bus.ui.playing) return;
       if (bootNow().autoSend === false) {
         if (bootNow().mode === "once") void exitModeRef.current("manual");
         return;
       }
-      submitDraftNow();
+      if (!stillCurrent(snapshot2)) return;
+      submitDraftNow(typeof snapshot2 === "string" ? void 0 : snapshot2);
     }, AUTO_SEND_EXTRA_MS);
   };
   const clearOnce = () => {
@@ -9630,7 +9823,8 @@ function MicButton({
     const running = useSession ? runningRef.current : bus.ui.turn === "agent-speaking";
     if (running) o.sawRun = true;
     const quiet = o.sawRun && !running && !bus.ui.playing;
-    const done = onceFinished(o, running, bus.ui.ttsDrained === true && !bus.hasHeldAudio(), bus.ui.playing);
+    const pending = bus.hasHeldAudio() || bus.hasPendingAudio();
+    const done = onceFinished(o, running, bus.ui.ttsDrained === true && !pending, bus.ui.playing);
     if (done && !o.settle) {
       setOnceEnding(true);
       o.settle = setTimeout(() => {
@@ -9641,10 +9835,13 @@ function MicButton({
       clearTimeout(o.settle);
       o.settle = null;
     }
-    if (quiet && !o.stall) {
+    const stallMs = bus.ui.ttsBusy || pending ? ONCE_SYNTH_STALL_MS : ONCE_STALL_MS;
+    if (quiet && (!o.stall || o.stallMs !== stallMs)) {
+      if (o.stall) clearTimeout(o.stall);
+      o.stallMs = stallMs;
       o.stall = setTimeout(() => {
         if (onceRef.current === o) void exitModeRef.current("manual");
-      }, ONCE_STALL_MS);
+      }, stallMs);
     } else if (!quiet && o.stall) {
       clearTimeout(o.stall);
       o.stall = null;
@@ -9665,11 +9862,12 @@ function MicButton({
     onceRef.current = o;
     setOnceWaiting(true);
     void engineRef.current?.stop();
-    bus.setUi({ partial: "", levels: [], isSpeech: void 0, ttsDrained: false });
+    bus.setUi({ partial: "", levels: [], isSpeech: void 0, ttsDrained: false, ttsBusy: false });
     checkOnce();
   };
   const exitMode = async (reason, overrideSid) => {
     if (localRef.current === "off") return;
+    enterEpochRef.current++;
     const sid = overrideSid ?? sidRef.current;
     pendingHoldRef.current = false;
     pendingHoldReleaseRef.current = false;
@@ -9696,10 +9894,10 @@ function MicButton({
     const engine = engineRef.current;
     engineRef.current = null;
     micReadyRef.current = false;
-    const isSessionSwitch = Boolean(overrideSid && overrideSid !== sidRef.current);
+    const isSessionSwitch = overrideSid && overrideSid !== sidRef.current;
     if (engine) {
       if (isSessionSwitch && typeof engine.flushAndStop === "function") {
-        await engine.flushAndStop(2500);
+        await engine.flushAndStop(2500, (text) => retainFinal(overrideSid, text));
       } else {
         await engine.stop();
       }
@@ -9709,12 +9907,11 @@ function MicButton({
     if (sid) await bus.exit(sid, reason === "typing");
   };
   const cancelPending = () => {
-    enterEpochRef.current++;
     void exitModeRef.current("manual");
   };
   const enterMode = async () => {
     const sid = sidRef.current;
-    if (!sid || localRef.current !== "off") return;
+    if (!sid || localRef.current !== "off" || document.hidden) return;
     isSpeechTrueCount = 0;
     isSpeechFalseRun = 0;
     micReadyRef.current = false;
@@ -9738,7 +9935,7 @@ function MicButton({
       }
       hostEnteredRef.current = true;
       const cfg = await fetchConfig();
-      if (enterEpochRef.current !== myEnter) {
+      if (!mountedRef.current || enterEpochRef.current !== myEnter || sidRef.current !== sid) {
         if (localRef.current === "off") void bus.exit(sid);
         return;
       }
@@ -9834,7 +10031,7 @@ function MicButton({
           clearOnce();
           resetIdle();
         }
-        bus.skipAudio();
+        const turn = bus.muteReading(!!useSession);
         bus.unduckAudio();
         cancelAutoSend();
         submitInFlightRef.current = false;
@@ -9852,7 +10049,8 @@ function MicButton({
           body: cancelPayload({
             sessionId: sidRef.current,
             keepAsr: engineRef.current?.holding === true,
-            reason: "interrupt"
+            reason: "interrupt",
+            turn
           }),
           signal: AbortSignal.timeout(3e3)
         }).catch(() => {
@@ -9876,7 +10074,9 @@ function MicButton({
       breakRef.current = hardBreak;
       const engine = createAsrEngine(
         {
-          silenceMs,
+          get silenceMs() {
+            return bootNow().silenceMs;
+          },
           basePath,
           // once 的采音/断句/唤醒词与 toggle 完全一致，区别只在定稿后的收尾（见 onSegment）
           mode: cfg.mode === "hold" ? "hold" : "toggle",
@@ -9996,10 +10196,9 @@ function MicButton({
           //   无护栏——matchBackchannel 只在朗读期让位路径消费，待机期用户说「嗯/对」
           //   会正常入段累积发送。是否加待机期短应答护栏需产品决策，此处只登记不改行为。
           // 批 5 / ADR-0008 Phase 1：backchannel 命中回调——
-          //   立即 skipAudio 终止当前朗读 + 置 cfg.yieldMs hold 窗口，期间 TTS 帧丢（字幕同帧丢）。
+          //   只跳过当前句，后续预调度的句子和窗口内新到的帧按原顺序续播。
           //   关 backchannelYield = 不挂回调，行为等同改造前（I10 豁免由 §7.0 ADR-0008 接受）。
           onBackchannel: cfg.backchannelYield ? () => {
-            bus.skipAudio();
             bus.setBackchannelHold(Date.now() + (cfg.yieldMs ?? 1500));
           } : void 0,
           // 批 F：传 backchannelYield 给 ASR 引擎，让 asr.ts:379 守卫短路 matchBackchannel。
@@ -10018,16 +10217,23 @@ function MicButton({
         echoGateDb: cfg.echoGateDb,
         interruptLevel
       });
-      engine.onTelemetry((e) => bus.stampTelemetry(e.stage, e.at));
+      engine.onTelemetry((e) => {
+        if (engineRef.current === engine) bus.stampTelemetry(e.stage, e.at);
+      });
       bus.warmAudio();
       try {
         if (!beepCtx) beepCtx = new AudioContext();
         void beepCtx.resume?.();
       } catch {
       }
+      let spokenAttachments;
       engine.onState((s) => {
+        if (engineRef.current !== engine) return;
         bus.setUi({ state: s });
-        if (s === "speech") cancelAutoSend({ keepPending: true });
+        if (s === "speech") {
+          spokenAttachments ??= attachmentsRef.current;
+          cancelAutoSend({ keepPending: true });
+        }
         if (s === "listening" || s === "wake") {
           setTimeout(() => {
             if (engineRef.current !== engine) return;
@@ -10041,25 +10247,23 @@ function MicButton({
             }
             if (engineRef.current?.state === "speech") return;
             if (engineRef.current?.hasPendingFinals?.()) return;
+            spokenAttachments = void 0;
             let recovered = draftRef.current;
             if (lastPartialRef.current) {
               recovered = composeDraft(recovered, lastPartialRef.current, "");
             }
             if (lastPartialRef.current) {
               lastPartialRef.current = "";
-              draftRef.current = recovered;
-              if (!shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
-                try {
-                  actionsRef.current?.setDraft?.(recovered);
-                } catch {
-                }
+              if (protectedInput() || writeFinal("", recovered) === null) {
+                cancelAutoSend();
+                return;
               }
               bus.setUi({ partial: "" });
             }
             const pending = autoSendPendingRef.current;
             if (!pending) return;
             if (autoSendTimerRef.current) return;
-            if (recovered.trim() !== pending) {
+            if (!stillCurrent(pending)) {
               autoSendPendingRef.current = null;
               return;
             }
@@ -10072,6 +10276,7 @@ function MicButton({
         }
       });
       engine.onError((key) => {
+        if (engineRef.current !== engine) return;
         bus.setUi({ error: t(key) });
       });
       engine.onNotice((key) => {
@@ -10092,12 +10297,16 @@ function MicButton({
         bus.setNotice(t(key));
       });
       engine.onLevel((l) => {
+        if (engineRef.current !== engine) return;
         const cur = bus.ui.levels;
         const next = cur.length < WAVE_BARS ? [...cur, l] : [...cur.slice(1), l];
         bus.setUi({ levels: next });
       });
+      let preview;
+      let heldDraft = null;
       engine.onPartial((text) => {
         if (engineRef.current !== engine || onceRef.current) return;
+        spokenAttachments ??= attachmentsRef.current;
         bus.setUi({ partial: text });
         if (!text) {
           if (engineRef.current?.state === "speech") cancelAutoSend({ keepPending: true });
@@ -10113,28 +10322,49 @@ function MicButton({
         if (typeof partialActions?.setDraft !== "function") return;
         const composed = composeDraft(draftRef.current, lastPartialRef.current, text);
         if (!composed) return;
-        if (shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) return;
-        lastPartialRef.current = text.trim();
+        if (shouldSkipDraftWriteback(quoteRef.current, attachRef.current) || editingLocked() || stashedSessionDrafts.has(sid)) return;
         try {
           partialActions.setDraft(composed);
+          draftRef.current = composed;
+          lastPartialRef.current = text.trim();
+          preview = { draft: composed, tail: lastPartialRef.current };
         } catch {
         }
       });
       engine.onSegment((text, meta) => {
-        if (onceRef.current) return;
-        resetIdle();
-        submitInFlightRef.current = false;
-        bus.setUi({ partial: "" });
-        const actions = actionsRef.current;
         const trimmed = text.trim();
-        if (!mountedRef.current || sidRef.current !== sid) {
-          if (trimmed) {
-            stashSessionDraft(sid, trimmed);
+        if (!mountedRef.current || sidRef.current !== sid || engineRef.current !== engine) {
+          if (trimmed && meta?.flushed) {
+            stashSessionDraft(sid, trimmed, false, preview);
+            preview = void 0;
             bus.setNotice(t("sessionSwitchFlushedNotice"));
           }
           return;
         }
+        if (onceRef.current) return;
+        resetIdle();
+        submitInFlightRef.current = false;
+        bus.setUi({ partial: "" });
         if (!trimmed) {
+          if (preview && meta?.force) {
+            if (!protectedInput() && draftRef.current === preview.draft) {
+              writeFinal("", composeDraft(preview.draft, preview.tail, ""));
+            }
+            lastPartialRef.current = "";
+            preview = void 0;
+          }
+          if (meta?.force && heldDraft && !engine.holding && !engine.hasPendingFinals?.()) {
+            const saved = heldDraft;
+            heldDraft = null;
+            if (!document.hidden && bootNow().mode === "hold" && bootNow().autoSend !== false && !stashedSessionDrafts.has(sid) && stillCurrent(saved)) {
+              if (holdReleaseExitRef.current) {
+                clearHoldExit();
+                beginOnceWait();
+              }
+              submitDraftNow(saved);
+              return;
+            }
+          }
           if (holdReleaseExitRef.current && meta?.force) {
             clearHoldExit();
             setTimeout(() => {
@@ -10143,7 +10373,28 @@ function MicButton({
           }
           return;
         }
+        heldDraft = null;
+        preview = void 0;
         cancelAutoSend();
+        cancelPendingSubmit();
+        correctCycleRef.current++;
+        const attachmentsChanged = spokenAttachments !== void 0 && spokenAttachments !== attachmentsRef.current;
+        if (!engine.holding && !engine.hasPendingFinals?.()) spokenAttachments = void 0;
+        const changedToRich = lastPartialRef.current !== "" && protectedInput();
+        const composed = composeDraft(draftRef.current, lastPartialRef.current, trimmed);
+        lastPartialRef.current = "";
+        const nextDraft = attachmentsChanged || changedToRich || stashedSessionDrafts.has(sid) ? null : writeFinal(trimmed, composed);
+        if (nextDraft === null) {
+          retainFinal(sid, trimmed);
+          if (!engine.holding && !engine.hasPendingFinals?.() && (holdReleaseExitRef.current || bootNow().mode === "once")) {
+            void exitModeRef.current("manual");
+          }
+          return;
+        }
+        if (meta?.force && bootNow().mode === "hold" && (engine.holding || engine.hasPendingFinals?.())) {
+          if (bootNow().autoSend !== false) heldDraft = nextDraft;
+          return;
+        }
         if (holdReleaseExitRef.current && meta?.force) {
           clearHoldExit();
           if (bootNow().autoSend === false) {
@@ -10152,18 +10403,6 @@ function MicButton({
             }, 300);
           } else {
             beginOnceWait();
-          }
-        }
-        let nextDraft = composeDraft(draftRef.current, lastPartialRef.current, trimmed);
-        lastPartialRef.current = "";
-        if (!shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
-          try {
-            if (typeof actions?.setDraft === "function") actions.setDraft(nextDraft);
-          } catch {
-            try {
-              actions?.setDraft?.(trimmed);
-            } catch {
-            }
           }
         }
         if (meta?.flushed || typeof document !== "undefined" && document.hidden) {
@@ -10180,7 +10419,7 @@ function MicButton({
         if (bootNow().mode === "hold") return;
         if (bus.ui.playing) return;
         if (bootNow().autoSend === false && bootNow().mode !== "once") return;
-        scheduleAutoSend(nextDraft.trim());
+        scheduleAutoSend(nextDraft);
       });
       bus.setUi({ state: "idle", partial: "", levels: [], botLevels: [], error: null, model: null, ttsNotice: null });
       if (!mountedRef.current) {
@@ -10202,11 +10441,14 @@ function MicButton({
         return;
       }
       micReadyRef.current = true;
+      setLastVoiceSession(sid);
       setLocalMode("on");
       resetIdle();
       if (!bus.ui.error && !bus.ui.notice && takeOnceHint(firstUseHintKey(cfg.mode, FIRST_USE_HINT_KEY))) {
         const wake = cfg.wakeWord.trim();
-        const guide = cfg.mode === "hold" ? IS_MAC ? t("firstUseHoldMac") : t("firstUseHold") : wake ? t("firstUseWake", { wake }) : cfg.mode === "once" ? t("firstUseOnce") : t("firstUseToggle");
+        const guide = cfg.mode === "hold" ? t(IS_MAC ? "firstUseHoldMac" : "firstUseHold", {
+          release: t(cfg.autoSend === false ? "releaseToDraft" : "releaseToSend")
+        }) : wake ? t("firstUseWake", { wake }) : cfg.mode === "once" ? t("firstUseOnce") : t("firstUseToggle");
         bus.setNotice(guide);
       }
       if (pendingHoldRef.current) {
@@ -10271,23 +10513,64 @@ function MicButton({
     const prevSid = prevSidRef.current;
     prevSidRef.current = sessionId;
     sidRef.current = sessionId;
-    if (prevSid && prevSid !== sessionId && localRef.current !== "off") {
+    if (prevSid && prevSid !== sessionId) {
+      enterEpochRef.current++;
       lastPartialRef.current = "";
-      void exitModeRef.current("manual", prevSid);
+      if (localRef.current !== "off") void exitModeRef.current("manual", prevSid);
     }
-    if (sessionId) {
-      const stashed = takeStashedSessionDraft(sessionId);
-      if (stashed && !shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
-        try {
-          actionsRef.current?.setDraft?.(composeDraft(draftRef.current, "", stashed));
-        } catch {
-        }
-      }
+    setUnwritten(null);
+    if (!sessionId) return;
+    const showPending = (sid) => {
+      if (sid !== sessionId) return;
+      const saved2 = stashedSessionDrafts.get(sid);
+      if (!saved2) return;
+      saved2.manual = true;
+      cancelAutoSend();
+      cancelPendingSubmit();
+      correctCycleRef.current++;
+      setUnwritten({ sid, text: saved2.text });
+    };
+    const saved = stashedSessionDrafts.get(sessionId);
+    if (saved) {
+      const preview = saved.preview;
+      const modified = preview && (protectedInput() || draftRef.current !== preview.draft);
+      if (saved.manual || modified || writeFinal(saved.text, composeDraft(draftRef.current, preview?.tail ?? "", saved.text)) === null) {
+        showPending(sessionId);
+      } else stashedSessionDrafts.delete(sessionId);
     }
+    draftListeners.add(showPending);
+    return () => {
+      draftListeners.delete(showPending);
+    };
   }, [sessionId]);
   (0, import_react3.useEffect)(() => {
     const onChanged = () => {
-      void fetchConfig();
+      const engine = engineRef.current;
+      const previous = bootNow().mode;
+      void fetchConfig(true).then((next) => {
+        if (!engine || engineRef.current !== engine) return;
+        if (next.mode === "once" && next.autoSend === false && autoSendTimerRef.current) {
+          void exitModeRef.current("manual");
+          return;
+        }
+        if (next.autoSend === false || previous !== next.mode) {
+          cancelAutoSend();
+          cancelPendingSubmit();
+          correctCycleRef.current++;
+        }
+        if (previous === "hold" === (next.mode === "hold")) return;
+        clearBreakTimer();
+        clearHoldExit();
+        holdPtrRef.current = null;
+        holdCtrlRef.current = manualHoldRef.current = pendingHoldRef.current = pendingHoldReleaseRef.current = false;
+        setHolding(false);
+        if (lastPartialRef.current && !protectedInput()) {
+          writeFinal("", composeDraft(draftRef.current, lastPartialRef.current, ""));
+        }
+        lastPartialRef.current = "";
+        engine.setMode?.(next.mode === "hold" ? "hold" : "toggle");
+        bus.setUi({ partial: "" });
+      });
     };
     window.addEventListener("dshvm-settings-changed", onChanged);
     return () => window.removeEventListener("dshvm-settings-changed", onChanged);
@@ -10317,8 +10600,10 @@ function MicButton({
     const sid = sessionId;
     if (!sid || sid === autoResumeTriedForRef.current) return;
     autoResumeTriedForRef.current = sid;
+    const epoch = enterEpochRef.current;
     void (async () => {
       const cfg = await fetchConfig();
+      if (!mountedRef.current || sidRef.current !== sid || enterEpochRef.current !== epoch || document.hidden) return;
       if (!cfg.autoResume) {
         if (getLastVoiceSession() === sid && takeOnceHint(AUTO_RESUME_HINT_KEY)) {
           const hint = t("autoResumeHint");
@@ -10366,6 +10651,7 @@ function MicButton({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      enterEpochRef.current++;
       clearOnce();
       clearIdle();
       cancelPendingSubmit();
@@ -10400,7 +10686,7 @@ function MicButton({
           });
         };
         if (wasOn && eng && typeof eng.flushAndStop === "function") {
-          void eng.flushAndStop(2500).finally(sendToggleOff);
+          void eng.flushAndStop(2500, (text) => retainFinal(sid, text)).finally(sendToggleOff);
         } else {
           void eng?.stop();
           sendToggleOff();
@@ -10412,20 +10698,16 @@ function MicButton({
     let ctrlTimer = null;
     let ctrlHoldStart = 0;
     let otherKeyDuringCtrl = false;
-    const cancelCtrl = () => {
+    const cancelCtrl = (discard = true) => {
       if (ctrlTimer) {
         clearTimeout(ctrlTimer);
         ctrlTimer = null;
       }
-      if (holdCtrlRef.current) {
-        holdCtrlRef.current = false;
+      if (holdCtrlRef.current || manualHoldRef.current) {
+        holdCtrlRef.current = manualHoldRef.current = false;
         setHolding(false);
-        engineRef.current?.endHeld(false);
-      }
-      if (manualHoldRef.current) {
-        manualHoldRef.current = false;
-        setHolding(false);
-        engineRef.current?.endHeld(false);
+        engineRef.current?.endHeld(discard);
+        if (discard) bus.setUi({ partial: "" });
       }
     };
     const onKeyDown = (e) => {
@@ -10448,6 +10730,10 @@ function MicButton({
         if (bootNow().mode === "hold") {
           ctrlTimer = setTimeout(() => {
             ctrlTimer = null;
+            if (bootNow().mode !== "hold" || eng !== engineRef.current || document.hidden) {
+              ctrlHoldStart = 0;
+              return;
+            }
             holdCtrlRef.current = true;
             setHolding(true);
             eng.beginHeld();
@@ -10479,7 +10765,7 @@ function MicButton({
       if (bootNow().mode !== "hold" && !manualHoldRef.current && !otherKeyDuringCtrl && ctrlHoldStart > 0 && Date.now() - ctrlHoldStart >= 250) {
         engineRef.current?.forceSend();
       }
-      cancelCtrl();
+      cancelCtrl(false);
       ctrlHoldStart = 0;
       otherKeyDuringCtrl = false;
     };
@@ -10519,7 +10805,8 @@ function MicButton({
       const el = e.target;
       if (el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.isContentEditable)) return;
       e.preventDefault();
-      bus.skipAudio();
+      if (e.repeat) return;
+      bus.stopReading(!!useSession);
       if (bootNow().mode === "hold") {
         engineRef.current?.endHeld(true);
         holdCtrlRef.current = false;
@@ -10536,6 +10823,10 @@ function MicButton({
     };
     const onVisibility = () => {
       if (document.hidden) {
+        if (localRef.current === "pending") {
+          cancelPending();
+          return;
+        }
         if (localRef.current === "on" && engineRef.current && !onceRef.current) {
           holdCtrlRef.current = false;
           setHolding(false);
@@ -10543,7 +10834,9 @@ function MicButton({
           pausedForHiddenRef.current = true;
           const eng = engineRef.current;
           const flushSid = sidRef.current;
-          const p = typeof eng.flushAndStop === "function" ? eng.flushAndStop(3e3) : eng.stop().then(() => false);
+          const p = typeof eng.flushAndStop === "function" ? eng.flushAndStop(3e3, (text) => {
+            if (flushSid) retainFinal(flushSid, text);
+          }) : eng.stop().then(() => false);
           hiddenFlushRef.current = p;
           void p.then((flushed) => {
             if (!flushed && lastPartialRef.current && sidRef.current === flushSid) {
@@ -10597,15 +10890,18 @@ function MicButton({
   const on = local === "on";
   const busy = bus.ui.state === "transcribing" || bus.ui.state === "loading-model";
   const holdMode = bootNow().mode === "hold";
+  const release = t(bootNow().autoSend === false ? "releaseToDraft" : "releaseToSend");
   const liveDraft = useInputHook((s) => s?.draft ?? "") ?? "";
   const draftRef = (0, import_react3.useRef)("");
   draftRef.current = liveDraft;
-  const liveQuoteCount = useInputHook((s) => s?.quotes?.length ?? 0) ?? 0;
-  const liveAttachCount = useInputHook((s) => s?.attachmentIds?.length ?? 0) ?? 0;
+  const liveQuoteCount = useInputHook((s) => needsInsert(s) ? 1 : 0) ?? 0;
+  const attachmentIds = useInputHook((s) => JSON.stringify(s?.attachmentIds ?? [])) ?? "[]";
+  const attachmentsRef = (0, import_react3.useRef)(attachmentIds);
+  attachmentsRef.current = attachmentIds;
   const quoteRef = (0, import_react3.useRef)(0);
   quoteRef.current = liveQuoteCount;
   const attachRef = (0, import_react3.useRef)(0);
-  attachRef.current = liveAttachCount;
+  attachRef.current = attachmentIds === "[]" ? 0 : 1;
   const lastPartialRef = (0, import_react3.useRef)("");
   const submitInFlightRef = (0, import_react3.useRef)(false);
   const correctCycleRef = (0, import_react3.useRef)(0);
@@ -10624,7 +10920,7 @@ function MicButton({
   const label = on && showTurn ? bus.ui.playing ? t("reading") : t("thinking") : reading ? t("stopReading") : on ? busy ? (
     // UX：loading-model 是加载/下载模型而非识别——「识别中…」与状态不符。
     bus.ui.state === "loading-model" ? t("buttonLoading") : t("recognizing")
-  ) : holdMode ? holding ? t("releaseToSend") : t("holdToTalk") : bus.ui.state === "wake" ? t("sayWake").replace("{wake}", bus.ui.wakeWord || t("wakeWord")) : (
+  ) : holdMode ? holding ? release : t("holdToTalk") : bus.ui.state === "wake" ? t("sayWake").replace("{wake}", bus.ui.wakeWord || t("wakeWord")) : (
     // UX：纯聆听态「语音中」与状态不符（并未在说话）→「聆听中」。
     t("buttonListening")
   ) : local === "pending" ? t("entering") : t("voiceBtn");
@@ -10681,17 +10977,17 @@ function MicButton({
     } catch {
     }
     const stopSelect = (ev) => ev.preventDefault();
-    const release = () => unlockSelection();
+    const release2 = () => unlockSelection();
     document.addEventListener("selectstart", stopSelect, true);
     document.addEventListener("contextmenu", stopSelect, true);
-    window.addEventListener("pointerup", release, true);
-    window.addEventListener("pointercancel", release, true);
+    window.addEventListener("pointerup", release2, true);
+    window.addEventListener("pointercancel", release2, true);
     selectGuardRef.current = () => {
       root.classList.remove("dshvm-holding");
       document.removeEventListener("selectstart", stopSelect, true);
       document.removeEventListener("contextmenu", stopSelect, true);
-      window.removeEventListener("pointerup", release, true);
-      window.removeEventListener("pointercancel", release, true);
+      window.removeEventListener("pointerup", release2, true);
+      window.removeEventListener("pointercancel", release2, true);
     };
   };
   (0, import_react3.useEffect)(() => unlockSelection, []);
@@ -10927,9 +11223,25 @@ function MicButton({
   const shortcutDisp = formatShortcutForDisplay(bootNow().shortcut, IS_MAC);
   const composerDisp = formatShortcutForDisplay(bootNow().composerShortcut, IS_MAC);
   const shortcutSuffix = shortcutDisp && composerDisp ? t("titleShortcutComposerSuffix", { keys: shortcutDisp, composerKeys: composerDisp }) : shortcutDisp ? t("titleShortcutSuffix", { keys: shortcutDisp }) : composerDisp ? t("titleShortcutSuffix", { keys: composerDisp }) : "";
-  const title = bus.ui.error ? String(bus.ui.error) : reading ? t("stopReading") : on ? `${holdMode ? IS_MAC ? t("titleHoldMac") : t("titleHold") : bootNow().mode === "once" ? t("titleOnce") : IS_MAC ? t("titleToggleMac") : t("titleToggle")}${shortcutDisp ? t("titleShortcutSuffix", { keys: shortcutDisp }) : ""}` : `${holdMode ? t("titleEnterHold") : t("titleEnter")}${shortcutSuffix}`;
+  const title = bus.ui.error ? String(bus.ui.error) : reading ? t("stopReading") : on ? `${holdMode ? IS_MAC ? t("titleHoldMac", { release }) : t("titleHold", { release }) : bootNow().mode === "once" ? t("titleOnce") : IS_MAC ? t("titleToggleMac") : t("titleToggle")}${shortcutDisp ? t("titleShortcutSuffix", { keys: shortcutDisp }) : ""}` : `${holdMode ? t("titleEnterHold", { release }) : t("titleEnter")}${shortcutSuffix}`;
   return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "dshvm-mic-group", "data-dshvm": "mic-group", children: [
+      unwritten && unwritten.sid === sessionId && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "dshvm-recovery", role: "status", "aria-live": "polite", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("strong", { children: t("draftNotInserted") }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: unwritten.text }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", onClick: () => {
+          if (writeFinal(unwritten.text, composeDraft(draftRef.current, "", unwritten.text)) === null) {
+            bus.setNotice(t("draftNotInserted"));
+            return;
+          }
+          stashedSessionDrafts.delete(unwritten.sid);
+          setUnwritten(null);
+        }, children: t("retryDraft") }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", onClick: () => {
+          stashedSessionDrafts.delete(unwritten.sid);
+          setUnwritten(null);
+        }, children: t("discardDraft") })
+      ] }),
       /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
         "button",
         {
@@ -11115,7 +11427,8 @@ function VoiceStatusBar({ bus, sessionId }) {
   const isActive = b.active === sessionId;
   if (!isActive || b.ui.boot?.showStatusBar === false) return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_jsx_runtime2.Fragment, {});
   const manualBargeIn = b.ui.boot?.bargeInMode === "manual" || b.ui.bargeInDetectFallback === true;
-  const stateText = b.ui.state === "loading-model" ? t("loadingModel") : b.ui.state === "transcribing" ? transcribingSec >= 2 ? t("recognizingSec").replace("{sec}", String(transcribingSec)) : t("recognizing") : b.ui.holding ? t("barHolding") : b.ui.state === "wake" ? t("sayWake").replace("{wake}", b.ui.wakeWord || t("wakeWord")) : b.ui.state === "speech" ? b.ui.mode === "hold" ? t("holdDots") : t("listening") : b.ui.playing ? manualBargeIn ? IS_MAC ? t("readingManualMac") : t("readingManual") : t("reading") : b.ui.turn === "agent-speaking" ? b.ui.ttsNotice || t("thinking") : b.ui.mode === "hold" ? IS_MAC ? t("barHoldMac") : t("barHold") : b.ui.mode === "once" ? t("barOnce") : t("barListening");
+  const release = t(b.ui.mode === "hold" && b.ui.boot?.autoSend === false ? "releaseToDraft" : "releaseToSend");
+  const stateText = b.ui.state === "loading-model" ? t("loadingModel") : b.ui.state === "transcribing" ? transcribingSec >= 2 ? t("recognizingSec").replace("{sec}", String(transcribingSec)) : t("recognizing") : b.ui.holding ? t("barHolding", { release }) : b.ui.state === "wake" ? t("sayWake").replace("{wake}", b.ui.wakeWord || t("wakeWord")) : b.ui.state === "speech" ? b.ui.mode === "hold" ? t("holdDots") : t("listening") : b.ui.playing ? manualBargeIn ? IS_MAC ? t("readingManualMac") : t("readingManual") : t("reading") : b.ui.turn === "agent-speaking" ? b.ui.ttsNotice || t("thinking") : b.ui.mode === "hold" ? IS_MAC ? t("barHoldMac", { release }) : t("barHold", { release }) : b.ui.mode === "once" ? t("barOnce") : t("barListening");
   const bars = Array.from({ length: WAVE_BARS }, (_, i) => b.ui.levels[i] ?? 0);
   const botBars = Array.from({ length: WAVE_BARS }, (_, i) => b.ui.botLevels[i] ?? 0);
   const telParts = [];
@@ -11518,7 +11831,7 @@ function VoiceOverlay({ bus }) {
             "button",
             {
               type: "button",
-              onClick: () => bus.skipAudio(),
+              onClick: () => bus.skipSentence(),
               "aria-label": t("skipReading"),
               style: pillBtnStyle,
               children: t("skipReading")
