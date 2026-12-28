@@ -31,6 +31,16 @@ jobs:
         with:
           ref: ${{ env.TAG }}
           fetch-depth: 0  # check-build-tag 需要完整历史
+      - name: Verify tag commit is on origin/main
+        working-directory: .
+        run: |
+          TAG_COMMIT=$(git rev-list -n 1 "$TAG")
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$TAG_COMMIT" refs/remotes/origin/main || {
+            echo "::error::tag $TAG points to $TAG_COMMIT which is not on origin/main"
+            exit 1
+          }
+          echo "✓ $TAG commit $TAG_COMMIT is on origin/main"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24

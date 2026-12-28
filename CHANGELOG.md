@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### 发布流程
+
+- **tag 必须在 `origin/main` 祖先链上（2026-12-28）**：`release.yml` 在构建/发布前校验 tag 提交是 `origin/main` 的祖先，防止从旁支或未合并提交发布；新增 `test/release-workflow-gate.test.mjs` 锁定该门禁及其先于 publish 的顺序。
+
 ## [0.7.64] - 2026-12-27
 
 ### 修复

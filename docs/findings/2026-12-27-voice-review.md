@@ -63,7 +63,7 @@
 ### 对旧结论的更正
 
 - **Kokoro 不再需要语音表树。** 上文按「9 个固定文件 + espeak-ng-data」验证就绪；锁定版本的 `sherpa-onnx-node@2.0.4` 实测在 stderr 明确提示 `--kokoro-data-dir` 已废弃并被忽略。同一 int8 模型分别传不存在的 `dataDir` 与真实语音表目录，合成出的 PCM 均为 25909 samples、峰值 0.278；改用双语 lexicon 后，仅有 8 个 spec 文件（无 `espeak-ng-data`）的隔离缓存也能通过引擎真实合成（172600 字节 PCM、峰值 28006）。因此运行时状态和预取都不再要求、不再下载 355 个语音表文件。`ensureModelTree` 仅作为通用/测试工具保留。
-- **测试口径。** 默认清单现在是 127 个文件（126 个 `*.test.mjs` + `verify-client.mjs`）。`l4-real-llm.mjs` 会读取运行中宿主凭据，已移出默认清单；只能显式执行 `pnpm run verify:l4`。运行器现在校验 `test-files.txt` 覆盖全部 `test/*.test.mjs`。
+- **测试口径。** 默认清单现在是 127 个文件（126 个 `*.test.mjs` + `verify-client.mjs`）。`l4-real-llm.mjs` 会读取运行中宿主凭据，已移出默认清单；只能显式执行 `pnpm run verify:l4`。运行器现在校验 `test-files.txt` 覆盖全部 `test/*.test.mjs`。（v0.7.64 发布时为 127；2026-12-28 新增 `release-workflow-gate.test.mjs` 后为 128。）
 - **基线测试并非零付费。** 接管时默认清单仍含 `l4-real-llm.mjs`，首次全量测试实际触发了一次真实 LLM→MiMo 调用并产生费用；之后已将其移出默认清单。本次交付不隐藏该事实。
 
 ### 额外修复
@@ -88,5 +88,5 @@
 - 尚未在 Windows 官方桌面端按 #95 原环境复测选区、图片和中途换图；真实麦克风、外放回声、高底噪、英文口音和真人听审也未复测。本轮验证以真实宿主输入层、模拟麦克风和离线模型为主。
 - 0.1.1/0.1.2/0.1.5/0.1.6 等旧宿主的输入状态仍只提供 `imageIds`/`attachmentIds`、没有 `insertText`；保护态只能 `setDraft` 失败后找回，且复制是新增兜底。英文 Kroko 未缓存，未做真实英文识别。
 - 迟到的同会话定稿仍会进入会话找回区并暂停后续新口述的自动发送（保守避免错发）；「回合内首 token 前停读」和反代心跳边界、`/focus` 首次加载仍依赖宿主行为，未在本轮重新复现。
-- 旧 `release.yml` 缺少「tag 必须在 origin/main」硬校验；本轮流程按正典从源码→CI→lib 提交→tag 执行，并以本地检查补足。
+- 旧 `release.yml` 缺少「tag 必须在 origin/main」硬校验；2026-12-28 已补上该硬校验（配 `test/release-workflow-gate.test.mjs`）；v0.7.64 发布时仍按正典从源码→CI→lib 提交→tag 执行，并以本地检查补足。
 - 默认测试中仍有固定源码窗口的字符串锁；本次因合法新增代码调整了 3 个 `onNotice` 窗口长度，并保留了新增的纯函数行为测试。`prefetch-tree.test.mjs` 因语音表树要求被移除而删除。
