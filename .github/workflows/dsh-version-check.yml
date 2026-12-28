@@ -57,6 +57,15 @@ jobs:
           UNCOVERED=""
           while read -r tag v; do
             [ -z "$v" ] && continue
+            # 上游还会发布 stage 等占位/内部 dist-tag（如 0.0.0-stage.1），
+            # 它们不是发布通道，不能据此开兼容 issue。只跟踪四个发布通道。
+            case "$tag" in
+              latest|next|alpha|beta) ;;
+              *)
+                echo "忽略非发布通道 dist-tag: $tag=$v"
+                continue
+                ;;
+            esac
             # alpha 等历史通道只要求已有实证；latest/next 必须仍在现行验证集。
             CHECKED="$COVERED"
             case "$tag" in latest|next) CHECKED="$CURRENT" ;; esac

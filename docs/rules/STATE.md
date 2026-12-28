@@ -12,7 +12,7 @@
 - **线上运行态**：2026-12-28 09:04:20 重启 dsh.service（旧 PID 3657672，2026-12-27 09:20:06 启动；新 PID 3982103，2026-12-28 09:04:23 启动），加载 `v0.7.64`（`buildTag=0c6b083`），dsh 核心仍 `0.3.0-rc.1`；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `buildTag=0c6b083`、`autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`、`silenceMs=1500`；`/settings` 为 `managedBy=plugin`，既有用户覆盖保留；client bundle rev `a68b536be25c`、`BUILD_TAG=0c6b083`；启动后严重错误计数 0；本次重启由独立 transient 单元执行，会话经 `session-auto-resume` 恢复。
 - **回滚锚点**：上一正式版本 `v0.7.63`，当前正式版本 `v0.7.64`。
 - **分发**：npm 0.7.64 已从官方 registry 重新下载核验：tarball 含 24 个文件，`lib/index.js` 与 `lib/client.js` 的 BUILD_TAG 均为 `7495569`；tarball integrity `sha512-0ASMcNXNS7b3uloRRnU1RK2zDgaYzTfx/jbykEATaBNpI0nOz2lxYFQyzaZZ5Jwr6YsymEIfeS0DmY7IV98jIA==`；全新目录 `npm install dsh-voice-mode@0.7.64` 可 import，两个 sherpa 运行库均为 2.0.4。DSH Store 当前仍为 `blocked`（检查版本 0.7.55，7 条既有 supply-chain/权限审查项），不阻塞 npm/GitHub 发布但商店分发未完成。
-- **发布流程**：`release.yml` 已增加 tag 提交必须包含在 `origin/main` 的硬校验（2026-12-28，配 `test/release-workflow-gate.test.mjs`）；当前版本仍按源码 → CI → lib 提交 → tag 发布。
+- **发布流程**：`release.yml` 已增加 tag 提交必须包含在 `origin/main` 的硬校验（2026-12-28，配 `test/release-workflow-gate.test.mjs`）；`dsh upstream version check` 已忽略 `stage` 等非发布通道 dist-tag（#96，2026-12-28）；当前版本仍按源码 → CI → lib 提交 → tag 发布。
 
 ## 开放风险
 

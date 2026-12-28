@@ -70,7 +70,7 @@ if [ "\${FAIL_STAGE:-}" = '${stage}' ]; then exit 7; fi
   mkdirSync(join(fixture, 'bin'))
   writeFileSync(join(fixture, 'bin/npm'), `#!/usr/bin/env bash\nprintf '%s\\n' "$MATRIX_TAGS"\n`, { mode: 0o755 })
   for (const [tags, status] of [
-    [{ alpha: '0.2.2-alpha.3', latest: '0.2.2-rc.1', next: '0.2.2-rc.5' }, 0],
+    [{ alpha: '0.2.2-alpha.3', latest: '0.2.2-rc.1', next: '0.2.2-rc.5', stage: '0.0.0-stage.1' }, 0],
     [{ latest: '0.2.1-rc.4', next: '0.2.2-rc.2' }, 1],
     [{ latest: '0.2.2-rc.1', next: '0.2.2-rc.3' }, 1],
   ]) {
