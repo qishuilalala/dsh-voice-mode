@@ -413,4 +413,42 @@ await t('Issue #93：保序定稿队列未清空时不得恢复旧 pending（并
   }
 })
 
+await t('抢话末字迟到，短噪声在发送前后开段又弃段，整句只发送一次', async () => {
+  const x = await withMic({ fetchOverride: basicFetch })
+  const state = value => {
+    x.mic.state = value
+    x.mic.stateFn(value)
+  }
+  try {
+    state('speech')
+    x.mic.partialFn('等一')
+    await x.r.render()
+    assert.equal(x.draft, '等一')
+    state('transcribing')
+    await x.r.advance(1300)
+    assert.deepEqual(x.submitted, [], '末字未落定前不能发半句')
+    state('listening')
+    x.mic.segmentFn('等一下', {})
+    await x.r.render()
+    assert.equal(x.draft, '等一下')
+    await x.r.advance(1199)
+    state('speech')
+    x.mic.partialFn('')
+    await x.r.advance(180)
+    assert.deepEqual(x.submitted, [], '新段必须撤销上一轮计时')
+    state('listening')
+    await x.r.advance(1201)
+    assert.deepEqual(x.submitted, ['等一下'])
+    await x.r.render() // 宿主清空草稿，覆盖提交重试窗口
+    state('speech')
+    x.mic.partialFn('')
+    state('listening')
+    await x.r.advance(5000)
+    assert.equal(x.draft, '')
+    assert.deepEqual(x.submitted, ['等一下'], '弃段不得让已发出的整句再次入队')
+  } finally {
+    x.close()
+  }
+})
+
 console.log(`\nissue93-autosend-e2e：${passed} 项通过`)

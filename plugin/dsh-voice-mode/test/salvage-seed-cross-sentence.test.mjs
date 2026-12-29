@@ -10,10 +10,12 @@
  */
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { makeFakeAudioContext, voiceClient } from './helpers/voice-client.mjs'
+import { micRenderer, reactStub } from './helpers/mic-renderer.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const tmp = mkdtempSync(join(tmpdir(), 'dsh-vm-p1asr-'))
@@ -46,8 +48,9 @@ class FakeAudioWorkletNode {
   disconnect() {}
 }
 const rig = { acThrows: false, srcThrows: false, trackStops: 0, ctxCloses: 0 }
-class FakeAudioContext {
+class FakeAudioContext extends makeFakeAudioContext().FakeAudioContext {
   constructor() {
+    super()
     if (rig.acThrows) throw new Error('AudioContext ctor boom')
     this.sampleRate = SR
     this.destination = {}
@@ -267,6 +270,96 @@ await t('尾窗(playing 真 raw 假)内 VAD 判真被拒；下句续播后用户
   assert.ok(h.segments[0].includes(CHAR_A), `应含用户字（实际 "${h.segments[0]}"）`)
   assert.ok(aiChars(h.segments[0]) <= 2, `抢救段不得并入 AI 声（实际 AI 字 ${aiChars(h.segments[0])}："${h.segments[0]}"）`)
   await h.engine.stop()
+})
+
+await t('带底噪抢话：真实 MicButton 打断一次，预录句首和最后一帧完整，只提交一次', async () => {
+  // 仓内 WAV 是测试音。按幅度标记三个音节，混入本测试自行生成的固定种子白噪声。
+  // 仅模拟宿主 VAD 和识别，字来自实际上传的 PCM，不按请求时序返回预设整句。
+  const wav = readFileSync(join(here, '../../../test/fixtures/zh-60s.wav'))
+  assert.equal(wav.toString('ascii', 0, 4), 'RIFF')
+  assert.deepEqual([wav.readUInt16LE(20), wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt16LE(34)], [1, 1, SR, 16])
+  const start = wav.indexOf('data')
+  assert.ok(start > 0)
+  let pos = start + 8, seed = 93
+  const rms = samples => Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length)
+  const r = micRenderer()
+  const c = await voiceClient({ react: reactStub })
+  window.AudioContext = FakeAudioContext
+  capturedNode = null
+  let draft = '', finals = 0, vadChecks = 0
+  const submitted = [], interrupts = [], syllables = []
+  const inputActions = { setDraft(v) { draft = v }, submit() { submitted.push(draft); draft = '' } }
+  const baseFetch = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    const { pathname, searchParams: p } = new URL(url)
+    if (pathname.endsWith('/config')) return Response.json({ mode: 'toggle', readAloud: 'voice',
+      autoSend: true, llmCorrect: false, silenceMs: 1500, bargeInMode: 'auto', interruptLevel: 1 })
+    if (pathname.endsWith('/cancel')) interrupts.push(JSON.parse(init.body).reason)
+    if (!pathname.endsWith('/asr')) return baseFetch(url, init)
+    if (p.has('reset')) return Response.json({ ok: true })
+    const data = new Float32Array(init.body)
+    if (p.get('vadOnly') === '1') {
+      vadChecks++
+      return Response.json({ isSpeech: rms(data) > 0.025 })
+    }
+    // 增量上传可能重试，按 offset 重组，并保留帧数以捕捉只缺最后一帧的回归。
+    for (let i = 0; i < data.length; i += FRAME) {
+      const level = rms(data.subarray(i, i + FRAME))
+      syllables[(Number(p.get('offset')) + i) / FRAME] =
+        level < 0.025 ? '' : level < 0.065 ? '等' : level < 0.11 ? '一' : '下'
+    }
+    const final = p.get('final') === '1'
+    if (final) finals++
+    const text = syllables.join('').replace(/(.)\1+/gu, '$1')
+    return Response.json({ text: final ? text : text.replace(/下$/, ''), endpoint: false })
+  }
+  const pump = async (gain, frames) => {
+    for (let n = 0; n < frames; n++) {
+      const data = Float32Array.from({ length: FRAME }, () => {
+        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
+        const sample = wav.readInt16LE(pos) / 32768
+        pos += 2
+        return gain * sample + (seed / 2 ** 32 - 0.5) * 0.032
+      })
+      await r.advance(FRAME * 1000 / SR)
+      capturedNode.port.onmessage({ data })
+      await r.flush()
+    }
+  }
+  try {
+    await r.mount(() => c.MicButton({ bus: c.bus, sessionId: 'A', inputActions,
+      useSession: fn => fn({ running: false }), useInput: fn => fn({ draft, phase: 'idle' }) }))
+    r.button().props.onClick({ detail: 1 })
+    await r.flush()
+    assert.ok(capturedNode?.port.onmessage, '真实 ASR 未开始采集')
+    c.emit('turn', { sessionId: 'A', state: 'agent-speaking', turn: 1 })
+    c.audio('A', 1)
+    await r.flush()
+    await pump(0, 12)
+    assert.ok(vadChecks >= 3 && c.bus.ui.playing, '仅底噪不能打断播放')
+    assert.deepEqual(interrupts, [])
+    await pump(0.16, 8)
+    assert.equal(c.bus.ui.playing, false)
+    assert.deepEqual(interrupts, ['interrupt'])
+    await pump(0.30, 6)
+    await pump(0.50, 3)
+    await pump(0, 24) // 1536ms，刚过断句窗
+    assert.equal(finals, 1)
+    assert.equal(syllables.join(''), '等'.repeat(8) + '一'.repeat(6) + '下'.repeat(3))
+    assert.equal(draft, '等一下')
+    assert.deepEqual(submitted, [])
+    await r.advance(1200)
+    assert.deepEqual(submitted, ['等一下'])
+    assert.equal(draft, '')
+    await r.render() // 宿主确认发送后清草稿，useInput 应将空值同步回客户端
+    await pump(0, 50)
+    assert.equal(finals, 1)
+    assert.deepEqual(interrupts, ['interrupt'])
+    assert.deepEqual(submitted, ['等一下'])
+  } finally {
+    r.close()
+    c.close()
+  }
 })
 
 rmSync(tmp, { recursive: true, force: true })
