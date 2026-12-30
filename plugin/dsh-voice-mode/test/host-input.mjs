@@ -145,6 +145,53 @@ try {
       shell.dispose()
     }
   }
+
+  // 真实输入层空草稿边界：输入框只有图片附件、没有任何文本时，定稿仍须经 insertText
+  // 进入编辑器并可自动发送；只附加图片不应让 captureInsertion/insertText 映射失败。
+  {
+    const sent = []
+    const shell = new SessionInputShell({
+      actx: {},
+      commandAttachments: { serialize: async () => [], release() {} },
+      defaultSink: async (text, ids) => {
+        sent.push({ text, ids })
+        return { kind: 'success' }
+      },
+    })
+    const a = shell.actions
+    assert.equal(a.addAttachments(['photo']), true)
+    const r = micRenderer()
+    const c = await voiceClient({ react: reactStub, 'asr.ts': asrStub })
+    const baseFetch = globalThis.fetch
+    globalThis.fetch = async (url, options) => String(url).endsWith('/config')
+      ? { ok: true, json: async () => ({ mode: 'toggle', autoSend: true, llmCorrect: false }) }
+      : baseFetch(url, options)
+    try {
+      await r.mount(() => c.MicButton({
+        bus: c.bus, sessionId: 'A', inputActions: a,
+        useSession: f => f({ running: false }), useInput: f => f(shell.snapshot),
+      }))
+      r.button().props.onClick({ detail: 1 })
+      await r.flush()
+      const mic = globalThis.__micEngine
+      mic.partialFn('临时')
+      await r.render()
+      assert.equal(shell.snapshot.draft, '')
+      mic.segmentFn('定稿')
+      await r.render()
+      assert.equal(shell.snapshot.draft, '定稿')
+      assert.deepEqual(shell.snapshot.attachmentIds, ['photo'])
+      await r.advance(1200)
+      assert.deepEqual(sent, [{ text: '定稿', ids: ['photo'] }])
+      assert.equal(shell.snapshot.draft, '')
+      console.log('✓ DSH', version, 'empty-attachment')
+    } finally {
+      r.close()
+      c.close()
+      delete globalThis.__micEngine
+      shell.dispose()
+    }
+  }
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

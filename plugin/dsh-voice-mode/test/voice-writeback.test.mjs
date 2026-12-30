@@ -393,6 +393,22 @@ test('识别期间换图，旧语音不能带着新图自动发走', async t => 
   assert.match(x.r.text(), /上一张图的问题/)
 })
 
+test('识别期间附件 A→B→A，最终集合与开口时一致，不误判为换图', async t => {
+  const x = await mount(t, { attachmentIds: ['A'] })
+  x.mic.stateFn('speech')
+  x.mic.partialFn('临时')
+  await x.r.render()
+  x.input.attachmentIds = ['B']
+  await x.r.render()
+  x.input.attachmentIds = ['A']
+  await x.r.render()
+  await x.finish('最终')
+  await x.r.advance(1300)
+  assert.deepEqual(x.inserted.map(v => v.text.trim()), ['最终'])
+  assert.deepEqual(x.submitted, ['最终'])
+  assert.deepEqual(x.input.attachmentIds, ['A'])
+})
+
 test('两次松手定稿排队，首段拒写也必须收齐后续文字', async t => {
   const x = await mount(t, { attachmentIds: ['A'] }, { reject: true })
   await x.configure({ mode: 'hold' })
