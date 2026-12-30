@@ -4,14 +4,14 @@
 
 ## 版本与运行态
 
-- **最新正式版**：`v0.7.67`（2026-12-30）。修复 Issue #95 后续：附件变化时仍写回草稿、取消自动发送；清理后台/once/idle 的旧附件开口快照；`insertFinal` 同步重抓一次兜底。发布提交/tag/npm 待发版后回填。
+- **最新正式版**：`v0.7.67`（2026-12-30）。源码修复提交 `fd7c67d`，发布提交 `8ffaed3`，lib/tag 提交 `f3b9c67`；npm `latest=0.7.67`、`gitHead=f3b9c67`，`dist.attestations` 含 provenance；GitHub Release 已创建（非草稿、非预发布）。发布工作流：https://github.com/qishuilalala/dsh-voice-mode/actions/runs/52691599064 。
 - **本轮修复**：Issue #95 后续（识别期间附件变化仍写回草稿但不自动发送、附件开口快照生命周期修正、同步插入窄兜底）；相关实证与回归见 [findings](../findings/2026-12-30-issue95-intermittent-attachment.md)。
-- **验证**：新增回归与 `host-input` 检查待发版前完成；其余发布门禁与 CI 状态待回填。
+- **验证**：默认测试 128 个文件退出 0（2026-12-30 发版门禁）；`voice-writeback` 35 项、`draft-compose` 新增拒写重试回归、真实宿主 `host-input` 含空草稿+图片附件通过；`check-lib-drift`、`check-build-tag`、13 锚点目标（4 项登记例外）、notices、engines、root-manifest、release-sync、`verify-dual`、`verify-client` 42 项、`compat-contract-doc` 通过。CI：https://github.com/qishuilalala/dsh-voice-mode/actions/runs/52691595350 ；扫描：https://github.com/qishuilalala/dsh-voice-mode/actions/runs/52691595359 。
 - **测试口径**：默认清单 128 个文件（127 个 `*.test.mjs` + `verify-client.mjs`）；`l4-real-llm.mjs` 仅能显式 `pnpm run verify:l4`。接管基线运行默认套件时曾因它触发一次真实 LLM→MiMo 付费调用（已从默认清单移除），该次未重新复跑。
 - **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.4.1-alpha.1`（矩阵 13/41/38）；React peer 为 `^18.2.0 || ^19.0.0`；细节见 [兼容契约](../compat-contract.md)。
-- **线上运行态**：2026-12-30 09:16:44 重启 dsh.service（旧 PID 3982103，2026-12-28 09:04:23 启动；新 PID 429087，2026-12-30 09:16:49 启动），加载 `v0.7.65`（`buildTag=e5f002c`），dsh 核心仍 `0.3.0-rc.1`；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `buildTag=e5f002c`、`autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`、`silenceMs=1500`；`/settings` 为 `managedBy=plugin`，既有用户覆盖保留；client bundle rev `e309ed744fb0`、`BUILD_TAG=e5f002c`；启动后严重错误计数 0；本次重启由独立 transient 单元执行。
-- **回滚锚点**：上一正式版本 `v0.7.65`，当前正式版本 `v0.7.67`。
-- **分发**：npm 0.7.65 已从官方 registry 重新下载核验：tarball 含 24 个文件，`lib/index.js` 与 `lib/client.js` 的 BUILD_TAG 均为 `f042276`（发布工作流在 tag 重建口径）；tarball integrity `sha512-ErLXZ6XJk5wrXSqUXDyU3iMcTOlUG2sAOTio993m27Fp17JwLctssndL7UbnGFY4RxY+7C3qzVXgpzFilAj4OA==`；全新目录 `npm install dsh-voice-mode@0.7.65` 可 import（sherpa-onnx-node 2.0.4）。DSH Store 当前仍为 `blocked`（检查版本 0.7.55，7 条既有 supply-chain/权限审查项），不阻塞 npm/GitHub 发布但商店分发未完成。
+- **线上运行态**：2026-12-30 14:10:06 重启 dsh.service（旧 PID 429087，2026-12-30 09:16:49 启动；新 PID 535319，2026-12-30 14:10:07 启动），加载 `v0.7.67`（`buildTag=8ffaed3`），dsh 核心仍 `0.3.0-rc.1`；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `buildTag=8ffaed3`、`autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`、`silenceMs=1500`；`/settings` 为 `managedBy=plugin`，既有用户覆盖保留；client bundle rev `d46f3015f98a`、`BUILD_TAG=8ffaed3`；启动后严重错误计数 0；本次重启由独立 transient 单元执行。
+- **回滚锚点**：上一正式版本 `v0.7.65`，当前正式版本 `v0.7.67`。`v0.7.66` tag 来自发布前校验失败的尝试（未生成 npm 版本与 GitHub Release），不作回滚锚点。
+- **分发**：npm 0.7.67 已从官方 registry 重新下载核验：tarball 含 24 个文件，`lib/index.js` 与 `lib/client.js` 的 BUILD_TAG 均为 `f3b9c67`（发布工作流在 tag 重建口径）；tarball integrity `sha512-wHM5iJkOF+tlJhb9xVzhDBdIRNPdCxmkrNF3TUh6cff3fcyXoivQzZjRN2SqRTCeUXdWeEYqNASlXIUtm05hxg==`；全新目录 `npm install dsh-voice-mode@0.7.67` 可 import（sherpa-onnx-node 2.0.4）。DSH Store 当前仍为 `blocked`（检查版本 0.7.55，7 条既有 supply-chain/权限审查项），不阻塞 npm/GitHub 发布但商店分发未完成。
 - **发布流程**：`release.yml` 已增加 tag 提交必须包含在 `origin/main` 的硬校验（2026-12-28，配 `test/release-workflow-gate.test.mjs`）；`dsh upstream version check` 已忽略 `stage` 等非发布通道 dist-tag（#96，2026-12-28）；当前版本仍按源码 → CI → lib 提交 → tag 发布。
 
 ## 开放风险
