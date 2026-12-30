@@ -4,13 +4,13 @@
 
 ## 现行验证集与边界
 
-默认验证集 = engines 下界 + 已验证上界 + 每条小版本线最新已验证版本 + 上游 latest/next（去重）。下界 `0.1.1-rc.2`，已验证上界为 `0.4.0-rc.1`。
+默认验证集 = engines 下界 + 已验证上界 + 每条小版本线最新已验证版本 + 上游 latest/next（去重）。下界 `0.1.1-rc.2`，已验证上界为 `0.4.1-alpha.1`。
 
-默认 12 版：`0.1.1-rc.2`、`0.1.2-rc.1`、`0.1.5-rc.3`、`0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.5`、`0.2.3-alpha.4`、`0.3.0-rc.5`、`0.4.0-rc.1`（单一真源：`scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS`）。每版检查 9 个 `dsh.client.inject` 锚点与 host/client 双端类型；其中 11 个核心版本跑隔离 runtime 冒烟（`0.1.2-rc.1` 仅锚点/类型层，`0.3.0-rc.5`、`0.4.0-rc.1` 需 Node 24 宿主）。历史全集共 **39 版**锚点/双端类型 + **36 个核心**隔离冒烟。
+默认 13 版：`0.1.1-rc.2`、`0.1.2-rc.1`、`0.1.5-rc.3`、`0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.5`、`0.2.3-alpha.4`、`0.3.0-rc.5`、`0.4.0-rc.2`、`0.4.1-alpha.1`（单一真源：`scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS`）。每版检查 9 个 `dsh.client.inject` 锚点与 host/client 双端类型；其中 12 个核心版本跑隔离 runtime 冒烟（`0.1.2-rc.1` 仅锚点/类型层，`0.3.0-rc.5`、`0.4.0-rc.2`、`0.4.1-alpha.1` 需 Node 24 宿主）。历史全集共 **41 版**锚点/双端类型 + **38 个核心**隔离冒烟。
 
 | 维度 | 支持范围与机制 | 已知边界 |
 | --- | --- | --- |
-| dsh 宿主 | `>=0.1.1-rc.2 <0.5.0-0`，现行 12 版矩阵、历史 39 版归档 | `≤0.1.6` 用 `ctx.settings.register`；`≥0.1.7` 用 `$DSH_HOME/voice-mode.settings.json` 与 `/voice-mode/settings` 覆盖层；`<0.5.0-0` 阻止未验证 0.5 预发布自动放行 |
+| dsh 宿主 | `>=0.1.1-rc.2 <0.5.0-0`，现行 13 版矩阵、历史 41 版归档 | `≤0.1.6` 用 `ctx.settings.register`；`≥0.1.7` 用 `$DSH_HOME/voice-mode.settings.json` 与 `/voice-mode/settings` 覆盖层；`<0.5.0-0` 阻止未验证 0.5 预发布自动放行 |
 | Node.js | `>=18.0.0`（CI 用 Node 18/22 安装导入；发布环境 Node 24；仓库单测直引 `.ts` 需 Node ≥22.18） | Electron 内本地 Kokoro 自动找 `PATH`/`DSHVM_NODE` 上的独立 Node ≥18，找不到返回 `kokoro_needs_node` |
 | 系统/架构 | WASM 识别与 VITS 跨平台；原生 Kokoro 覆盖 macOS `arm64/x64`、Linux `x64/arm64`、Windows `x64/ia32` | 无原生插件的平台（Windows arm64、Linux musl 等）不会拖崩 VITS 或在线引擎 |
 | 桌面端/浏览器 | 官方 Electron、Chrome/Edge 103+、Firefox 100+、Safari 16+（需安全上下文） | 采集优先 AudioWorklet、回退 ScriptProcessor；无原生 AEC 时按 ADR-0006 降级为朗读期手动打断 |
@@ -20,7 +20,7 @@
 ```bash
 bash scripts/verify-dual.sh --list          # 当前默认集合
 bash scripts/verify-dual.sh 0.2.2-rc.5      # 锚点 + 双端类型 + 隔离冒烟
-bash scripts/verify-dual.sh --full          # 39 版归档矩阵 + 36 核心冒烟
+bash scripts/verify-dual.sh --full          # 41 版归档矩阵 + 38 核心冒烟
 bash scripts/typecheck-dual.sh 0.2.2-rc.5   # 仅 host/client 类型
 bash scripts/ensure-core.sh 0.2.2-rc.5      # 准备指定版本隔离核心
 ```
@@ -38,7 +38,7 @@ bash scripts/ensure-core.sh 0.2.2-rc.5      # 准备指定版本隔离核心
 
 ## 2. 当前结论与未覆盖
 
-- 对外「已验证至」更新为 **0.4.0-rc.1**；历史版本证据保留在 Git 历史，当前只维护上表与脚本真源。
+- 对外「已验证至」更新为 **0.4.1-alpha.1**；历史版本证据保留在 Git 历史，当前只维护上表与脚本真源。
 - 真实麦克风、口音、噪声、回声与听感未纳入 L1–L4；见 [must-verify-manually](qa/must-verify-manually.md)。
 - 未列入默认矩阵或历史全集的版本不作兼容承诺；`0.5.x` 预发布不自动放行。
 - 升级 dsh 时按 `scripts/verify-dual.sh --list` 复算版本集，并同步 `engines.dsh`、`package.json` 与本文；`npm run check:engines` 守卫声明与矩阵一致。
@@ -64,3 +64,14 @@ bash scripts/ensure-core.sh 0.2.2-rc.5      # 准备指定版本隔离核心
 | L4 真 LLM | ⏸ 未单独跑（引擎直连，与宿主版本无关） | ⏸ 未单独跑（引擎直连，与宿主版本无关） |
 
 - 上游 2026-12-26 发布；Node 要求均为 `^24.22.3 || >=26.13.1`。`engines.dsh` 区间不变（`>=0.1.1-rc.2 <0.5.0-0`）。`0.4.0-alpha.3` 覆盖 alpha dist-tag，`0.4.0-rc.1` 覆盖 next 与 0.4 线最新；latest 仍为 `0.3.0-rc.5`。默认 13→**12 版**（`0.3.0-rc.4`、`0.4.0-alpha.1` 因 latest/next 推进回收历史全集）、历史 37→**39 版**、核心冒烟 34→**36**。
+
+## 5. 2026-12-30 新增验证（0.4.0-rc.2 / 0.4.1-alpha.1）
+
+| 层 | 0.4.0-rc.2（latest/next，0.4 线最新） | 0.4.1-alpha.1（alpha，0.4.1 线首版） |
+|---|---|---|
+| L1 锚点 | ✅ 8 项存在 + 1 项已登记例外 | ✅ 8 项存在 + 1 项已登记例外 |
+| L2 双 typecheck（host + client） | ✅ cordis `~4.3.0` | ✅ cordis `~4.3.1-alpha.1` |
+| L3 隔离 runtime（Node 24.24.0） | ✅ 端口 3194 | ✅ 端口 3195 |
+| L4 真 LLM | ⏸ 未单独跑（引擎直连，与宿主版本无关） | ⏸ 未单独跑（引擎直连，与宿主版本无关） |
+
+- 上游 2026-12-29 发布（rc.2 11:51:58Z、alpha.1 13:36:14Z）；Node 要求均为 `^24.22.3 || >=26.13.1`。`engines.dsh` 区间不变（`>=0.1.1-rc.2 <0.5.0-0`）。`0.4.0-rc.2` 覆盖 latest/next 与 0.4 线最新，`0.4.1-alpha.1` 覆盖 alpha 与新 0.4.1 线；`0.4.0-rc.1` 因 latest/next 推进回收历史全集。默认 12→**13 版**、历史 39→**41 版**、核心冒烟 36→**38**。
