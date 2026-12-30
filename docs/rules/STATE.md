@@ -4,14 +4,14 @@
 
 ## 版本与运行态
 
-- **最新正式版**：`v0.7.65`（2026-12-30；兼容 dsh `0.4.0-rc.2` 与 `0.4.1-alpha.1`，矩阵 13/41/38；发布提交/tag/npm 待发版后回填）。
+- **最新正式版**：`v0.7.65`（2026-12-30）。兼容矩阵提交 `00d5006`，发布提交 `e5f002c`，lib/tag 提交 `f042276`；npm `latest=0.7.65`、`gitHead=f042276`，`dist.attestations` 含 provenance；GitHub Release 已创建（非草稿、非预发布）。发布工作流：https://github.com/qishuilalala/dsh-voice-mode/actions/runs/52652478223 。
 - **本轮修复**：dsh `0.4.0-rc.2` 与 `0.4.1-alpha.1` 兼容矩阵与实证（13/41/38）；回归测试补强（`b64d25c`，不改变运行时行为）。
-- **验证**：`0.4.0-rc.2`/`0.4.1-alpha.1` 双端 typecheck 与隔离 runtime 冒烟通过（Node 24.24.0，端口 3194/3195）；`check-lib-drift`、13 锚点目标检查（4 项登记例外）、notices/root-manifest/engines、`verify-dual`、`compat-contract-doc` 通过；默认测试 128 文件与 pnpm/npm 全新安装由发版门禁复跑；13 版类型矩阵由 CI 随提交验证。
+- **验证**：默认测试 128 个文件退出 0（2026-12-30 发版门禁）；`0.4.0-rc.2`/`0.4.1-alpha.1` 双端 typecheck 与隔离 runtime 冒烟通过（Node 24.24.0，端口 3194/3195）；`check-lib-drift`、13 锚点目标检查（4 项登记例外）、notices/root-manifest/engines/release-sync、`verify-dual`、`compat-contract-doc` 通过；CI 13 版类型矩阵通过。CI：https://github.com/qishuilalala/dsh-voice-mode/actions/runs/52652474539 ；扫描：https://github.com/qishuilalala/dsh-voice-mode/actions/runs/52652474264 。
 - **测试口径**：默认清单 128 个文件（127 个 `*.test.mjs` + `verify-client.mjs`）；`l4-real-llm.mjs` 仅能显式 `pnpm run verify:l4`。接管基线运行默认套件时曾因它触发一次真实 LLM→MiMo 付费调用（已从默认清单移除），该次未重新复跑。
 - **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.4.1-alpha.1`（矩阵 13/41/38）；React peer 为 `^18.2.0 || ^19.0.0`；细节见 [兼容契约](../compat-contract.md)。
-- **线上运行态**：2026-12-28 09:04:20 重启 dsh.service（旧 PID 3657672，2026-12-27 09:20:06 启动；新 PID 3982103，2026-12-28 09:04:23 启动），加载 `v0.7.64`（`buildTag=0c6b083`），dsh 核心仍 `0.3.0-rc.1`；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `buildTag=0c6b083`、`autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`、`silenceMs=1500`；`/settings` 为 `managedBy=plugin`，既有用户覆盖保留；client bundle rev `a68b536be25c`、`BUILD_TAG=0c6b083`；启动后严重错误计数 0；本次重启由独立 transient 单元执行，会话经 `session-auto-resume` 恢复。
+- **线上运行态**：2026-12-30 09:16:44 重启 dsh.service（旧 PID 3982103，2026-12-28 09:04:23 启动；新 PID 429087，2026-12-30 09:16:49 启动），加载 `v0.7.65`（`buildTag=e5f002c`），dsh 核心仍 `0.3.0-rc.1`；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `buildTag=e5f002c`、`autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`、`silenceMs=1500`；`/settings` 为 `managedBy=plugin`，既有用户覆盖保留；client bundle rev `e309ed744fb0`、`BUILD_TAG=e5f002c`；启动后严重错误计数 0；本次重启由独立 transient 单元执行。
 - **回滚锚点**：上一正式版本 `v0.7.64`，当前正式版本 `v0.7.65`。
-- **分发**：npm 0.7.64 已从官方 registry 重新下载核验：tarball 含 24 个文件，`lib/index.js` 与 `lib/client.js` 的 BUILD_TAG 均为 `7495569`；tarball integrity `sha512-0ASMcNXNS7b3uloRRnU1RK2zDgaYzTfx/jbykEATaBNpI0nOz2lxYFQyzaZZ5Jwr6YsymEIfeS0DmY7IV98jIA==`；全新目录 `npm install dsh-voice-mode@0.7.64` 可 import，两个 sherpa 运行库均为 2.0.4。DSH Store 当前仍为 `blocked`（检查版本 0.7.55，7 条既有 supply-chain/权限审查项），不阻塞 npm/GitHub 发布但商店分发未完成。
+- **分发**：npm 0.7.65 已从官方 registry 重新下载核验：tarball 含 24 个文件，`lib/index.js` 与 `lib/client.js` 的 BUILD_TAG 均为 `f042276`（发布工作流在 tag 重建口径）；tarball integrity `sha512-ErLXZ6XJk5wrXSqUXDyU3iMcTOlUG2sAOTio993m27Fp17JwLctssndL7UbnGFY4RxY+7C3qzVXgpzFilAj4OA==`；全新目录 `npm install dsh-voice-mode@0.7.65` 可 import（sherpa-onnx-node 2.0.4）。DSH Store 当前仍为 `blocked`（检查版本 0.7.55，7 条既有 supply-chain/权限审查项），不阻塞 npm/GitHub 发布但商店分发未完成。
 - **发布流程**：`release.yml` 已增加 tag 提交必须包含在 `origin/main` 的硬校验（2026-12-28，配 `test/release-workflow-gate.test.mjs`）；`dsh upstream version check` 已忽略 `stage` 等非发布通道 dist-tag（#96，2026-12-28）；当前版本仍按源码 → CI → lib 提交 → tag 发布。
 
 ## 开放风险
