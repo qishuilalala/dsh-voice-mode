@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "fd7c67d";
+globalThis.__DSHVM_BUILD_TAG__ = "442be74";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
