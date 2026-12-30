@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = join(here, '..')
-const { composeDraft, shouldWritePartial, tailSpanFor } = await import(
+const { composeDraft, shouldWritePartial, tailSpanFor, insertFinal } = await import(
   pathToFileURL(join(root, 'src', 'draft-compose.ts')).href
 )
 
@@ -36,6 +36,22 @@ t('尾不匹配（提交后草稿被清）→ 从 addition 新起（自愈）', 
   assert.equal(composeDraft('', '天气', '下一句'), '下一句')
   // 用户改写草稿致尾不匹配 → 以现草稿为基追加（不丢用户内容）
   assert.equal(composeDraft('用户改写的内容', '天气', '定稿'), '用户改写的内容 定稿')
+})
+
+t('insertFinal：宿主瞬时拒写时重新 capture 再试一次，二试成功只插入一次', () => {
+  let calls = 0
+  const spans = []
+  const out = insertFinal({
+    captureInsertion: () => ({ start: 0, end: 0, draftRev: 1 }),
+    insertText: (_text, span) => {
+      spans.push(span)
+      calls += 1
+      return calls === 2
+    },
+  }, '定稿', '[]')
+  assert.ok(out)
+  assert.equal(spans.length, 2)
+  assert.equal(calls, 2)
 })
 
 t('空 addition → 返回 base（防御）', () => {

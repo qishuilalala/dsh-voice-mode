@@ -4,7 +4,7 @@
 
 | 文件 | 事项 |
 | --- | --- |
-| [2026-12-30-issue95-intermittent-attachment.md](2026-12-30-issue95-intermittent-attachment.md) | Issue #95 后续：Windows 官方桌面端图片附件偶发未插入的假设树、宿主源码证据与待确认问题 |
+| [2026-12-30-issue95-intermittent-attachment.md](2026-12-30-issue95-intermittent-attachment.md) | Issue #95 后续：图片附件偶发未插入的假设验证、附件变化写回修复、基线清理与回归（v0.7.66） |
 | [2026-12-27-voice-review.md](2026-12-27-voice-review.md) | v0.7.64 接管复核：#95 与 PR #94 的真实输入层对照、旧 Kokoro 语音表结论更正、默认测试付费调用事件、录音/播放顺序及平台复验范围 |
 | [2026-12-15-adversarial-review.md](2026-12-15-adversarial-review.md) | v0.7.54 发布面与设置链路复核；另见 12 月 27 日对慢定稿的复核 |
 | [2026-12-22-issue-88-english-streaming-asr.md](2026-12-22-issue-88-english-streaming-asr.md) | Issue #88 英文流式识别发布核验、v0.7.57 修正与真机保留项 |

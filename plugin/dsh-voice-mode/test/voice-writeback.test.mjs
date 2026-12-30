@@ -205,7 +205,7 @@ test('临时转写已上屏时再加入引用，原位替换为定稿且不重�
   assert.doesNotMatch(x.submitted[0], /\bpar\b/)
 })
 
-test('临时转写已上屏后新增附件：先撤掉临时尾，定稿进找回区等待用户确认', async t => {
+test('临时转写已上屏后新增附件：原位替换临时尾，保留附件但不自动发送', async t => {
   const x = await mount(t, { draft: 'before' })
   x.mic.partialFn('par')
   await x.r.render()
@@ -214,8 +214,9 @@ test('临时转写已上屏后新增附件：先撤掉临时尾，定稿进找�
   await x.finish('final')
   await x.r.advance(1600)
   assert.deepEqual(x.submitted, [])
-  assert.equal(x.input.draft, 'before')
-  assert.match(x.r.text(), /final/)
+  assert.equal(x.input.draft, 'before final')
+  assert.deepEqual(x.input.attachmentIds, ['photo'])
+  assert.deepEqual(x.inserted.map(v => v.text), ['final'])
 })
 
 test('临时转写已上屏后加入引用，空定稿也必须撤掉临时尾', async t => {
@@ -380,7 +381,7 @@ for (const [edited, partial] of [[false, false], [true, false], [false, true], [
   })
 }
 
-test('识别期间换图，旧语音不能带着新图自动发走', async t => {
+test('识别期间换图：旧语音写入草稿但不自动发出', async t => {
   const x = await mount(t, { attachmentIds: ['A'] })
   x.mic.stateFn('speech')
   x.mic.partialFn('上一张')
@@ -389,8 +390,9 @@ test('识别期间换图，旧语音不能带着新图自动发走', async t => 
   await x.finish('上一张图的问题')
   await x.r.advance(1600)
   assert.deepEqual(x.submitted, [])
+  assert.equal(x.input.draft, '上一张图的问题')
   assert.deepEqual(x.input.attachmentIds, ['B'])
-  assert.match(x.r.text(), /上一张图的问题/)
+  assert.deepEqual(x.inserted.map(v => v.text), ['上一张图的问题'])
 })
 
 test('识别期间附件 A→B→A，最终集合与开口时一致，不误判为换图', async t => {
@@ -407,6 +409,45 @@ test('识别期间附件 A→B→A，最终集合与开口时一致，不误判�
   assert.deepEqual(x.inserted.map(v => v.text.trim()), ['最终'])
   assert.deepEqual(x.submitted, ['最终'])
   assert.deepEqual(x.input.attachmentIds, ['A'])
+})
+
+test('后台聆听收尾清理附件基线：回到前台换图后新开口仍正常发送', async t => {
+  const x = await mount(t, { attachmentIds: ['A'] })
+  x.mic.stateFn('speech')
+  await x.r.render()
+  x.mic.stateFn('listening')
+  const hidden = globalThis.document.hidden
+  globalThis.document.hidden = true
+  try {
+    await x.r.advance(0)
+  } finally {
+    globalThis.document.hidden = hidden
+  }
+  x.input.attachmentIds = ['B']
+  await x.r.render()
+  x.mic.stateFn('speech')
+  x.mic.partialFn('第二段')
+  await x.r.render()
+  await x.finish('最终文本')
+  await x.r.advance(1300)
+  assert.deepEqual(x.submitted, ['最终文本'])
+  assert.deepEqual(x.input.attachmentIds, ['B'])
+})
+
+test('idle 收尾清理附件基线：换图后新开口不沿用旧开口快照', async t => {
+  const x = await mount(t, { attachmentIds: ['A'] })
+  x.mic.stateFn('speech')
+  x.mic.stateFn('idle')
+  await x.r.render()
+  x.input.attachmentIds = ['B']
+  await x.r.render()
+  x.mic.stateFn('speech')
+  x.mic.partialFn('第二段')
+  await x.r.render()
+  await x.finish('最终文本')
+  await x.r.advance(1300)
+  assert.deepEqual(x.submitted, ['最终文本'])
+  assert.deepEqual(x.input.attachmentIds, ['B'])
 })
 
 test('两次松手定稿排队，首段拒写也必须收齐后续文字', async t => {

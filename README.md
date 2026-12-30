@@ -25,7 +25,7 @@
 ## 当前状态
 
 - **宿主与跨平台兼容**：已对 `dsh 0.1.1-rc.2` 至 `0.4.1-alpha.1` 完成客户端注入锚点、宿主/浏览器双端类型检查与隔离运行态验证（矩阵 13/41/38）；完整版本证据、操作系统/架构/浏览器兼容表及未覆盖边界见[兼容契约](docs/compat-contract.md)。
-- **已发布版本**：`v0.7.65`（2026-12-30）兼容 dsh `0.4.0-rc.2` 与 `0.4.1-alpha.1`（矩阵 13/41/38）；`v0.7.64`（2026-12-27）修复引用/附件听写（#95/#94）、临时转写残留、按住说话取消后的语言切换、Kokoro 离线误判与默认测试触发付费云调用；保留 `v0.7.63` 对 dsh `0.4.0-alpha.3` 与 `0.4.0-rc.1` 的兼容（当时矩阵 12/39/36）。完整历史见 [CHANGELOG](CHANGELOG.md)。安装：[npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases)。
+- **已发布版本**：`v0.7.66`（2026-12-30）修复引用/附件存在时识别期间附件变化只进找回区的问题：文字仍写入草稿但不自动发送，并清理后台/idle 的旧附件开口快照；`v0.7.65`（2026-12-30）兼容 dsh `0.4.0-rc.2` 与 `0.4.1-alpha.1`（矩阵 13/41/38）；`v0.7.64`（2026-12-27）修复引用/附件听写（#95/#94）、临时转写残留、按住说话取消后的语言切换、Kokoro 离线误判与默认测试触发付费云调用。完整历史见 [CHANGELOG](CHANGELOG.md)。安装：[npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases)。
 - **验证边界**：CI 检查覆盖类型、单测、构建产物一致性与全新安装加载，不等同真实麦克风声学或全平台硬件验收；包声明范围为 `>=0.1.1-rc.2 <0.5.0-0`，未列于兼容契约的版本不做兼容承诺。
 
 ---

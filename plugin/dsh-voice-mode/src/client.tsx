@@ -4013,7 +4013,12 @@ export function MicButton({
           // 0ms 延迟确保同一次定稿的同步 restoreState→onSegment 顺序先跑完
           //（restoreState 在 emit 之前；正常非空定稿的 onSegment 会在本回调前清掉 partial）。
           setTimeout(() => {
-            if (engineRef.current !== engine) return
+            const current = engineRef.current
+            if (current !== engine) return
+            const pendingFinals = current.hasPendingFinals?.() === true
+            // 附件开口快照只在“本段仍在说”或“仍有定稿在途”时保留。后台标签页、
+            // once 等待或本次聆听结束都不能把旧基线留到下一次开口，否则会误判换图。
+            if (current.state !== 'speech' && !pendingFinals) spokenAttachments = undefined
             if (localRef.current !== 'on' || onceRef.current) {
               autoSendPendingRef.current = null
               return
@@ -4022,12 +4027,11 @@ export function MicButton({
               autoSendPendingRef.current = null
               return
             }
-            if (engineRef.current?.state === 'speech') return
+            if (current.state === 'speech') return
             // Issue #93：并发定稿保序发射时（较新的非空定稿等待更早的慢定稿），restoreState
             // 先于 settle 发 listening，但此刻并非空定稿/弃段；必须等 pendingFinals 清空。
             // 最后一个定稿 settle 时仍会先 restoreState→并再次触发本回调，不丢恢复机会。
-            if (engineRef.current?.hasPendingFinals?.()) return
-            spokenAttachments = undefined
+            if (pendingFinals) return
             if (lastPartialRef.current) {
               // 空定稿/弃段留下的 live partial 尾不算已定稿内容；先清掉再判断快照。
               const written = preview
@@ -4060,6 +4064,7 @@ export function MicButton({
           }, 0)
         }
         if (s === 'idle') {
+          if (!engine.hasPendingFinals?.()) spokenAttachments = undefined
           cancelAutoSend() // 引擎停止/退出：任何尚未发送的待恢复项都作废，防跨会话误发
           if (!onceRef.current) resetIdle() // once 等待中 stop 也会回到 idle，不该重新计空闲
         }
@@ -4223,10 +4228,22 @@ export function MicButton({
         const composed = composeDraft(draftRef.current, lastPartialRef.current, trimmed)
         lastPartialRef.current = ''
         let nextDraft: string | InsertedDraft | null
-        if (attachmentsChanged || stashedSessionDrafts.has(sid)) {
+        let suppressAutoSend = false
+        if (stashedSessionDrafts.has(sid)) {
           // 定稿不能跟着新附件/别的会话暂存稿发走；但已上屏的临时尾仍要撤掉。
           if (changedToRich) removeWrittenTail(written)
           nextDraft = null
+        } else if (attachmentsChanged) {
+          // 识别期间附件发生变化：仍然把定稿写进草稿（用户要求的是文字进输入框，
+          // 不是把文字留在找回区），但本轮绝不自动发送，避免用旧语音带着新附件发走。
+          // 临时尾已在先时优先原位替换；无法证明原位置才撤尾并保底进找回区。
+          suppressAutoSend = true
+          if (changedToRich) {
+            nextDraft = replaceWrittenTail(written, trimmed)
+            if (nextDraft === null) removeWrittenTail(written)
+          } else {
+            nextDraft = writeFinal(trimmed, composed)
+          }
         } else if (changedToRich) {
           // 临时文字之后才加入引用/芯片：把临时尾原位替换为定稿，既保留结构也不留重影。
           // 无法证明原位置未被改写时不猜，退回找回区；绝不整稿 setDraft。
@@ -4237,6 +4254,15 @@ export function MicButton({
         if (nextDraft === null) {
           retainFinal(sid, trimmed)
           if (!engine.holding && !engine.hasPendingFinals?.() && (holdReleaseExitRef.current || bootNow().mode === 'once')) {
+            void exitModeRef.current('manual')
+          }
+          return
+        }
+        if (suppressAutoSend) {
+          if (bootNow().autoSend !== false) bus.setNotice(t('attachmentsChangedDraft'))
+          // 不自动发送，但仍按既有的 hold/once 收尾语义结束本轮；文字已安全留在草稿。
+          if (!engine.holding && !engine.hasPendingFinals?.() &&
+              (holdReleaseExitRef.current || bootNow().mode === 'once')) {
             void exitModeRef.current('manual')
           }
           return

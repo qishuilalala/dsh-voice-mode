@@ -4,9 +4,9 @@
 
 ## 版本与运行态
 
-- **最新正式版**：`v0.7.65`（2026-12-30）。兼容矩阵提交 `00d5006`，发布提交 `e5f002c`，lib/tag 提交 `f042276`；npm `latest=0.7.65`、`gitHead=f042276`，`dist.attestations` 含 provenance；GitHub Release 已创建（非草稿、非预发布）。发布工作流：https://github.com/qishuilalala/dsh-voice-mode/actions/runs/52652478223 。
-- **本轮修复**：dsh `0.4.0-rc.2` 与 `0.4.1-alpha.1` 兼容矩阵与实证（13/41/38）；回归测试补强（`b64d25c`，不改变运行时行为）。
-- **验证**：默认测试 128 个文件退出 0（2026-12-30 发版门禁）；`0.4.0-rc.2`/`0.4.1-alpha.1` 双端 typecheck 与隔离 runtime 冒烟通过（Node 24.24.0，端口 3194/3195）；`check-lib-drift`、13 锚点目标检查（4 项登记例外）、notices/root-manifest/engines/release-sync、`verify-dual`、`compat-contract-doc` 通过；CI 13 版类型矩阵通过。CI：https://github.com/qishuilalala/dsh-voice-mode/actions/runs/52652474539 ；扫描：https://github.com/qishuilalala/dsh-voice-mode/actions/runs/52652474264 。
+- **最新正式版**：`v0.7.66`（2026-12-30）。修复 Issue #95 后续：附件变化时仍写回草稿、取消自动发送；清理后台/once/idle 的旧附件开口快照；`insertFinal` 同步重抓一次兜底。发布提交/tag/npm 待发版后回填。
+- **本轮修复**：Issue #95 后续（识别期间附件变化仍写回草稿但不自动发送、附件开口快照生命周期修正、同步插入窄兜底）；相关实证与回归见 [findings](../findings/2026-12-30-issue95-intermittent-attachment.md)。
+- **验证**：新增回归与 `host-input` 检查待发版前完成；其余发布门禁与 CI 状态待回填。
 - **测试口径**：默认清单 128 个文件（127 个 `*.test.mjs` + `verify-client.mjs`）；`l4-real-llm.mjs` 仅能显式 `pnpm run verify:l4`。接管基线运行默认套件时曾因它触发一次真实 LLM→MiMo 付费调用（已从默认清单移除），该次未重新复跑。
 - **兼容**：已验证 `dsh 0.1.1-rc.2` 至 `0.4.1-alpha.1`（矩阵 13/41/38）；React peer 为 `^18.2.0 || ^19.0.0`；细节见 [兼容契约](../compat-contract.md)。
 - **线上运行态**：2026-12-30 09:16:44 重启 dsh.service（旧 PID 3982103，2026-12-28 09:04:23 启动；新 PID 429087，2026-12-30 09:16:49 启动），加载 `v0.7.65`（`buildTag=e5f002c`），dsh 核心仍 `0.3.0-rc.1`；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `buildTag=e5f002c`、`autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`、`silenceMs=1500`；`/settings` 为 `managedBy=plugin`，既有用户覆盖保留；client bundle rev `e309ed744fb0`、`BUILD_TAG=e5f002c`；启动后严重错误计数 0；本次重启由独立 transient 单元执行。

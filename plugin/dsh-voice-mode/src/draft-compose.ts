@@ -132,9 +132,16 @@ export function draftRevision(actions?: DraftActions): number | undefined {
 export function insertFinal(actions: DraftActions | undefined, text: string, attachments: string): InsertedDraft | null {
   if (!actions?.captureInsertion || !actions.insertText) return null
   try {
-    const span = actions.captureInsertion()
-    if (!actions.insertText(text, { ...span, start: span.end })) return null
-    return { text, revision: draftRevision(actions), attachments }
+    // 同步紧邻重抓仍不算异步重试：只拦宿主在同一调用栈内瞬时拒写（false）的情况，
+    // 不会跨用户编辑/发送重试。draftRev 不会因 React 渲染在两次调用之间过期；这里
+    // 也不把宿主冻结误当成可通过重试恢复的状态。
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const span = actions.captureInsertion()
+      if (actions.insertText(text, { ...span, start: span.end })) {
+        return { text, revision: draftRevision(actions), attachments }
+      }
+    }
+    return null
   } catch {
     return null
   }

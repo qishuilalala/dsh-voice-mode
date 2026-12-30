@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "e5f002c";
+globalThis.__DSHVM_BUILD_TAG__ = "2df3a6a";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -3608,6 +3608,7 @@ var en = {
   disabled: "Voice mode disabled (plugin enabled=false)",
   sendFailKept: "Send failed; text kept in draft",
   draftNotInserted: "Speech could not be inserted. Nothing was sent. Copy the text below or try again.",
+  attachmentsChangedDraft: "Speech was inserted into the draft, but attachments changed while speaking, so it was not sent automatically.",
   retryDraft: "Insert into draft",
   copyDraft: "Copy text",
   copyDraftFailed: "Copy failed \u2014 select the text below manually.",

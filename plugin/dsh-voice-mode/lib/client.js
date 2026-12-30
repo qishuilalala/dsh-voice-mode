@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "e5f002c";
+globalThis.__DSHVM_BUILD_TAG__ = "2df3a6a";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -2346,6 +2346,7 @@ var zh = {
   disabled: "\u8BED\u97F3\u6A21\u5F0F\u5DF2\u7981\u7528\uFF08\u63D2\u4EF6 enabled=false\uFF09",
   sendFailKept: "\u53D1\u9001\u5931\u8D25\uFF0C\u5DF2\u4FDD\u7559\u5728\u8349\u7A3F",
   draftNotInserted: "\u8BED\u97F3\u672A\u5199\u5165\uFF0C\u672A\u53D1\u9001\u3002\u53EF\u590D\u5236\u4E0B\u65B9\u6587\u5B57\u6216\u91CD\u8BD5\u3002",
+  attachmentsChangedDraft: "\u8BED\u97F3\u5DF2\u586B\u5165\u8349\u7A3F\uFF0C\u4F46\u8BC6\u522B\u671F\u95F4\u9644\u4EF6\u53D1\u751F\u53D8\u5316\uFF0C\u672A\u81EA\u52A8\u53D1\u9001\u3002",
   retryDraft: "\u91CD\u65B0\u586B\u5165\u8349\u7A3F",
   copyDraft: "\u590D\u5236\u6587\u5B57",
   copyDraftFailed: "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u4E0B\u65B9\u6587\u5B57\u3002",
@@ -2812,6 +2813,7 @@ var en = {
   disabled: "Voice mode disabled (plugin enabled=false)",
   sendFailKept: "Send failed; text kept in draft",
   draftNotInserted: "Speech could not be inserted. Nothing was sent. Copy the text below or try again.",
+  attachmentsChangedDraft: "Speech was inserted into the draft, but attachments changed while speaking, so it was not sent automatically.",
   retryDraft: "Insert into draft",
   copyDraft: "Copy text",
   copyDraftFailed: "Copy failed \u2014 select the text below manually.",
@@ -3404,9 +3406,13 @@ function draftRevision(actions) {
 function insertFinal(actions, text, attachments) {
   if (!actions?.captureInsertion || !actions.insertText) return null;
   try {
-    const span = actions.captureInsertion();
-    if (!actions.insertText(text, { ...span, start: span.end })) return null;
-    return { text, revision: draftRevision(actions), attachments };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const span = actions.captureInsertion();
+      if (actions.insertText(text, { ...span, start: span.end })) {
+        return { text, revision: draftRevision(actions), attachments };
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -10317,7 +10323,10 @@ function MicButton({
         }
         if (s === "listening" || s === "wake") {
           setTimeout(() => {
-            if (engineRef.current !== engine) return;
+            const current = engineRef.current;
+            if (current !== engine) return;
+            const pendingFinals = current.hasPendingFinals?.() === true;
+            if (current.state !== "speech" && !pendingFinals) spokenAttachments = void 0;
             if (localRef.current !== "on" || onceRef.current) {
               autoSendPendingRef.current = null;
               return;
@@ -10326,9 +10335,8 @@ function MicButton({
               autoSendPendingRef.current = null;
               return;
             }
-            if (engineRef.current?.state === "speech") return;
-            if (engineRef.current?.hasPendingFinals?.()) return;
-            spokenAttachments = void 0;
+            if (current.state === "speech") return;
+            if (pendingFinals) return;
             if (lastPartialRef.current) {
               const written = preview;
               const recovered = composeDraft(draftRef.current, lastPartialRef.current, "");
@@ -10357,6 +10365,7 @@ function MicButton({
           }, 0);
         }
         if (s === "idle") {
+          if (!engine.hasPendingFinals?.()) spokenAttachments = void 0;
           cancelAutoSend();
           if (!onceRef.current) resetIdle();
         }
@@ -10481,9 +10490,18 @@ function MicButton({
         const composed = composeDraft(draftRef.current, lastPartialRef.current, trimmed);
         lastPartialRef.current = "";
         let nextDraft;
-        if (attachmentsChanged || stashedSessionDrafts.has(sid)) {
+        let suppressAutoSend = false;
+        if (stashedSessionDrafts.has(sid)) {
           if (changedToRich) removeWrittenTail(written);
           nextDraft = null;
+        } else if (attachmentsChanged) {
+          suppressAutoSend = true;
+          if (changedToRich) {
+            nextDraft = replaceWrittenTail(written, trimmed);
+            if (nextDraft === null) removeWrittenTail(written);
+          } else {
+            nextDraft = writeFinal(trimmed, composed);
+          }
         } else if (changedToRich) {
           nextDraft = replaceWrittenTail(written, trimmed);
         } else {
@@ -10491,6 +10509,13 @@ function MicButton({
         }
         if (nextDraft === null) {
           retainFinal(sid, trimmed);
+          if (!engine.holding && !engine.hasPendingFinals?.() && (holdReleaseExitRef.current || bootNow().mode === "once")) {
+            void exitModeRef.current("manual");
+          }
+          return;
+        }
+        if (suppressAutoSend) {
+          if (bootNow().autoSend !== false) bus.setNotice(t("attachmentsChangedDraft"));
           if (!engine.holding && !engine.hasPendingFinals?.() && (holdReleaseExitRef.current || bootNow().mode === "once")) {
             void exitModeRef.current("manual");
           }
