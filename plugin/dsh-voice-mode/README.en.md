@@ -227,7 +227,7 @@ Model weights live in the DSH host process's local cache directory. Defaults dep
 
 | Platform | Default cache directory |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\dsh-voice-mode\models` (the `LOCALAPPDATA` of the DSH host process account) |
+| Windows | `%LOCALAPPDATA%\dsh-voice-mode\models` (the `LOCALAPPDATA` of the DSH host process account; falls back to `%USERPROFILE%\AppData\Local\dsh-voice-mode\models` when `LOCALAPPDATA` is unset) |
 | macOS / Linux | `~/.cache/dsh-voice-mode/models` |
 
 **This version only uses the plugin's pinned model list**: it does not accept an arbitrary local model directory (custom encoder / decoder / joiner / tokens). "Offline reuse" here means pre-populating the cache with models from that list.
@@ -255,7 +255,7 @@ Models are stored at `<cacheDir>/<org>/<repo>/<file>`, for example `<cacheDir>\c
 | Local Kokoro read-aloud (`int8`) | `csukuangfj/kokoro-int8-multi-lang-v1_1` | `model.int8.onnx`, `voices.bin`, `tokens.txt`, `lexicon-us-en.txt`, `lexicon-zh.txt`, `date-zh.fst`, `number-zh.fst`, `phone-zh.fst` | ~109 MB |
 | Local Kokoro read-aloud (`fp32`) | `csukuangfj/kokoro-multi-lang-v1_1` | `model.onnx`, `voices.bin`, `tokens.txt`, `lexicon-us-en.txt`, `lexicon-zh.txt`, `date-zh.fst`, `number-zh.fst`, `phone-zh.fst` | ~311 MB |
 
-SHA256 of the four Chinese streaming files (for manual verification; all other pinned digests are in the `MODELS` list of [`scripts/prefetch.mjs`](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/scripts/prefetch.mjs)):
+SHA256 of the four Chinese streaming files (for manual verification; for all other pinned digests, the `MODELS` list in `scripts/prefetch.mjs` inside the **currently installed package** is authoritative — the [repository link](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/scripts/prefetch.mjs) is for reference only):
 
 | File | SHA256 |
 | --- | --- |
@@ -266,12 +266,12 @@ SHA256 of the four Chinese streaming files (for manual verification; all other p
 
 **Preparing offline** (either way):
 
-- From the plugin package directory, run `npm run prefetch -- --cache-dir 'D:\语音模型\缓存'` with network access. It currently prefetches **every** model in the pinned list (about 1 GB, including both streaming models, VAD, SenseVoice and local TTS) and verifies each file's SHA256; models you do not need can be deleted afterwards. On Windows `cmd.exe`, single quotes are passed literally; use double quotes instead and keep forward slashes or doubled backslashes.
+- From the plugin package directory, run `npm run prefetch -- --cache-dir "D:/语音模型/缓存"` with network access. It currently prefetches **every** model in the pinned list (about 1 GB, including both streaming models, VAD, SenseVoice and local TTS) and verifies each file's SHA256; models you do not need can be deleted afterwards. On macOS/Linux, substitute a POSIX path.
 - Or copy the same tree from another machine (keep `<cacheDir>/csukuangfj/<repo>/<file>`) and ensure every file's SHA256 matches the pinned list.
 
-**Loading behaviour**: the host verifies each cached file against its pinned SHA256 and uses it directly on a match. A missing file triggers an online download; a digest mismatch deletes the local file and downloads it again (`.part` resume applies only to unfinished downloads). For fully offline use, every needed model must be present and matching before going offline; otherwise that capability is unavailable (the status bar reports a model download failure).
+**Loading behaviour**: the host verifies each cached file against its pinned SHA256 and uses it directly on a match. A missing file triggers an online download attempt; on a digest mismatch the host attempts to delete the local file and re-download as needed (`.part` resume applies only to unfinished downloads). If the host is offline or cannot obtain the file, the corresponding capability fails or degrades: SenseVoice falls back to streaming finalization as before, a missing VAD affects endpointing/barge-in hints, and the status bar reports a model download failure. For fully offline use, every needed model must be present and matching before going offline.
 
-`cacheDir` is the **plugin-managed cache root**: do not point it at a directory holding other important files. The **Delete** button next to a ready local VITS/Kokoro engine in the Settings panel removes the corresponding TTS subdirectories under this root: `csukuangfj/sherpa-onnx-vits-zh-ll` for VITS, and `csukuangfj/kokoro-int8-multi-lang-v1_1` plus `csukuangfj/kokoro-multi-lang-v1_1` for Kokoro.
+`cacheDir` is the **plugin-managed cache root**: choose a dedicated, writable directory and keep your original model copies; do not point it directly at an original model library you need to preserve, share or protect (it may be cleaned or rewritten). The **Delete** button next to a ready local VITS/Kokoro engine in the Settings panel removes the corresponding TTS subdirectories under this root: `csukuangfj/sherpa-onnx-vits-zh-ll` for VITS, and `csukuangfj/kokoro-int8-multi-lang-v1_1` plus `csukuangfj/kokoro-multi-lang-v1_1` for Kokoro.
 
 **What works offline**:
 

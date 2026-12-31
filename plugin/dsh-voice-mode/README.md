@@ -228,7 +228,7 @@ dsh plugin --profile web add .
 
 | 平台 | 默认缓存目录 |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\dsh-voice-mode\models`（以 DSH 宿主进程账户的 `LOCALAPPDATA` 为准） |
+| Windows | `%LOCALAPPDATA%\dsh-voice-mode\models`（以 DSH 宿主进程账户为准；`LOCALAPPDATA` 未设时回退到 `%USERPROFILE%\AppData\Local\dsh-voice-mode\models`） |
 | macOS / Linux | `~/.cache/dsh-voice-mode/models` |
 
 **当前版本只支持插件固定清单内的模型**：不支持指定任意本地模型目录（自定义 encoder / decoder / joiner / tokens）；这里说的离线复用，是把清单内模型提前放到缓存目录。
@@ -256,7 +256,7 @@ dsh plugin --profile web add .
 | 本地 Kokoro 朗读（`int8`） | `csukuangfj/kokoro-int8-multi-lang-v1_1` | `model.int8.onnx`、`voices.bin`、`tokens.txt`、`lexicon-us-en.txt`、`lexicon-zh.txt`、`date-zh.fst`、`number-zh.fst`、`phone-zh.fst` | 约 109MB |
 | 本地 Kokoro 朗读（`fp32`） | `csukuangfj/kokoro-multi-lang-v1_1` | `model.onnx`、`voices.bin`、`tokens.txt`、`lexicon-us-en.txt`、`lexicon-zh.txt`、`date-zh.fst`、`number-zh.fst`、`phone-zh.fst` | 约 311MB |
 
-中文流式模型四件套的 SHA256（可手动核对；其余文件的固定摘要见 [`scripts/prefetch.mjs`](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/scripts/prefetch.mjs) 的 `MODELS` 清单）：
+中文流式模型四件套的 SHA256（可手动核对；其余固定摘要以**当前安装版本包内**的 `scripts/prefetch.mjs` 的 `MODELS` 清单为准，[仓库链接](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/scripts/prefetch.mjs) 仅供查阅）：
 
 | 文件 | SHA256 |
 | --- | --- |
@@ -267,12 +267,12 @@ dsh plugin --profile web add .
 
 **离线准备**（二选一）：
 
-- 在插件包目录联网运行 `npm run prefetch -- --cache-dir 'D:\语音模型\缓存'`。该命令当前会预取清单内**全部**模型（约 1GB，包含中英文流式、VAD、SenseVoice 与本地 TTS），并逐文件校验 SHA256；不需要的模型可事后从缓存目录删除。Windows `cmd.exe` 会把单引号当普通字符，改用双引号并保留正斜杠或双反斜杠即可。
+- 在插件包目录联网运行 `npm run prefetch -- --cache-dir "D:/语音模型/缓存"`。该命令当前会预取清单内**全部**模型（约 1GB，包含中英文流式、VAD、SenseVoice 与本地 TTS），并逐文件校验 SHA256；不需要的模型可事后从缓存目录删除。macOS/Linux 上把路径换成对应 POSIX 路径即可。
 - 从另一台机器复制同一目录结构（保留 `<cacheDir>/csukuangfj/<仓库>/<文件>`），并确认每个文件的 SHA256 与固定清单一致。
 
-**加载行为**：宿主按固定 SHA256 校验缓存文件，命中即直接使用；缺失会尝试联网下载，摘要不符会删除本地文件后重下（`.part` 断点续传仅用于未完成的下载）。完全离线使用前必须把所需模型准备齐全且摘要一致，否则对应能力不可用（状态条会提示模型下载失败）。
+**加载行为**：宿主按固定 SHA256 校验缓存文件，命中即直接使用；缺失会尝试联网下载，摘要不符时会尝试删除本地文件并按需重新下载（`.part` 断点续传仅用于未完成的下载）。若离线或无法补齐，对应能力进入失败/降级：SenseVoice 按现有逻辑回退流式定稿，VAD 缺失影响端点/打断提示，状态条会提示模型下载失败。完全离线使用前必须把所需模型准备齐全且摘要一致。
 
-`cacheDir` 是**插件管理的缓存根目录**，不要指向存放其他重要文件的目录。设置面板本地朗读引擎旁的「删除」按钮会删除该根下对应 TTS 子目录：VITS 为 `csukuangfj/sherpa-onnx-vits-zh-ll`，Kokoro 为 `csukuangfj/kokoro-int8-multi-lang-v1_1` 与 `csukuangfj/kokoro-multi-lang-v1_1`。
+`cacheDir` 是**插件管理的缓存根目录**：请选择一个独立、可写的专用目录，并保留原始模型副本，不要直接指向需要保留、共享或受保护的原始模型库（它可能被清理或重写）。设置面板本地朗读引擎旁的「删除」按钮会删除该根下对应 TTS 子目录：VITS 为 `csukuangfj/sherpa-onnx-vits-zh-ll`，Kokoro 为 `csukuangfj/kokoro-int8-multi-lang-v1_1` 与 `csukuangfj/kokoro-multi-lang-v1_1`。
 
 **离线范围**：
 
