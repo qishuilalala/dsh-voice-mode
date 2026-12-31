@@ -5,7 +5,7 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [0.7.68] - 2026-12-31
+## [0.7.69] - 2026-12-31
 
 ### 修复
 
@@ -16,7 +16,7 @@
 - **ASR 与宿主定稿协议**：新增 `onSpeechStart`/`onEmptyFinal(wakeOnly)` 供开段暂停与 once 排空；`dropped` 不推进上传水位且不冒充合法空定稿，宿主词表替换对 `dropped` 短路；宿主保留并发 final 幂等、段级 reset 取消、旧任务按身份清登记与有效迟到文本找回，异常定稿恢复状态。
 - **候选归属**：NFC + 字素边界判断旧候选是否仍留在当前草稿，补 `查看README` 等 CJK→拉丁续写；`カ` 不误入浊音字素、ZWJ/肤色不误归；无 `Intl.Segmenter` 时按“仍包含”保守保护。
 - **依赖安全：`ws` 升级到 ≥8.23.4**：`msedge-tts` 经直引与 `isomorphic-ws` 把 `ws` 内联进发布产物，升级以关闭 2026-12-31 公布的 4 个 high 公告（GHSA-rx28-c24h-x234、GHSA-w7p6-25gg-jppr、GHSA-8862-65x6-997w、GHSA-25qv-j4h4-x525）；锁文件与发布前 `pnpm audit` 门禁同步更新。
-- **范围说明（v0.7.68 收窄）**：按架构师指导，本候选撤回尚未收口的唤醒词归一化/容错扩展（回到 v0.7.67 基线）、steer 多请求登记/已交付草稿账本/逐请求空稿解锁；重叠或证据不足时以手动确认替代自动恢复发送，相关体验扩展延期。
+- **范围说明（v0.7.69 收窄）**：按架构师指导，本候选撤回尚未收口的唤醒词归一化/容错扩展（回到 v0.7.67 基线）、steer 多请求登记/已交付草稿账本/逐请求空稿解锁；重叠或证据不足时以手动确认替代自动恢复发送，相关体验扩展延期。
 
 ### 测试
 
@@ -1143,8 +1143,8 @@ R2 验真轮发现 6 个新 Important（其中 2 个是 R2 修复自身引入的
 - 采集/门控打断引擎（`asr.ts`）的 finalize 幂等性：重复 finalize 不再破坏识别句柄（不变量 I1 起点）。
 - `client.inject` 9 个锚点冻结：宿主注入契约逐字锁定（不变量 I6 起点）。
 
-[0.7.68]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.67...v0.7.68
-[Unreleased]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.68...HEAD
+[0.7.69]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.67...v0.7.69
+[Unreleased]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.69...HEAD
 [0.7.64]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.63...v0.7.64
 [0.7.37]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.36...v0.7.37
 [0.7.7]: https://github.com/qishuilalala/dsh-voice-mode/releases/tag/v0.7.7
