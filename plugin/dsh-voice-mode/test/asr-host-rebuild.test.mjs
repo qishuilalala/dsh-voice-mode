@@ -80,7 +80,7 @@ export const HOST_PRIMARY = 'https://huggingface.co'
 export function validateModelHost(h, _allow) {
   return h || HOST_PRIMARY
 }
-export async function ensureModelFile() { return true }
+export async function ensureModelFile() { globalThis.__ensureModelCalls = (globalThis.__ensureModelCalls || 0) + 1; return true }
 export async function ensureModelTree() { return true }
 `,
 )
@@ -398,6 +398,36 @@ await t('A-4 入口判序：dispose 之后的新请求不得触发模型下载�
     created0,
     'dispose 之后不得新建 recognizer（~150MB WASM 无人 free）',
   )
+})
+
+// ---------------------------------------------------------------------------
+// B2：自定义 zh 目标 warmup 只读/启动 child，不触发内置 zh/en/VAD/SenseVoice 下载循环；
+// 非法自定义配置：明确失败且不创建内置 zh recognizer。
+// ---------------------------------------------------------------------------
+await t('B2：自定义目标 warmup 不触发内置模型/VAD/SenseVoice 下载循环（非法配置明确失败）', async () => {
+  globalThis.__ensureModelCalls = 0
+  const createdBefore = globalThis.__sherpaRecognizerCreated ?? 0
+  const rt = createAsrRuntime({
+    cacheDir: tmp,
+    modelHost: () => 'huggingface.co',
+    senseVoice: () => true,
+    silenceMs: () => 1500,
+    senseITN: () => true,
+    allowCustomHost: false,
+    broadcast: () => {},
+    bargeInMode: () => 'auto',
+    customStreamingAsr: { kind: 'invalid' },
+  })
+  rt.warmup()
+  await sleep(100)
+  assert.equal(globalThis.__ensureModelCalls, 0, '自定义目标 warmup 不得触发任何内置模型 ensure/下载')
+  assert.equal(globalThis.__sherpaRecognizerCreated ?? 0, createdBefore, '不得创建内置 recognizer')
+  const st = rt.modelStatus().asr
+  assert.equal(st.source, 'custom')
+  assert.equal(st.custom.state, 'failed')
+  assert.equal(st.custom.reason, 'custom_config_invalid')
+  assert.equal(st.custom.active, 'none')
+  rt.dispose()
 })
 
 rmSync(a4Tmp, { recursive: true, force: true })

@@ -181,6 +181,22 @@ await buildAtomically({
   logLevel: 'info',
 })
 
+// --- 自定义流式 ASR 子进程入口（B2）：fork 的独立 ESM，sherpa-onnx 外置 ---
+// 宿主 bundle（lib/index.js）按 fileURLToPath(new URL('./asr-child.mjs', import.meta.url)) 定位；
+// 与 B1 客户端默认 childPath 解析一致。只打包产品入口，不打包 B1 测试。
+await buildAtomically({
+  entryPoints: ['src/asr-child.ts'],
+  outfile: join(outdir, 'asr-child.mjs'),
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  external: [
+    'sherpa-onnx',
+    'node:*',
+  ],
+  logLevel: 'info',
+})
+
 // --- AudioWorklet（客户端采集）：独立 IIFE 字符串，经 define 注入 client bundle，
 //     运行时用 Blob URL 交给 audioCtx.audioWorklet.addModule 加载（浏览器仅服务 client.js）。 ---
 const workletBuild = await build({
@@ -242,6 +258,14 @@ export type StreamingAsrModel = 'zh' | 'en'
 export interface AsrReplacement {
   from: string[]
   to: string
+}
+
+export interface CustomStreamingAsrConfig {
+  dir: string
+  encoder: string
+  decoder: string
+  joiner: string
+  tokens: string
 }
 
 export interface OpenAiTtsConfig {
@@ -362,6 +386,7 @@ export interface Config {
   llmCorrectReasoningEffort: string
   noiseSuppression: boolean
   yieldMs: number
+  customStreamingAsr?: CustomStreamingAsrConfig
 }
 
 export declare const Config: z<Config>
@@ -375,4 +400,4 @@ export declare function apply(ctx: Context, config: Config): void
   renameSync(dtsTmp, dtsOut)
 }
 
-console.log(`[dsh-voice-mode] build done: ${outdir}/index.js (host) + ${outdir}/index.d.ts + ${outdir}/sense-worker.mjs + ${outdir}/tts-vits-worker.cjs + ${outdir}/client.js (browser)`)
+console.log(`[dsh-voice-mode] build done: ${outdir}/index.js (host) + ${outdir}/index.d.ts + ${outdir}/sense-worker.mjs + ${outdir}/asr-child.mjs + ${outdir}/tts-vits-worker.cjs + ${outdir}/client.js (browser)`)

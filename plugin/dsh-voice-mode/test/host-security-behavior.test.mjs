@@ -60,7 +60,7 @@ export function createAsrRuntime() {
     feed: async () => ({ text: '' }),
     detect: async () => ({ isSpeech: false }),
     reset: () => {},
-    retryModel: async () => false,
+    retryModel: async (kind) => (globalThis.__retryPending && kind === 'asr' ? 'pending' : false),
   }
 }
 export async function handleAsrRequest() { return {} }
@@ -1404,5 +1404,18 @@ await t('路径 A（设置归 dsh 托管）下 POST 被拒 409——写入必须
   assert.equal(bodyCode(res), 'settings_managed')
 })
 
+
+// ---------------------------------------------------------------- ⑪ B2：自定义 ASR 状态与重试路由
+console.log('⑪ B2：/models/retry 自定义进行中回 202；/models/status 无路径字段')
+
+await t('POST /models/retry（自定义 asr 进行中）→ 202 loading', async () => {
+  globalThis.__retryPending = true
+  const res = await awaitRes(get('/voice-mode/models/retry', makeReq({ body: JSON.stringify({ kind: 'asr' }) })))
+  globalThis.__retryPending = false
+  assert.equal(res.statusCode, 202, `期望 202，实际 ${res.statusCode}`)
+  const body = JSON.parse(res.body)
+  assert.equal(body.loading, true)
+  assert.equal(body.kind, 'asr')
+})
 console.log(`\nhost-security-behavior：${passed} 项通过`)
 process.exit(0)

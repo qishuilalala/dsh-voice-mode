@@ -22,6 +22,17 @@ import { redactSecrets } from './redact.ts'
 import { matchWakeWord, stripWakePrefix } from './wakeword.ts'
 import { fixtureRecorder } from './fixture-recorder.ts'
 
+/**
+ * B2：自定义 zh 段终态错误码 → 错误本地化键。
+ * 这类失败是终态（不可靠重试自愈），客户端须立即停止本段定稿重试与自动发送。
+ */
+function terminalCustomAsrKey(body: unknown): 'asrCustomUnavailable' | 'asrCustomSegmentLost' | null {
+  const code = body && typeof body === 'object' ? (body as { code?: unknown }).code : undefined
+  if (code === 'asr_custom_unavailable') return 'asrCustomUnavailable'
+  if (code === 'asr_custom_segment_lost') return 'asrCustomSegmentLost'
+  return null
+}
+
 // AudioWorklet 源码字符串（build.mjs 经 esbuild define 注入）：运行时转 Blob URL 供 addModule。
 declare const __AUDIO_WORKLET__: string
 let workletBlobUrl: string | null = null
@@ -227,6 +238,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
   const beginSegment = (): void => {
     config.silenceMs = settings.silenceMs
     segmentEnglish = settings.streamingAsrModel?.() === 'en'
+    segmentTerminalAsr = false
   }
   /** 归一化后的唤醒词（空 = 关）。 */
   const wakeWord = (config.wakeWord ?? '').trim().toLowerCase().replace(/[\s\u3000]+/g, '')
@@ -324,6 +336,8 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
   let resettingSession: Promise<void> | undefined
   /** 段纪元：finalize/stop 后迟到的 partial 丢弃。 */
   let segmentEpoch = 0
+  /** B2：本段已收到自定义 ASR 终态错误（不再上行 partial/定稿，不自动发送）；新段重置。 */
+  let segmentTerminalAsr = false
   /**
    * 弃段令牌（独立于段纪元）：finalize 入口取快照，只有**真正的弃段路径**
    * （stopRecorder / start / discardSegment）才推进。放弃当前段不能取消前句。
@@ -523,6 +537,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
    */
   const requestPartial = async (): Promise<void> => {
     if (partialInFlight || segment.length === 0) return
+    if (segmentTerminalAsr) return
     // reset 门（issue #10 问题 3）：等在途 host 清场先落地再上行——hardBreak 会并发
     // 两个清场（/cancel 的 asr.reset + 本引擎 reset=1），任一晚于新 partial 到达都会
     // 把已喂样本抹掉而客户端水位已推进，后续增量对空流只发尾部（段丢头根因）。
@@ -621,6 +636,19 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       }
       if (epoch !== segmentEpoch || !active) return
       if (!res.ok) {
+        // B2：自定义 ASR 终态错误（模型不可用/段丢失）——立即提示并停止本段后续上行与自动发送；
+        // 不得退化成「下载中/网络重试」类通用提示。
+        let terminalKey: 'asrCustomUnavailable' | 'asrCustomSegmentLost' | null = null
+        try {
+          terminalKey = terminalCustomAsrKey(await res.json())
+        } catch {
+          // 非 JSON 错误体：按既有瞬时失败路径处理
+        }
+        if (terminalKey) {
+          segmentTerminalAsr = true
+          emitError(terminalKey)
+          return
+        }
         // Minor-3（R2）：连败计数此前只覆盖首个 fetch 的网络 throw——202 重试超时
         // （上方合成 503）、403 恢复重发失败（res 停在 403）、host 5xx 都经此静默
         // return，不计连败 → 「识别通道持续断」的提示永不触发（字幕静默死亡无头故障）。
@@ -837,6 +865,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
     // Issue #15 批 7（审查 M3）：段边界重置连败计数——防跨段累积把下一段首次失败凑成 3 次误提示。
     partialFailStreak = 0
     detectFailStreak = 0
+    segmentTerminalAsr = false
     const wakeEpoch = segmentEpoch++
     segment = []
     segmentMs = 0
@@ -930,11 +959,18 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
           return
         }
       }
-      emitTelemetry('submitted') // P1-5：定稿上传发起
       // 有界重试：host 已幂等（重复 final 返回缓存文本），瞬时失败（网络异常/5xx/非 JSON）
       // 重试最多 3 次；期间段被弃（世代变化）即停止。根治「单次瞬时失败丢整句」。
       const MAX_FINAL_ATTEMPTS = 3
       const restoreState = (): void => setState(active ? (speechActive || holdActive ? 'speech' : (wakeEnabled ? 'wake' : 'listening')) : 'idle')
+      // B2：本段已收到自定义 ASR 终态错误（模型不可用/段丢失）——不再上行定稿、不重试、不自动发送。
+      if (segmentTerminalAsr) {
+        segmentTerminalAsr = false
+        restoreState()
+        settle(null)
+        return
+      }
+      emitTelemetry('submitted') // P1-5：定稿上传发起
       for (let attempt = 0; attempt < MAX_FINAL_ATTEMPTS; attempt++) {
         if (attempt > 0) {
           // 段已弃（弃段令牌推进）→ 停止重试；仅「后来者的定稿」推进段纪元**不算**弃段。
@@ -1064,6 +1100,21 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
         // M6：重试期间保持 'transcribing'（不在此 restore）；结果落定才统一 restore
         // ——下方「成功」一处（epoch 校验后）与「耗尽」一处（emitError 前）。
         if (!res.ok) {
+          // B2：自定义 ASR 终态错误——立即停止定稿重试与自动发送，按稳定码提示具体原因。
+          let terminalKey: 'asrCustomUnavailable' | 'asrCustomSegmentLost' | null = null
+          try {
+            terminalKey = terminalCustomAsrKey(await res.json())
+          } catch {
+            // 非 JSON 错误体：走既有瞬时失败重试
+          }
+          if (terminalKey) {
+            if (canSettle()) {
+              restoreState()
+              emitError(terminalKey)
+            }
+            settle(null)
+            return
+          }
           if (attempt === MAX_FINAL_ATTEMPTS - 1) console.warn('[dsh-voice-mode] finalize 5xx (retries exhausted)')
           continue
         }
@@ -1956,6 +2007,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       if (!active || holdActive) return
       holdActive = true
       holdTrimmed = false
+      segmentTerminalAsr = false
       // 不在此置 forcePending：hold 期间 30s 滚段定稿应只累积（松手才发），
       // force 统一由 endHeld 松手时置位，避免按住 >30s 被提前发送。
       // 用户可以在前一次松手的定稿返回前再次按下。只清当前未定稿的流。
@@ -1986,6 +2038,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       segmentEpoch++
       const myEpoch = segmentEpoch
       discardGen++ // 弃段令牌推进：作废在途定稿（打断弃段不得 emit）
+      segmentTerminalAsr = false
       forgetFinals()
       holdTrimmed = false
       // Issue #15 批 7（审查 M3）：段边界重置连败计数（同 clearWakeSegment 口径）。

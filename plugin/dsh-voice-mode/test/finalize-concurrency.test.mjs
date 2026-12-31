@@ -103,6 +103,9 @@ const FINAL_DELAYS = []
  *   'once'   → 仅首个定稿请求 403（用于「403 恢复路径」用例：恢复后的重发应成功）
  */
 let FINAL_403_MODE = null
+/** B2：自定义 zh 终态错误模拟（503/504 稳定码）；null = 正常。 */
+let TERMINAL_FINAL_CODE = null
+let TERMINAL_PARTIAL_CODE = null
 let firstFinalEpoch = null
 let once403Used = false
 const realSleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -169,6 +172,7 @@ globalThis.fetch = async (url, init = {}) => {
   const raw = init.body ? new Float32Array(init.body) : new Float32Array(0)
   if (final) {
     hostLog.finals++
+    if (TERMINAL_FINAL_CODE) return new Response(JSON.stringify({ code: TERMINAL_FINAL_CODE, error: 'terminal' }), { status: 503 })
     const delay = FINAL_DELAYS.length > 0 ? FINAL_DELAYS.shift() : 0
     if (typeof delay !== 'number') await delay
     else if (delay > 0) await realSleep(delay)
@@ -188,6 +192,7 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify({ text: streamText(st) }), { status: 200 })
   }
   hostLog.partials++
+  if (TERMINAL_PARTIAL_CODE) return new Response(JSON.stringify({ code: TERMINAL_PARTIAL_CODE, error: 'terminal' }), { status: 503 })
   const st = feed(epoch, offset, raw)
   return new Response(JSON.stringify({ text: streamText(st), endpoint: false }), { status: 200 })
 }
@@ -242,6 +247,8 @@ function makeEngine(opts = {}) {
   hostLog.finalReqs.length = 0
   FINAL_DELAYS.length = 0
   FINAL_403_MODE = null
+  TERMINAL_FINAL_CODE = null
+  TERMINAL_PARTIAL_CODE = null
   firstFinalEpoch = null
   once403Used = false
   const segments = []
@@ -640,6 +647,46 @@ try {
     assert.equal(timerProbe.liveWithDelay(5000), 0, `仍有 ${timerProbe.liveWithDelay(5000)} 个 5s 计时器未清`)
   })
   await h2.engine.stop()
+
+  // ---- ⑧b B2：自定义 zh 终态错误 → 立即停止定稿重试与自动发送 --------------
+  console.log('⑧b 自定义终态错误：503 稳定码不得重试定稿、不得发射文本（因而不会自动发送）')
+
+  {
+    const h3 = makeEngine()
+    TERMINAL_FINAL_CODE = 'asr_custom_segment_lost'
+    await h3.engine.start()
+    await say(AMP_A, 800)
+    await say(SIL_AMP, 2000)
+    await settle(40)
+    await t('定稿收到 503 稳定码：只请求 1 次、无重试、无文本发射并报具体错误', () => {
+      assert.equal(hostLog.finals, 1, `终态错误不得重试定稿（actual finals=${hostLog.finals}）`)
+      assert.equal(h3.segments.length, 0, '终态失败不得发射定稿文本（自动发送前提）')
+      assert.deepEqual(h3.errors, ['asrCustomSegmentLost'], `应报稳定错误键，actual=${JSON.stringify(h3.errors)}`)
+    })
+    await h3.engine.stop()
+  }
+
+  {
+    const h4 = makeEngine()
+    TERMINAL_PARTIAL_CODE = 'asr_custom_unavailable'
+    await h4.engine.start()
+    await say(AMP_A, 800)
+    await settle(30)
+    await t('partial 收到 503 稳定码：立即报具体错误并停止本段后续上行', () => {
+      assert.deepEqual(h4.errors, ['asrCustomUnavailable'], `应报模型不可用错误键，actual=${JSON.stringify(h4.errors)}`)
+    })
+    const partialsBefore = hostLog.partials
+    await say(AMP_A, 400)
+    await settle(20)
+    await t('终态后不再上行 partial、不再触达定稿', async () => {
+      assert.equal(hostLog.partials, partialsBefore, 'partial 终态后不得继续重试')
+      await say(SIL_AMP, 2000)
+      await settle(40)
+      assert.equal(hostLog.finals, 0, '本段不得再发起定稿请求')
+      assert.equal(h4.segments.length, 0, '不得发射文本（不会自动发送）')
+    })
+    await h4.engine.stop()
+  }
 
   // ---- ⑨ 源码锁：守卫本身不得被删/半改 ------------------------------------
   await t('asr.ts：定稿 403 恢复分支的 onSessionExpired 必须带 5s 时限（源码锁）', async () => {

@@ -19,7 +19,7 @@ echo "== 打包产物：$(basename "$TGZ")"
 check() { # <目录> <安装器名>
   local d="$1" name="$2"
   [ -e "$d/node_modules/msedge-tts" ] && { echo "✗ [$name] 运行时依赖里仍有 msedge-tts（应已内联）"; return 1; }
-  for f in lib/index.js lib/index.d.ts lib/msedge-tts.cjs lib/client.js scripts/prefetch.mjs scripts/model-tree.mjs locale/en.json locale/zh.json icon.svg THIRD_PARTY_NOTICES.md; do
+  for f in lib/index.js lib/index.d.ts lib/msedge-tts.cjs lib/client.js lib/sense-worker.mjs lib/asr-child.mjs scripts/prefetch.mjs scripts/model-tree.mjs locale/en.json locale/zh.json icon.svg THIRD_PARTY_NOTICES.md; do
     [ -f "$d/node_modules/dsh-voice-mode/$f" ] || { echo "✗ [$name] 包内缺 $f"; return 1; }
   done
   # 从已安装插件的实际路径解析依赖，兼容 pnpm 的隔离布局与 npm 的提升布局。
@@ -41,6 +41,9 @@ NODE
   # 入口模块必须能加载；并显式加载内联的 CJS 并取到 MsEdgeTTS（第三方依赖已全部内联，无需额外安装）
   (cd "$d" && node -e "require('./node_modules/dsh-voice-mode/lib/msedge-tts.cjs').MsEdgeTTS || process.exit(4)" && node -e "import('dsh-voice-mode').then(m => { if (!m.apply || !m.Config) process.exit(3) }).catch(e => { console.error(e.message); process.exit(2) })") \
     || { echo "✗ [$name] import('dsh-voice-mode') 失败"; return 1; }
+  # B2：打包后的自定义 ASR 子进程入口必须可被 Node 作为 ESM 加载（sherpa-onnx 由安装依赖解析）。
+  (cd "$d" && node --input-type=module -e "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]).href)" "$d/node_modules/dsh-voice-mode/lib/asr-child.mjs") \
+    || { echo "✗ [$name] lib/asr-child.mjs 加载失败"; return 1; }
   echo "✓ [$name] 安装 + 入口加载 + 随包文件 OK"
 }
 

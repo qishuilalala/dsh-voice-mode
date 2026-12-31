@@ -146,8 +146,9 @@ const withTimeout = (p, ms = 300) =>
       timer.unref?.()
     }),
   ])
-const makeRuntime = (getModel) => {
+const makeRuntime = (getModel, extra = {}) => {
   const options = {
+    ...extra,
     cacheDir: tmp,
     modelHost: () => 'https://huggingface.co',
     senseVoice: () => false,
@@ -335,6 +336,40 @@ await t('modelStatus.asr.lang/repo 跟随当前流式模型', async () => {
   assert.equal(en.lang, 'en')
   assert.equal(en.repo, EN_MODEL_REPO)
   assert.deepEqual(en.files.map((f) => f.name), ['encoder.onnx', 'decoder.onnx', 'joiner.onnx', 'tokens.txt'])
+  rt.dispose()
+})
+
+await t('B2：无自定义配置时 modelStatus 新增 source/custom 字段为 builtin/off（不改变 ready 语义）', async () => {
+  resetGlobals()
+  const rt = makeRuntime(() => 'zh')
+  const st = rt.modelStatus().asr
+  assert.equal(st.source, 'builtin')
+  assert.equal(st.custom.target, 'builtin')
+  assert.equal(st.custom.active, 'builtin')
+  assert.equal(st.custom.state, 'off')
+  assert.equal(st.custom.reason, null)
+  rt.dispose()
+})
+
+await t('B2：坏自定义配置下 en 仍走内置 Kroko（不启动 child、不创建内置 zh）', async () => {
+  resetGlobals()
+  let lang = 'en'
+  const rt = makeRuntime(() => lang, { customStreamingAsr: { kind: 'invalid' } })
+  const pe = await feed(rt, 's', false, 0)
+  assert.equal(pe.model, 'en')
+  assert.equal(globalThis.__recs.length, 1)
+  assert.ok(globalThis.__recs[0].config.modelConfig.transducer.encoder.endsWith(`${EN_MODEL_REPO}/encoder.onnx`))
+  assert.equal(rt.modelStatus().asr.source, 'builtin')
+  // 切 zh 且无内置 zh 可建：有旧 en 实例时继续旧实例并显示失败；绝不新建内置 zh
+  lang = 'zh'
+  const pz = await feed(rt, 's', false, 1)
+  assert.equal(pz.model, 'en', '有旧实例时继续旧实例')
+  assert.equal(globalThis.__recs.length, 1, '不得创建内置 zh recognizer')
+  const st = rt.modelStatus().asr
+  assert.equal(st.source, 'custom')
+  assert.equal(st.custom.state, 'failed')
+  assert.equal(st.custom.reason, 'custom_config_invalid')
+  assert.equal(st.custom.active, 'builtin')
   rt.dispose()
 })
 

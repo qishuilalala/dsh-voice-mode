@@ -571,6 +571,25 @@ export function createVoiceSettingsSchema(defs?: Partial<VoiceSettingsValue>): z
 /** 兼容导出：平台常量默认 schema（供外部引用/自检）。 */
 export const VoiceSettingsSchema: z<VoiceSettingsValue> = createVoiceSettingsSchema()
 
+/**
+ * B2：自定义 zh 流式 ASR 模型（host-only）。五个字段全部为字符串；
+ * dir 为受控本机绝对目录，其余四项为目录内单层文件名（见 asr-local-model.ts）。
+ * 不进入 VoiceSettingsValue / 设置持久化 / 客户端载荷。
+ */
+export interface CustomStreamingAsrConfig {
+  dir: string
+  encoder: string
+  decoder: string
+  joiner: string
+  tokens: string
+}
+
+/** apply() 解析后的自定义目标快照（传给 createAsrRuntime）。 */
+type CustomStreamingAsrSnapshot =
+  | { kind: 'unconfigured' }
+  | { kind: 'invalid' }
+  | { kind: 'configured'; config: CustomStreamingAsrConfig }
+
 /** 插件配置（cordis.patch.yml / 设置面板可覆盖；默认值面向对话场景）。 */
 export interface Config {
   /** 总开关；关闭时拒绝进入语音模式（toggle 返回 403）。 */
@@ -654,6 +673,12 @@ export interface Config {
   noiseSuppression: boolean
   /** 批 G：让位窗口时长（ms，500-3000，默认 1500）。 */
   yieldMs: number
+  /**
+   * B2：自定义 zh 流式模型（host-only；缺省=未配置走内置 zh；en 永远内置 Kroko）。
+   * 显式空值/缺项/非法值 → 自定义 zh 明确失败，不静默回退内置 zh。
+   * 修改需重启/重载插件生效（apply 时固定快照）。
+   */
+  customStreamingAsr?: CustomStreamingAsrConfig
 }
 
 /** OpenAI 兼容远程 TTS（ttsEngine=openai）：任何实现 POST {baseUrl}/audio/speech 的服务。 */
@@ -760,6 +785,18 @@ export const Config: z<Config> = z.object({
   composerShortcut: z.string().default('Alt+Enter'),
   spokenFormat: z.boolean().default(true),
   streamingAsrModel: z.union([z.const('zh'), z.const('en')]).default('zh'),
+  // B2：host-only 自定义 zh 流式模型；default(undefined) 使「缺省」与「显式空值/缺项」可区分。
+  // 不进入 VoiceSettingsSchema / 设置持久化 / 客户端载荷（路径只留在宿主配置）。
+  customStreamingAsr: z
+    .object({
+      dir: z.string().default(''),
+      encoder: z.string().default(''),
+      decoder: z.string().default(''),
+      joiner: z.string().default(''),
+      tokens: z.string().default(''),
+    })
+    .default(undefined as unknown as CustomStreamingAsrConfig)
+    .description('Optional custom zh streaming ASR model (host-only). dir must be an absolute local directory; the other four are single-level file names inside it. Restart/reload the plugin after changing.'),
   senseVoice: z.boolean().default(true),
   wakeWord: z.string().default(''),
   toolBeep: z.boolean().default(false),
@@ -829,7 +866,37 @@ type SettingsScopeLike = {
 /** 旧路径 register 的跨版本调用签名：参数全取 unknown（各版本 schema 类型形状不同）。 */
 type LegacySettingsRegister = (ns: unknown, schema: unknown, opts?: unknown) => SettingsScopeLike
 
+/**
+ * B2：把宿主 Config.customStreamingAsr 解析为固定快照（apply 时一次）。
+ * - undefined（缺省）→ unconfigured（内置 zh）
+ * - 显式空值/缺项/非法值 → invalid（自定义 zh 明确失败，不静默回退）
+ */
+const CUSTOM_ASR_FIELDS = ['dir', 'encoder', 'decoder', 'joiner', 'tokens'] as const
+function parseCustomStreamingAsr(raw: unknown): CustomStreamingAsrSnapshot {
+  if (raw === undefined) return { kind: 'unconfigured' }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { kind: 'invalid' }
+  const obj = raw as Record<string, unknown>
+  const values: Record<string, string> = {}
+  for (const key of CUSTOM_ASR_FIELDS) {
+    const value = obj[key]
+    if (typeof value !== 'string' || value.length === 0) return { kind: 'invalid' }
+    values[key] = value
+  }
+  return {
+    kind: 'configured',
+    config: {
+      dir: values.dir,
+      encoder: values.encoder,
+      decoder: values.decoder,
+      joiner: values.joiner,
+      tokens: values.tokens,
+    },
+  }
+}
+
 export function apply(ctx: Context, config: Config): void {
+  // B2：apply 时固定自定义模型快照（改路径需重启/重载插件；不热切）。
+  const customStreamingAsr = parseCustomStreamingAsr((config as { customStreamingAsr?: unknown }).customStreamingAsr)
   // --- 全局单活指针（Q9）：会话级状态，非全局默认、非独立会话类型（Q1）。 ---
   let activeVoiceSession: string | null = null
   /** 客户端上报的当前可见会话（POST /focus）：readAloud=always 只朗读它的回复。
@@ -1193,6 +1260,8 @@ export function apply(ctx: Context, config: Config): void {
     // 此处不加功能；host 侧只保证「manual 时非按压帧不入流」这一既有语义不被悄悄扩大。
     bargeInMode: () => vset.bargeInMode,
     replaceText: (text: string, isFinal?: boolean) => replacerBox.fn(text, isFinal !== false),
+    // B2：自定义 zh 流式模型快照（host-only；不由设置覆盖层修改）。
+    customStreamingAsr,
   })
   // 卸载/热重载时释放 ASR runtime（清段 + 定时器，防悬挂）并作废在途 /toggle 预热（I14）。
   let pluginDisposed = false
@@ -1213,6 +1282,12 @@ export function apply(ctx: Context, config: Config): void {
   const warmupAsrIfCached = (): void => {
     if (!config.enabled) return
     const st = asr.modelStatus()
+    // B2：自定义 zh 目标走独立只读入口（只启动 child，不触发内置 zh/en/VAD/SenseVoice 下载循环），
+    // 不能等内置 asr.ready（文件存在）才预热。
+    if (st.asr?.source === 'custom') {
+      void asr.warmup()
+      return
+    }
     if (!st.asr.ready || !st.vad.ready) return
     // SenseVoice 仅在开启时参与预热（warmup() 同语义），未开不要求其文件齐备。
     if (st.sense.enabled && !st.sense.ready) return
@@ -2042,12 +2117,26 @@ export function apply(ctx: Context, config: Config): void {
             respondJson(res, 400, { code: 'bad_request', error: 'invalid json' })
             return
           }
+          // B2：自定义 zh 重试只读校验并启动 child（不下载不写盘）；启动即回 202，
+          // 最终结果由 /models/status 轮询显示（已通过探针才算 ready）。
+          if (kind === 'asr' && asr.modelStatus().asr?.custom?.target === 'custom') {
+            void asr.retryModel(kind).catch((e) => {
+              console.warn(`[dsh-voice-mode] model retry failed: ${redactSecrets(e)}`)
+            })
+            respondJson(res, 202, { loading: true, kind })
+            return
+          }
           // M3（Issue #15 审查 Minor）：补 .catch，对齐 /models/download、/models/clean。
           // retryModel 内部虽已自行捕获，但 broadcast/ensure 路径的同步抛（如宿主 SSE
           // 监听器抛错）会逃逸成未处理 rejection——HTTP 永不响应，设置面板按钮转圈到超时。
           void asr
             .retryModel(kind)
             .then((done) => {
+              // B2：自定义 asr 重试已在进行中 → 202，最终结果由 /models/status 轮询显示。
+              if (done === 'pending') {
+                respondJson(res, 202, { loading: true, kind })
+                return
+              }
               respondJson(res, 200, { ok: done, kind })
             })
             .catch((e) => {

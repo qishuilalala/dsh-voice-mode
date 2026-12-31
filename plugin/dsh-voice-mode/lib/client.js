@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "cfc556b";
+globalThis.__DSHVM_BUILD_TAG__ = "90d8fc3";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -739,6 +739,12 @@ var round6 = (v) => Math.round(v * 1e6) / 1e6;
 var fixtureRecorder = new FixtureRecorder();
 
 // src/asr.ts
+function terminalCustomAsrKey(body) {
+  const code = body && typeof body === "object" ? body.code : void 0;
+  if (code === "asr_custom_unavailable") return "asrCustomUnavailable";
+  if (code === "asr_custom_segment_lost") return "asrCustomSegmentLost";
+  return null;
+}
 var workletBlobUrl = null;
 var BACKCHANNEL_WORDS = /* @__PURE__ */ new Set([
   "\u55EF",
@@ -786,6 +792,7 @@ function createAsrEngine(settings, sessionId) {
   const beginSegment = () => {
     config.silenceMs = settings.silenceMs;
     segmentEnglish = settings.streamingAsrModel?.() === "en";
+    segmentTerminalAsr = false;
   };
   const wakeWord = (config.wakeWord ?? "").trim().toLowerCase().replace(/[\s\u3000]+/g, "");
   let wakeEnabled = wakeWord !== "" && config.mode !== "hold";
@@ -859,6 +866,7 @@ function createAsrEngine(settings, sessionId) {
   let resetGate = Promise.resolve();
   let resettingSession;
   let segmentEpoch = 0;
+  let segmentTerminalAsr = false;
   let discardGen = 0;
   let finalizeSeq = 0;
   let nextEmitSeq = 1;
@@ -977,6 +985,7 @@ function createAsrEngine(settings, sessionId) {
   };
   const requestPartial = async () => {
     if (partialInFlight || segment.length === 0) return;
+    if (segmentTerminalAsr) return;
     await resetGate;
     if (partialInFlight || segment.length === 0) return;
     const total = segment.reduce((n, c) => n + c.length, 0);
@@ -1053,6 +1062,16 @@ function createAsrEngine(settings, sessionId) {
       }
       if (epoch !== segmentEpoch || !active) return;
       if (!res.ok) {
+        let terminalKey = null;
+        try {
+          terminalKey = terminalCustomAsrKey(await res.json());
+        } catch {
+        }
+        if (terminalKey) {
+          segmentTerminalAsr = true;
+          emitError(terminalKey);
+          return;
+        }
         if (res.status !== 202 && ++partialFailStreak >= 3) emit(noticeListeners, "partialFail");
         return;
       }
@@ -1182,6 +1201,7 @@ function createAsrEngine(settings, sessionId) {
   const clearWakeSegment = () => {
     partialFailStreak = 0;
     detectFailStreak = 0;
+    segmentTerminalAsr = false;
     const wakeEpoch = segmentEpoch++;
     segment = [];
     segmentMs = 0;
@@ -1249,9 +1269,15 @@ function createAsrEngine(settings, sessionId) {
           return;
         }
       }
-      emitTelemetry("submitted");
       const MAX_FINAL_ATTEMPTS = 3;
       const restoreState = () => setState(active ? speechActive || holdActive ? "speech" : wakeEnabled ? "wake" : "listening" : "idle");
+      if (segmentTerminalAsr) {
+        segmentTerminalAsr = false;
+        restoreState();
+        settle(null);
+        return;
+      }
+      emitTelemetry("submitted");
       for (let attempt = 0; attempt < MAX_FINAL_ATTEMPTS; attempt++) {
         if (attempt > 0) {
           if (!canSettle()) {
@@ -1365,6 +1391,19 @@ function createAsrEngine(settings, sessionId) {
           }
         }
         if (!res.ok) {
+          let terminalKey = null;
+          try {
+            terminalKey = terminalCustomAsrKey(await res.json());
+          } catch {
+          }
+          if (terminalKey) {
+            if (canSettle()) {
+              restoreState();
+              emitError(terminalKey);
+            }
+            settle(null);
+            return;
+          }
           if (attempt === MAX_FINAL_ATTEMPTS - 1) console.warn("[dsh-voice-mode] finalize 5xx (retries exhausted)");
           continue;
         }
@@ -2021,6 +2060,7 @@ function createAsrEngine(settings, sessionId) {
       if (!active || holdActive) return;
       holdActive = true;
       holdTrimmed = false;
+      segmentTerminalAsr = false;
       const previousEpoch = segmentEpoch++;
       if (segment.length > 0) void resetHostStream(previousEpoch);
       beginSegment();
@@ -2047,6 +2087,7 @@ function createAsrEngine(settings, sessionId) {
       segmentEpoch++;
       const myEpoch = segmentEpoch;
       discardGen++;
+      segmentTerminalAsr = false;
       forgetFinals();
       holdTrimmed = false;
       partialFailStreak = 0;
@@ -2375,6 +2416,8 @@ var ERROR_I18N_KEY = {
   preview_auth: "previewAuth",
   preview_unknown: "previewCheck",
   sense_degraded: "senseDegradedNotice",
+  asr_custom_unavailable: "asrCustomUnavailable",
+  asr_custom_segment_lost: "asrCustomSegmentLost",
   internal: "errInternal"
 };
 var isHostErrorCode = (v) => typeof v === "string" && Object.prototype.hasOwnProperty.call(ERROR_I18N_KEY, v);
@@ -2453,6 +2496,8 @@ var zh = {
   senseDegradedNotice: "\u5B9A\u7A3F\u6A21\u578B\u52A0\u8F7D\u5931\u8D25\uFF0C\u5DF2\u4E34\u65F6\u964D\u7EA7\u4E3A\u5907\u7528\u8BC6\u522B\uFF08\u51C6\u786E\u7387\u53EF\u80FD\u7565\u964D\uFF09",
   partialFail: "\u5B9E\u65F6\u5B57\u5E55\u6682\u65F6\u4E0D\u53EF\u7528\uFF08\u8BC6\u522B\u901A\u9053\u5F02\u5E38\uFF0C\u91CD\u8BD5\u4E2D\uFF09",
   detectFail: "\u6253\u65AD\u68C0\u6D4B\u6682\u65F6\u4E0D\u53EF\u7528\uFF08\u68C0\u6D4B\u901A\u9053\u5F02\u5E38\uFF0C\u91CD\u8BD5\u4E2D\uFF09",
+  asrCustomUnavailable: "\u672C\u5730\u81EA\u5B9A\u4E49\u8BED\u97F3\u6A21\u578B\u4E0D\u53EF\u7528\uFF0C\u8BF7\u68C0\u67E5\u6A21\u578B\u914D\u7F6E\u6216\u7A0D\u540E\u91CD\u8BD5",
+  asrCustomSegmentLost: "\u672C\u5730\u81EA\u5B9A\u4E49\u8BED\u97F3\u8BC6\u522B\u4E2D\u65AD\uFF0C\u672C\u6BB5\u672A\u53D1\u9001\uFF0C\u8BF7\u91CD\u65B0\u8BF4\u4E00\u6B21",
   sseReconnect: "\u72B6\u6001\u540C\u6B65\u65AD\u8FDE\uFF0C\u91CD\u8FDE\u4E2D\u2026",
   diagCopy: "\u590D\u5236\u8BCA\u65AD",
   diagCopied: "\u8BCA\u65AD\u4FE1\u606F\u5DF2\u590D\u5236",
@@ -2729,6 +2774,13 @@ var zh = {
   modelsTitle: "\u8BED\u97F3\u6A21\u578B",
   modelsDisabled: "\u5DF2\u5173\u95ED\uFF08\u8BBE\u7F6E\u4E2D\u5F00\u542F\uFF09",
   modelStreamingAsr: "\u6D41\u5F0F\u8BC6\u522B",
+  modelAsrSourceBuiltin: "\u5185\u7F6E\u6A21\u578B",
+  modelAsrSourceCustom: "\u672C\u5730\u81EA\u5B9A\u4E49\u6A21\u578B",
+  modelAsrActive: "\u5B9E\u9645\u6765\u6E90",
+  modelAsrCustomIdle: "\u5F85\u52A0\u8F7D",
+  modelAsrCustomLoading: "\u52A0\u8F7D\u4E2D\u2026",
+  modelAsrCustomFailed: "\u4E0D\u53EF\u7528\uFF0C\u8BF7\u68C0\u67E5\u6A21\u578B\u914D\u7F6E",
+  modelAsrNoSource: "\u65E0\u53EF\u7528\u6765\u6E90",
   modelVad: "\u7AEF\u70B9 VAD",
   modelSense: "\u5B9A\u7A3F\u91CD\u8BD1",
   modelsReady: "\u5C31\u7EEA",
@@ -2922,6 +2974,8 @@ var en = {
   senseDegradedNotice: "Final-pass model failed to load; temporarily using the backup recogniser (accuracy may drop slightly)",
   partialFail: "Live captions temporarily unavailable (recognition channel error, retrying)",
   detectFail: "Break-in detection temporarily unavailable (detect channel error, retrying)",
+  asrCustomUnavailable: "Custom local speech model is unavailable \u2014 check its configuration or try again",
+  asrCustomSegmentLost: "Custom local speech recognition was interrupted \u2014 this utterance was not sent; please speak again",
   sseReconnect: "State sync disconnected, reconnecting\u2026",
   diagCopy: "Copy diagnostics",
   diagCopied: "Diagnostics copied",
@@ -3191,6 +3245,13 @@ var en = {
   modelsTitle: "Voice models",
   modelsDisabled: "off (enable in settings)",
   modelStreamingAsr: "Streaming ASR",
+  modelAsrSourceBuiltin: "Built-in model",
+  modelAsrSourceCustom: "Custom local model",
+  modelAsrActive: "Active source",
+  modelAsrCustomIdle: "Idle",
+  modelAsrCustomLoading: "Loading\u2026",
+  modelAsrCustomFailed: "Unavailable \u2014 check the model configuration",
+  modelAsrNoSource: "No available source",
   modelVad: "Endpoint VAD",
   modelSense: "Finalize",
   modelsReady: "Ready",
@@ -6786,7 +6847,7 @@ function ModelStatusView() {
   };
   const mkRow = (label, info, key, progressFor) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 10, padding: "6px 0" }, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { width: 92, flexShrink: 0, fontSize: 12, color: t2.label }, children: label }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { flex: 1, minWidth: 0 }, children: info.disabledText ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12, color: t2.term }, children: info.disabledText }) : info.ready ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-state-success-primary)", fontWeight: 600 }, children: t("modelsReady") }) : progressFor && progressFor.file ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { fontSize: 12, color: t2.term }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { flex: 1, minWidth: 0 }, children: info.disabledText ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12, color: t2.term }, children: info.disabledText }) : info.ready ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-state-success-primary)", fontWeight: 600 }, children: t("modelsReady") }) : info.statusText ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12, color: info.statusError ? "var(--dsw-alias-state-error-primary)" : t2.term }, children: info.statusText }) : progressFor && progressFor.file ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { fontSize: 12, color: t2.term }, children: [
       t("modelsDownloading").replace("{file}", progressFor.file).replace("{percent}", String(progressFor.percent)),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { display: "block", height: 4, borderRadius: 99, background: t2.border, marginTop: 4, overflow: "hidden" }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { display: "block", height: "100%", width: `${progressFor.percent}%`, background: "var(--dsw-alias-brand-primary)", transition: "width .3s" } }) })
     ] }) : info.failLatchMs !== void 0 && info.failLatchMs > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-state-error-primary)" }, children: t("modelsFail").replace("{sec}", String(Math.ceil(info.failLatchMs / 1e3))) }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { fontSize: 12, color: t2.term }, children: [
@@ -6797,18 +6858,18 @@ function ModelStatusView() {
       "button",
       {
         type: "button",
-        disabled: retrying === key || info.ready || !!info.disabledText,
+        disabled: retrying === key || info.ready || !!info.disabledText || !!info.retryDisabled,
         onClick: () => retry(key),
         style: {
           font: "inherit",
           fontSize: 12,
-          cursor: info.ready ? "default" : "pointer",
-          color: info.ready ? t2.term : t2.label,
+          cursor: info.ready || info.retryDisabled ? "default" : "pointer",
+          color: info.ready || info.retryDisabled ? t2.term : t2.label,
           background: "var(--dsw-alias-bg-layer-2)",
           border: `1px solid ${t2.border}`,
           borderRadius: 8,
           padding: "3px 10px",
-          opacity: info.ready || info.disabledText ? 0.5 : 1,
+          opacity: info.ready || info.disabledText || info.retryDisabled ? 0.5 : 1,
           flexShrink: 0
         },
         title: t("modelsRetryHint"),
@@ -6837,12 +6898,33 @@ function ModelStatusView() {
             "%"
           ] })
         ] }),
-        mkRow(
-          t("modelStreamingAsr") + (st?.asr?.lang ? ` \xB7 ${t(st.asr.lang === "en" ? "streamingAsrEn" : "streamingAsrZh")}` : ""),
-          { ready: !!st?.asr?.ready, size: st?.asr?.files?.reduce((a, f) => a + f.size, 0) ?? 0, failLatchMs: st?.asr?.failLatchMs ?? 0 },
-          "asr",
-          anyDownloading ? st.progress : null
-        ),
+        (() => {
+          const custom = st?.asr?.custom;
+          const useCustom = custom?.target === "custom" || st?.asr?.source === "custom";
+          if (!useCustom) {
+            return mkRow(
+              t("modelStreamingAsr") + (st?.asr?.lang ? ` \xB7 ${t(st.asr.lang === "en" ? "streamingAsrEn" : "streamingAsrZh")}` : ""),
+              { ready: !!st?.asr?.ready, size: st?.asr?.files?.reduce((a, f) => a + f.size, 0) ?? 0, failLatchMs: st?.asr?.failLatchMs ?? 0 },
+              "asr",
+              anyDownloading ? st.progress : null
+            );
+          }
+          const activeLabel = custom?.active === "custom" ? t("modelAsrSourceCustom") : custom?.active === "builtin" ? t("modelAsrSourceBuiltin") : t("modelAsrNoSource");
+          const label = t("modelStreamingAsr") + " \xB7 " + t("modelAsrSourceCustom") + (custom?.active !== "custom" ? " (" + t("modelAsrActive") + ": " + activeLabel + ")" : "");
+          if (custom?.state === "ready") {
+            return mkRow(label, { ready: true, size: 0 }, "asr", null);
+          }
+          if (custom?.state === "loading") {
+            return mkRow(label, { ready: false, size: 0, statusText: t("modelAsrCustomLoading"), retryDisabled: true }, "asr", null);
+          }
+          if (custom?.state === "failed") {
+            return mkRow(label, { ready: false, size: 0, statusText: t("modelAsrCustomFailed"), statusError: true }, "asr", null);
+          }
+          if (custom?.state === "idle") {
+            return mkRow(label, { ready: false, size: 0, statusText: t("modelAsrCustomIdle"), retryDisabled: true }, "asr", null);
+          }
+          return mkRow(label, { ready: false, size: 0, statusText: t("modelAsrNoSource") }, "asr", null);
+        })(),
         mkRow(t("modelVad"), { ready: !!st?.vad?.ready, size: st?.vad?.size ?? 0, failLatchMs: st?.vad?.failLatchMs ?? 0 }, "vad", anyDownloading ? st.progress : null),
         mkRow(
           t("modelSense"),

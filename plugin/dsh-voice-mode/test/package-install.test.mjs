@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
 
 const root = join(import.meta.dirname, '..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
@@ -72,7 +73,7 @@ t('运行时依赖的已安装清单均不带 preinstall/install/postinstall（p
 })
 
 console.log('产物的模块请求')
-for (const file of ['lib/index.js', 'lib/msedge-tts.cjs', 'lib/sense-worker.mjs', 'lib/tts-vits-worker.cjs']) {
+for (const file of ['lib/index.js', 'lib/msedge-tts.cjs', 'lib/sense-worker.mjs', 'lib/asr-child.mjs', 'lib/tts-vits-worker.cjs']) {
   t(`${file}：只引用 Node 核心模块（node: 前缀）、相对路径或已声明的运行时依赖`, () => {
     assert.ok(existsSync(join(root, file)), `${file} 不存在（先 node build.mjs）`)
     const declared = new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.peerDependencies ?? {})])
@@ -97,13 +98,22 @@ t('host 产物不使用 createRequire(import.meta.url)（合成父路径会被 d
 
 console.log('随包文件与许可')
 t('package.json files 覆盖全部运行时产物与许可说明', () => {
-  for (const f of ['lib/index.js', 'lib/msedge-tts.cjs', 'lib/client.js', 'lib/sense-worker.mjs', 'lib/tts-vits-worker.cjs', 'THIRD_PARTY_NOTICES.md', 'locale/*.json', 'icon.svg']) {
+  for (const f of ['lib/index.js', 'lib/msedge-tts.cjs', 'lib/client.js', 'lib/sense-worker.mjs', 'lib/asr-child.mjs', 'lib/tts-vits-worker.cjs', 'THIRD_PARTY_NOTICES.md', 'locale/*.json', 'icon.svg']) {
     assert.ok(pkg.files.includes(f), `files 缺 ${f}`)
   }
   // lib 目录里每个会被加载的产物都在 files 里（忽略中间/隐藏文件）
   const shipped = readdirSync(join(root, 'lib')).filter((f) => !f.startsWith('.') && !f.endsWith('.map'))
   const missing = shipped.filter((f) => !pkg.files.includes(`lib/${f}`))
   assert.deepEqual(missing, [], 'lib 下有产物未列入 files：用户安装后会缺文件')
+})
+t('B2：lib/asr-child.mjs 存在且可被 Node 作为 ESM 正常加载（产品子进程入口）', () => {
+  assert.ok(existsSync(join(root, 'lib/asr-child.mjs')), 'lib/asr-child.mjs 不存在（先 node build.mjs）')
+  const r = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]).href)", join(root, 'lib/asr-child.mjs')],
+    { encoding: 'utf8', timeout: 30000 },
+  )
+  assert.equal(r.status, 0, `asr-child.mjs 加载失败：${r.stderr || r.stdout}`)
 })
 t('THIRD_PARTY_NOTICES.md 覆盖全部被内联的第三方包（有 metafile 时校验）', () => {
   const meta = join(root, 'lib/.msedge-tts.meta.json')

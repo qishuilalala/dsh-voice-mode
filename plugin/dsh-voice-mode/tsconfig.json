@@ -23,6 +23,9 @@
     "src/sherpa-onnx-node.d.ts",
     "src/index.ts",
     "src/asr-host.ts",
+    "src/asr-child.ts",
+    "src/asr-child-client.ts",
+    "src/asr-local-model.ts",
     "src/tts-queue.ts",
     "src/tts-vits-worker.ts",
     "src/segmenter.ts"

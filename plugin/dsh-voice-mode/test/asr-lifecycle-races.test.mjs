@@ -106,7 +106,7 @@ Object.defineProperty(globalThis, 'navigator', {
 globalThis.AudioWorkletNode = FakeAudioWorkletNode
 
 // ---------------------------------------------------------------- 假 host（partial 计数）
-const host = { partials: 0, resets: 0, streams: new Map(), requests: [] }
+const host = { partials: 0, finals: 0, resets: 0, streams: new Map(), requests: [], terminalCode: null }
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(String(url))
   const p = u.searchParams
@@ -116,6 +116,10 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify({ ok: true }), { status: 200 })
   }
   if (p.get('vadOnly') === '1') return new Response(JSON.stringify({ isSpeech: false }), { status: 200 })
+  if (host.terminalCode) {
+    if (p.get('final') === '1') host.finals++
+    return new Response(JSON.stringify({ code: host.terminalCode, error: 'terminal' }), { status: 503 })
+  }
   const epoch = Number(p.get('epoch'))
   const offset = Number(p.get('offset'))
   const samples = new Float32Array(init.body || new ArrayBuffer(0))
@@ -190,15 +194,50 @@ function resetSpies() {
   spies.nodes.length = 0
   addModuleQueue.length = 0
   host.partials = 0
+  host.finals = 0
   host.resets = 0
   host.streams.clear()
   host.requests.length = 0
+  host.terminalCode = null
   resumeGate = null
   closeGate = null
 }
 
 
 after(() => rmSync(tmp, { recursive: true, force: true }))
+
+test('B2：自定义终态 503 立即止损——不再上行 partial/定稿，无文本发射，stop 正常回收', async () => {
+  resetSpies()
+  host.terminalCode = 'asr_custom_segment_lost'
+  const eng = makeEngine()
+  const errors = []
+  const segments = []
+  eng.onError((k) => errors.push(k))
+  eng.onSegment((t) => segments.push(t))
+  const start = eng.start()
+  await settle()
+  addModuleQueue[0].resolve()
+  await start
+  const node = spies.nodes[0]
+  await speakVia(node)
+  await settle(10)
+  assert.deepEqual(errors, ['asrCustomSegmentLost'], `应报稳定错误键实际=${JSON.stringify(errors)}`)
+  const partialsAfter = host.partials
+  await speakVia(node)
+  await settle(10)
+  assert.equal(host.partials, partialsAfter, '终态后不得继续上行 partial')
+  // 静音到点：本段定稿应被跳过（无 final 请求、无文本发射）
+  for (let i = 0; i < 12; i++) {
+    NOW += 64
+    node.port.onmessage({ data: new Float32Array(FRAME) })
+    await tick()
+  }
+  await settle(20)
+  assert.equal(host.finals, 0, '终态段不得再发起定稿请求')
+  assert.equal(segments.length, 0, '终态段不得发射文本（不会自动发送）')
+  await eng.stop()
+  assert.equal(spies.streams[0].stops, 2, 'stop 仍应释放轨道')
+})
 
 test('stop 在 resume 窗口后释放全部轨道且不激活', async () => {
   resetSpies()
