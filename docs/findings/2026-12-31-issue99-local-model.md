@@ -1,0 +1,127 @@
+# Issue #99 本地模型：固定缓存离线说明、自定义流式 Zipformer2 与微软 Speech Pack 边界
+
+> 状态：**B2 未发布**。A 文档已提交（`3c4ffda`，后续 `0d2ae5f` 修正）；B1 已由 Codex ACCEPT 并提交 `5f63b93`；B2 产品接入代码与本记录位于当前工作区（未提交，版本仍为 `v0.7.69`）。本文只陈述当前实现与已验证事实，不构成发布验收。
+>
+> 日期：2026-12-31。基线：HEAD `90d8fc3`，B1 提交 `5f63b93`；A 的 Windows 离线实测与 B 的发布门槛见第 4 节。
+
+## 1. 诉求与范围
+
+| 线 | Issue #99 诉求 | 本次处理 | 状态 |
+| --- | --- | --- | --- |
+| **A** | 本地固定模型缓存与离线复用缺少说明，用户不知道如何复用已下载模型 | 插件中英 README 增补 `cacheDir` 默认路径、固定清单、锚点/校验/重下/降级、离线准备与清理边界；根 README 导航补入口 | 已提交；Windows 正式包离线实测仍待补 |
+| **B** | 希望指定另一套本地模型目录（自定义 encoder / decoder / joiner / tokens） | 宿主配置 `customStreamingAsr`（host-only），仅覆盖 `zh` 流式识别，限定为本地 sherpa-onnx 流式 Zipformer2 目录；独立子进程加载，失败不静默回退内置 `zh` | B1 已提交；B2 代码已实现，未发布 |
+| **C** | 询问能否使用 Windows 自带的微软 Speech Pack 模型 | 取得中文 Speech Pack 1.0.21.0 样本做只读加载与图结构检查；不能通过改目录复用，**不作兼容承诺**；报告的 1.0.23.0 未实测 | 仅答复与证据，不进入实现 |
+
+**本次范围外**：微软 Speech Pack 适配、任意 RNN-T / CTC / Paraformer / NeMo、自定义 SenseVoice、`en` 自定义模型、多模型槽位、目录选择器/路径 UI、运行期热切换、自定义目录下载/修复/清理/复制、共享可写/同步/网络盘、通用 RPC/多进程池/sidecar。
+
+## 2. 第一性原理与第三方样本证据
+
+### 2.1 固定缓存离线（A）
+
+- 模型来源固定为插件清单（仓库 + 文件 + SHA256），`cacheDir` 是宿主配置；离线复用即提前以 `<cacheDir>/<组织>/<仓库>/<文件>` 准备好文件。
+- 加载时逐文件校验固定 SHA256；缺件会尝试下载，摘要不符会尝试删除并重下；离线且无法补齐时按能力降级（SenseVoice 回退流式定稿、VAD 缺失影响端点/打断）。因此文档写“尝试”而非“一定删除重下”，离线前须备齐且摘要一致。
+
+### 2.2 微软 Speech Pack 样本（仅 1.0.21.0）
+
+样本：`/tmp/issue99-ms/model`，`AppxManifest.xml` 标明 `Identity Version="1.0.21.0"`；Issue 报告者机器为 `1.0.23.0`，本次未取得、未实测。
+
+与标准 sherpa-onnx 2.0.4 流式 Zipformer2 的差异（只读检查；`/tmp/issue99-inspect.py`、`/tmp/issue99-meta.py`）：
+
+- **metadata 为空**：encoder / decoder / joiner 三个 ONNX 的 `metadata_props` 均为 `{}`；标准 sherpa 模型含 `model_type=zipformer2`、`comment=streaming zipformer2` 等。
+- **直接加载失败**：用 sherpa-onnx 2.0.4 的 OnlineRecognizer 指向微软三图与 `tokens.list`，进入 NeMo 分支并报 `'vocab_size' does not exist in the metadata`，WASM 以 `exit(-1)` 终止宿主进程（`/tmp/issue99-c-load.log:1-10`；`/tmp/issue99-b-load.log:1` 记录静音解码返回空文本的对照）。
+- **IO/状态不同**：微软 encoder 输入为 `cache_frames`、`inp_cache_k/v`、`inp_cache_cnn`，输出 `hidden_state`、`oup_cache_*`、`oup_lid`、`oup_ci`；decoder 输入 `prev_label` + LSTM `h0/c0`，输出 `h1/c1`；joiner 输入 `enc_hidden`(512) / `dec_hidden`(1024)。标准 Zipformer2 使用另一套 `cached_key/val/conv` 状态与 decoder token 上下文。微软 decoder 还含 2 个 `com.microsoft` 域节点。
+- **词表语义不同**：`tokens.list` `wc -l` 为 14,437 但末行无换行，实际 14,438 项，末项 `<blank>`，与 joiner 输出 14,438 一致；该布局不能直接当作 sherpa `tokens.txt` 使用。
+- 结论：缺少的是状态管理与图契约，补 metadata、改文件名或换绑定都不能解决，需要独立运行时适配；本次不承诺支持。
+
+### 2.3 两套本地中文流式模型与子进程烟测
+
+- **模型 1**：内置中文缓存复制改名到 `/tmp/issue99-custom`（`enc.onnx` / `dec.onnx` / `join.onnx` / `vocab.txt`）。四文件 SHA256 与内置 `csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30` 完全相同，只算接线样本，不是独立来源。
+- **模型 2**：公开 HF `csukuangfj/sherpa-onnx-streaming-zipformer-multi-zh-hans-int8-2023-12-13` 下载到 `/tmp/issue99-model2b`；模型卡未标 license，仅作本地验收、不入仓。四文件 SHA256 见 `/tmp/issue99-model2b.sha256`：
+
+| 模型 2 文件 | SHA256 |
+| --- | --- |
+| `encoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx` | `96c4670136522ecf59da5fbbf9029b6c765d54a041f7a4ada914603b38f18002` |
+| `decoder-epoch-20-avg-1-chunk-16-left-128.onnx` | `93f0df50c2834fe225bbabd664d59fc2488b15736fbc6acaabddec3188dea9b4` |
+| `joiner-epoch-20-avg-1-chunk-16-left-128.int8.onnx` | `7fa442b8b35b1ab217dbceadb57a7da5388ee445c6c722eab576a57071e0dcea` |
+| `tokens.txt` | `6722bd1585f46f84456b29c3550a343a3cc375b971645773c02ed8e0b4e2405c` |
+
+B1 真实子进程 + VITS 合成短句结果（`/tmp/b1-child-lead5.log:23-30`，均为 Linux、WASM、sherpa-onnx 2.0.4；该路径直接驱动 ASR 子进程，不经过 SenseVoice）：
+
+- 模型 1：init（路径/ONNX 校验、加载、0.5s 静音探针）2708ms；段 A 首个非空 partial 131ms，24 条 partial，定稿「今天天气很好我们一起去公园散步吧」1066ms；reset 后同 streamId 与新开流均为「你好请问现在几点了」。
+- 模型 2：init 2387ms；段 A 首个非空 partial 70ms，24 条 partial，定稿 602ms；reset 后同 streamId 与新开流一致，382ms。
+- B2 全量复跑包含同样的两模型与 VITS 短句（`/tmp/b2-lead-full.log:242-251`），通过 26 项 `asr-child`。
+
+**`model_type=zipformer2` 不能区分流式/非流式导出**：它只说明图类型；因此子进程 init 除了要求 encoder metadata 含 `model_type=zipformer2`，还必须实际建流、喂 0.5s 静音、执行至少一次 `decode` 并 `getResult` 作为短解码探针；探针失败即拒绝。真实语音、尾词和段边界另行验证，不能用静音探针替代。
+
+**坏模型的宿主风险**：直接在主线程加载不兼容模型会让 sherpa WASM 以 `exit(-1)` 终止宿主（`/tmp/issue99-c-load.log:8-10`，最终退出码 255），主线程 `try/catch` 无法恢复。B1 因此把自定义模型移入独立 fork 子进程（最小环境变量、清空 `execArgv`、仅 JSON IPC），子进程退出后宿主同 PID 仍可响应；但硬内存上限与宿主强杀回收尚不在本批实现内（见第 4 节）。
+
+## 3. 实现摘要
+
+### 3.1 B1 隔离实验（提交 `5f63b93`，6 个文件）
+
+- `src/asr-local-model.ts`：路径/归属校验（本机绝对目录、四个互异单层基名、拒绝 `..`/UNC/设备/ADS/保留名/尾点尾空格/符号链接与重定向、常规文件、与 `cacheDir` 及受管仓库互含拒绝）、ONNX TensorProto 外部数据与嵌套深度扫描、encoder `model_type=zipformer2` 校验；稳定错误码 `local_model_*`，不带出路径。
+- `src/asr-child.ts`：ESM 子进程入口，四 op（`init` / `feed` / `reset` / `shutdown`）；init 校验、加载、0.5s 静音探针；feed 按 streamId 增量 `accept`、排空 `decode`、final 补尾并释放；失败流标记到 reset；错误只回稳定码。
+- `src/asr-child-client.ts`：父端 fork/IPC 客户端（请求 id 匹配、超时/退出/发送失败统一回收子进程、迟到消息忽略、错误仅稳定码）。
+- `test/asr-custom-model.test.mjs`（15 项）、`test/asr-child.test.mjs`（24 项，含两套真实模型与 VITS）、`scripts/test-files.txt` 登记。
+
+### 3.2 B2 产品接入（当前工作区，未提交）
+
+**改动文件**：
+
+- 源码：`src/index.ts`（`CustomStreamingAsrConfig`、Config schema、`parseCustomStreamingAsr`、apply 快照、warmup 分流、`/models/retry` 202）、`src/asr-host.ts`（自定义实例/状态/终态失败、warmup/retry、`modelStatus`）、`src/asr.ts`（客户端遇稳定终态码停止本段重试/自动发送）、`src/errors.ts`（新增两个 `HostErrorCode`）、`src/settings-form.tsx`（状态行与重试按钮）、`src/strings.ts`（中英文案）。
+- 构建/打包：`build.mjs`（新增 `src/asr-child.ts` → `lib/asr-child.mjs`，`sherpa-onnx` 与 `node:*` 外置；`lib/index.d.ts` 增 `CustomStreamingAsrConfig`）、`package.json`（`files` 加 `lib/asr-child.mjs`）、`tsconfig.json`、`scripts/test-files.txt`、`scripts/verify-install.sh`（检查 `lib/asr-child.mjs` 存在并可 import）、生成物 `lib/asr-child.mjs` / `lib/index.js` / `lib/index.d.ts` / `lib/client.js`。
+- 测试：新增 `test/asr-custom-host.test.mjs`；更新 `asr-host-rebuild`、`asr-lifecycle-races`、`asr-streaming-model`、`finalize-concurrency`、`host-security-behavior`、`package-install`。
+
+**配置行为**：
+
+- 宿主 `Config.customStreamingAsr?: { dir, encoder, decoder, joiner, tokens }`，全部为字符串，缺省（`undefined`）走内置；显式空值/缺项/非法值解析为 `invalid`，自定义 `zh` 明确失败。
+- 仅 `zh` 槽位：`streamingAsrModel=en` 时仍走内置 Kroko；不进入 `VoiceSettingsSchema` / 设置覆盖层 / 客户端引导载荷 / SSE / `/config` 路径字段。
+- `apply()` 时解析并固定快照；修改配置需重启宿主或重新加载插件；无运行期热切换。手动重试只重读同一配置。
+- 接口：`createAsrRuntime` 新增 `customStreamingAsr` 快照与仅供测试的 `customAsrChildOptions` 注入；`retryModel('asr')` 对自定义目标返回 `boolean | 'pending'`；`/models/retry` 对自定义目标启动即回 202，最终结果由状态轮询显示。
+
+**状态与错误码**：
+
+- `ModelStatus.asr` 增加 `source: 'builtin' | 'custom'` 与 `custom: { target, active, state, reason }`；`target`/`active` 只是固定标签（`builtin` / `custom` / `none`），不含路径；`state` 为 `off` / `idle` / `loading` / `ready` / `failed`；`reason` 为稳定码（如 `custom_config_invalid`、`custom_model_external_data`、`custom_model_unsupported`、`custom_child_timeout`），不携带路径。
+- HTTP `/asr`：加载中仍为 202；配置/模型不可用 503 `asr_custom_unavailable`；段子进程失败 503 `asr_custom_segment_lost`；段超时 504 `asr_custom_segment_lost`。响应只给固定错误消息。
+- 内置 `asr.ready` 保持“文件存在”语义不变；自定义就绪看子进程 init + 探针回执。
+- 冷启动失败、子进程死亡或段超时：该段写入失败终态，同 epoch 重试直接返回同一错误，不重建流/不补喂半段；下一新段才允许一次受控重建。并发 final 复用同一结果。
+- 有旧可用实例（如内置 `en` 或上一代自定义实例）时，旧段/在途定稿继续由旧实例服务到段结束或空闲；候选实例探针通过才接新段，失败保留旧实例并显示失败。
+- `/models/retry` 对自定义 `zh` 只读校验并启动子进程，不下载、不写盘；进行中合并返回 202；设置面板轮询状态，显示“待加载/加载中/不可用”并保留重试按钮（加载中禁用）。自定义目录不进入下载/修复/清理路径。
+
+**子进程协议与上限**：
+
+- 单个子进程（`lib/asr-child.mjs`，由宿主 bundle 定位）；JSON IPC + base64 Float32LE；四 op 为 `init` / `feed` / `reset` / `shutdown`；子进程环境按白名单构造，清空继承 `execArgv`，不传凭据。
+- 父端默认上限：请求 pending 最多 **2**（1 在途 + 1 等待）；排队原始 PCM 最多 **8 MiB**；单条编码后 IPC 消息最多 **12 MiB**；单次回执文本最多 **64 KiB**；单段累计样本最多 **60s @16 kHz**。
+- 超时默认：init 30s、final 20s、partial 4s、reset 1s、shutdown 1s。
+- 模型文件：单文件 ≤ 512 MiB、四文件合计 ≤ 768 MiB；ONNX 嵌套深度 ≤ 64、消息数上限 1,000,000；探针 0.5s 静音；自定义 `zh` 尾垫 0.5s（与内置 zh 一致）。
+- 片段：每段固定来源、实例与子进程代际；`reset` 指定段/整场；子进程死亡或协议错误回收整代，父端不把旧实例误用于新段。
+
+## 4. 验证证据与未验证项
+
+**已验证（Linux，均为实现/回归证据，不是发布验收）**：
+
+- B1：`/tmp/b1-custom-lead5.log:17` 通过 15 项（含微软样本只读拒绝）；`/tmp/b1-child-lead5.log:32` 通过 24 项（两套真实模型 + VITS）；`/tmp/b1-npm-test7.log` 全量 **130** 个测试文件通过；`/tmp/b1-verify-client.log` 42 项；B1 源码 strict `tsc` 与 `verify-client` 见 `/tmp/codex-issue99-b1-review6.log`（Codex 第六轮复审判 **ACCEPT**）。
+- B2：`/tmp/b2-npm-test-final.log` 与 `/tmp/b2-lead-full.log` 全量 **131** 个测试文件通过；其中 `asr-custom-host` 全部用例通过（覆盖无配置内置 zh/en、坏配置下 en 可用且 zh 不回退、自定义经 child、并发 final、SenseVoice 优先级、zh↔en 段边界、死亡/超时/解码错误终态与下一段恢复、warmup 不下内置模型、retry 合并与旧实例保留、dispose 撞 init、vadOnly、HTTP 202/503/504、modelStatus 无路径、reset 指定段）；`asr-child` 26 项、`asr-custom-model` 15 项、`asr-host-rebuild` 13 项、`asr-streaming-model` 12 项、`host-security-behavior` 64 项、`finalize-concurrency` 22 项、`package-install` 14 项。
+- 打包安装：`/tmp/b2-verify-install.log` 显示打包产物 `dsh-voice-mode-0.7.69.tgz` 在 pnpm 严格安装策略与 npm 全新安装下均通过，`sherpa-onnx` 2.0.4 实装，入口与 `lib/asr-child.mjs` 加载成功；`/tmp/b2-pack.log` 记录 tarball 25 个文件（含 `lib/asr-child.mjs`）。
+- 构建/类型：`/tmp/b2-build3.log` 生成 `lib/asr-child.mjs`；`/tmp/b2-typecheck3.log` host + client `tsc --noEmit` 通过；`/tmp/b2-lead-host.log` 记录自定义宿主场景断言通过。
+
+**未验证 / 发布门槛**：
+
+- Windows Desktop 官方 Electron 正式安装真机：子进程能否正常启动/停止、Unicode 与空格路径、junction/别名、正常退出与宿主强杀、断网识别与恢复；Electron `runAsNode` fuse 对 `fork` 的影响尚未在 Windows 实测。
+- Linux cgroup v2 / Windows Job Object 的子进程**硬内存上限**尚未实现与实测；当前只有超时、kill、队列与文本上限，不能替代“模型加载前即受限”的保证。
+- 宿主被强杀时卡在同步 WASM 的子进程回收尚未实测（现有 `disconnect` 自退仅在进程仍能处理事件时有效）。
+- 真实 Windows 路径/权限语义（ACL、junction、大小写折叠等）只按代码路径覆盖，未在 Windows 实机运行。
+- 微软 Speech Pack 1.0.23.0 未取得/未测。
+- A 的 v0.7.69 Windows 正式包离线实测（含中文/空格路径、断网冷启动、缺失与坏摘要）仍待补。
+- B2 尚未提交、未经 Codex 发布验收；未改版本号与 `CHANGELOG.md`。
+
+## 5. 范围外、延期与恢复点
+
+**延期 / 范围外**：C（Speech Pack）仅作解释不承诺；任意第三方 RNN-T/CTC/Paraformer/NeMo、SenseVoice 自定义、`en` 自定义、多模型槽位、目录选择器、热切换、共享/同步/网络盘、自定义目录的下载/修复/清理/复制、用户自填 SHA、全量 ONNX 算子/metadata/词表 ID 校验、磁盘快照与 fd 传递、硬内存隔离与强杀回收（发布前必须补）、Windows 真机验收。
+
+**恢复点（下一步）**：
+
+1. 提交白名单为 B2 源码/构建/测试与本批文档（不含版本号、CHANGELOG、发布声明），待 Codex 复核 `Config → apply → getRecognizer/feedRaw → 子进程 → HTTP/面板` 实际调用链。
+2. 在正式包上补 Linux 与 Windows 资源硬限、宿主强杀回收、Unicode/空格路径、两套模型真实语音/尾词与内置 `zh/en` 回归。
+3. A 的 v0.7.69 Windows 正式包离线复验（见 `docs/qa/` 相关门禁）；两项都通过后才讨论发布。
+4. 复跑命令：`cd plugin/dsh-voice-mode && node test/asr-custom-host.test.mjs && node test/asr-custom-model.test.mjs && node test/asr-child.test.mjs`，以及 `pnpm run build && pnpm run typecheck && pnpm test`、`bash scripts/verify-install.sh`、仓库根 `git diff --check`。

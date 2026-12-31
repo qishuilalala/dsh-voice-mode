@@ -224,6 +224,15 @@ dsh plugin --profile web add .
 
 ### 本地模型缓存与离线复用
 
+模型来源有两条路径，互不替代：
+
+- **固定清单（`cacheDir`）**：插件内置清单内的模型，按固定 SHA256 校验与下载，可提前放入缓存目录离线复用；见下节。
+- **自定义本地模型目录（`customStreamingAsr`，仅宿主配置）**：仅覆盖中文流式识别（`zh`）槽位，在宿主配置里指定一套本地 sherpa-onnx 流式 Zipformer2 模型目录；适用范围、信任边界与失败行为见「自定义本地流式模型目录」。
+
+固定清单与自定义目录是两条路径；后者的适用范围见下，不代表支持任意模型目录。自定义目录不会进入插件的下载、修复、摘要不符重下或清理流程，也不影响 `en`（始终使用内置 Kroko）。
+
+#### 固定清单与 `cacheDir`
+
 模型权重存放在 DSH 宿主进程的本地缓存目录，默认值按宿主进程账户与平台决定：
 
 | 平台 | 默认缓存目录 |
@@ -231,7 +240,7 @@ dsh plugin --profile web add .
 | Windows | `%LOCALAPPDATA%\dsh-voice-mode\models`（以 DSH 宿主进程账户为准；`LOCALAPPDATA` 未设时回退到 `%USERPROFILE%\AppData\Local\dsh-voice-mode\models`） |
 | macOS / Linux | `~/.cache/dsh-voice-mode/models` |
 
-**当前版本只支持插件固定清单内的模型**：不支持指定任意本地模型目录（自定义 encoder / decoder / joiner / tokens）；这里说的离线复用，是把清单内模型提前放到缓存目录。
+固定清单路径只使用下列清单内模型；这里说的离线复用，是把清单内模型提前放到缓存目录。
 
 `cacheDir` 是宿主配置项（不是设置面板字段），由 **DSH 宿主进程**读取。宿主跑在远端或容器里时，必须填写该宿主能访问的路径。可在 `voice-mode` 插件条目的 `config` 下覆盖（Windows 用单引号保留反斜杠，也可写正斜杠）：
 
@@ -281,6 +290,43 @@ dsh plugin --profile web add .
 - SenseVoice：`senseVoice` 开启时（默认开启）需要；关闭或缺失时由流式模型回退定稿。
 - 朗读：如需离线朗读，另备所选本地引擎的 VITS 或 Kokoro 文件（Kokoro 按 `kokoroModel` 精度准备对应目录）。
 - 云朗读（`edge` / `openai` / `mimo`）、宿主对话大模型，以及启用时的 LLM 纠错仍需各自联网与配置。
+
+#### 自定义本地流式模型目录（host-only，仅 `zh`）
+
+除固定清单外，宿主配置还可用 `customStreamingAsr` 指定一套本地 **sherpa-onnx 流式 Zipformer2** 模型目录，只覆盖中文流式识别（`zh`）槽位；`en` 始终使用内置 Kroko。该配置只在宿主配置中生效，不进入设置面板、`/config`、SSE 或客户端载荷。
+
+在 `voice-mode` 插件条目的 `config` 下配置（Windows 用单引号保留反斜杠，也可写正斜杠）：
+
+```yaml
+- id: voice-mode
+  name: dsh-voice-mode
+  config:
+    customStreamingAsr:
+      dir: 'D:\语音模型\zh-zipformer2'
+      encoder: 'encoder.int8.onnx'
+      decoder: 'decoder.onnx'
+      joiner: 'joiner.int8.onnx'
+      tokens: 'tokens.txt'
+```
+
+- `dir`：本机绝对目录（Windows 需显式盘符，如 `D:\语音模型\zh-zipformer2`；不接受相对路径、UNC/网络路径或设备路径）。
+- `encoder` / `decoder` / `joiner` / `tokens`：`dir` 内的**单层文件名**（不含路径分隔符），四者互不相同；四份文件须来自同一次导出、相互配套。
+- 模型须满足当前流式接口：16 kHz、80 维声学特征、sherpa-onnx 流式 Zipformer2 transducer（encoder / decoder / joiner 三图 + tokens）。
+- 仅 `zh` 槽位生效；`en` 始终为内置 Kroko，不支持多个自定义槽位。
+- 修改宿主配置后需**重启宿主或重新加载插件**才生效；不做运行期热切换，也没有目录选择器或设置 UI。
+
+**信任边界**：模型来源、许可与文件完整性由配置账户负责。`dir` 必须位于本账号受控、运行期不会被其他账户或其他进程改写的本地目录；**不支持共享可写目录、同步盘、网络盘/UNC 或跨账号目录**。目录及文件按只读使用：插件不下载、不修复、不清理、不复制，且不得与 `cacheDir` 或固定缓存仓库相等/互相包含。加载前会做路径与归属检查（绝对本地路径、单层文件名，拒绝符号链接/重定向、设备名、ADS 等）、拒绝 ONNX 外部数据张量、要求 encoder 的 `model_type=zipformer2`，并执行一次短静音解码探针；`model_type=zipformer2` 本身不能区分流式与非流式导出，探针失败同样视为不兼容。这些检查**不保证任意模型可用**。
+
+**失败与重试**：
+
+- 配置无效（显式空值、缺字段、非法路径/文件名）、缺件、模型不兼容、含外部数据或子进程失败时，自定义 `zh` **明确失败**，不会静默回退到内置 `zh`；`en` 仍可正常使用内置 Kroko。设置面板显示不可用与重试按钮，`/asr` 返回稳定错误码（配置/模型不可用为 503，段进程失败为 503、段超时为 504）。
+- 已有可用旧实例时，旧段与在途定稿继续由旧实例服务，直到段结束或空闲；候选实例只有在初始化与探针通过后才接入新段，失败时保留旧实例并显示失败状态。
+- 「重试」只重读同一配置并做本地只读校验、重启子进程，**不联网、不下载、不写盘**；并发重试会合并。
+- HTTP、SSE 与设置面板只返回固定标签与稳定错误码；错误日志同样只记录稳定码，不输出模型目录路径或子进程原始异常。
+
+**明确不支持**：微软 Speech Pack；任意 RNN-T / CTC / Paraformer / NeMo 模型；自定义 SenseVoice 模型；`en` 自定义模型；多模型槽位；目录选择器/路径 UI；运行期热切换；共享可写/同步/网络盘；对自定义目录的下载、修复、清理或复制；以及要求模型目录在运行期可被其他进程改写的部署方式。
+
+**当前验证状态**：该能力已在 Linux 上完成加载、真实中文模型与子进程集成验证，本地打包产物经 pnpm 与 npm 全新安装通过。Windows Desktop（官方 Electron 正式安装）真机、子进程硬内存上限（cgroup v2 / Windows Job Object）与宿主强杀后的子进程回收尚未实现或实测，仍需发布前验收，不能据此宣称已在 Windows 桌面端全面支持。
 
 ---
 

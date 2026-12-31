@@ -223,6 +223,15 @@ Rules starting or ending with ASCII letters/digits match whole words only (`sina
 
 ### Local model cache and offline reuse
 
+There are two separate model sources:
+
+- **Pinned list (`cacheDir`)**: models in the plugin's built-in list, verified and downloaded against pinned SHA256 digests, and reusable offline by pre-populating the cache; see the next subsection.
+- **Custom local model directory (`customStreamingAsr`, host config only)**: covers only the Chinese streaming (`zh`) slot. Specify a local sherpa-onnx streaming Zipformer2 model directory in host configuration; see "Custom local streaming model directory" for scope, trust boundary and failure behaviour.
+
+The pinned list and custom directories are two separate paths; the scope of the latter is described below and does not mean arbitrary model directories are supported. Custom directories never enter the plugin's download, repair, digest-mismatch re-download or cleanup paths, and do not affect `en` (always built-in Kroko).
+
+#### Pinned list and `cacheDir`
+
 Model weights live in the DSH host process's local cache directory. Defaults depend on the host process account and platform:
 
 | Platform | Default cache directory |
@@ -230,7 +239,7 @@ Model weights live in the DSH host process's local cache directory. Defaults dep
 | Windows | `%LOCALAPPDATA%\dsh-voice-mode\models` (the `LOCALAPPDATA` of the DSH host process account; falls back to `%USERPROFILE%\AppData\Local\dsh-voice-mode\models` when `LOCALAPPDATA` is unset) |
 | macOS / Linux | `~/.cache/dsh-voice-mode/models` |
 
-**This version only uses the plugin's pinned model list**: it does not accept an arbitrary local model directory (custom encoder / decoder / joiner / tokens). "Offline reuse" here means pre-populating the cache with models from that list.
+The pinned-list path uses only the models listed below. "Offline reuse" here means pre-populating the cache with models from that list.
 
 `cacheDir` is a host-config key (not a Settings-panel field) read by the **DSH host process**. If the host runs remotely or in a container, use a path on that host. Override it under `config` of the `voice-mode` plugin entry (single quotes keep Windows backslashes; forward slashes work too):
 
@@ -280,6 +289,43 @@ SHA256 of the four Chinese streaming files (for manual verification; for all oth
 - SenseVoice when `senseVoice` is enabled (default on); when disabled or unavailable, finalization falls back to the streaming model.
 - Read-aloud: to read aloud offline, also provide the VITS or Kokoro files for the selected local engine (Kokoro uses the directory for the current `kokoroModel` precision).
 - Cloud TTS (`edge` / `openai` / `mimo`), the host chat LLM, and `llmCorrect` when enabled still need their own network and configuration.
+
+#### Custom local streaming model directory (host-only, `zh` only)
+
+In addition to the pinned list, host configuration can use `customStreamingAsr` to point at a local **sherpa-onnx streaming Zipformer2** model directory for Chinese streaming recognition (`zh`) only; `en` always uses built-in Kroko. This setting takes effect only in host configuration and is not exposed in the Settings panel, `/config`, SSE or client payloads.
+
+Configure it under `config` of the `voice-mode` plugin entry (single quotes keep Windows backslashes; forward slashes also work):
+
+```yaml
+- id: voice-mode
+  name: dsh-voice-mode
+  config:
+    customStreamingAsr:
+      dir: 'D:\语音模型\zh-zipformer2'
+      encoder: 'encoder.int8.onnx'
+      decoder: 'decoder.onnx'
+      joiner: 'joiner.int8.onnx'
+      tokens: 'tokens.txt'
+```
+
+- `dir`: an absolute local directory (on Windows use an explicit drive letter, e.g. `D:\语音模型\zh-zipformer2`; relative paths, UNC/network paths and device paths are rejected).
+- `encoder` / `decoder` / `joiner` / `tokens`: **single-level file names** inside `dir` (no path separators), all distinct; the four files must come from the same export and match each other.
+- The model must match the current streaming interface: 16 kHz, 80-dim acoustic features, sherpa-onnx streaming Zipformer2 transducer (encoder / decoder / joiner graphs + tokens).
+- Applies to the `zh` slot only; `en` is always built-in Kroko, and multiple custom slots are not supported.
+- After changing host configuration, **restart the host or reload the plugin**; there is no runtime hot switching, directory picker or settings UI.
+
+**Trust boundary**: the configuring account is responsible for model source, licence and file integrity. `dir` must be a local directory controlled by this account and not writable by other accounts or processes at runtime; **shared writable directories, sync drives, network drives/UNC and cross-account directories are not supported**. The directory and its files are used read-only: the plugin does not download, repair, clean or copy them, and the directory must not equal or contain/be contained by `cacheDir` or the pinned cache repositories. Before loading, the plugin checks paths and ownership (absolute local path, single-level file names, rejecting symlinks/redirects, device names, ADS and so on), rejects ONNX external-data tensors, requires the encoder's `model_type=zipformer2`, and runs a short silent decode probe; `model_type=zipformer2` alone cannot distinguish streaming from non-streaming exports, and a failed probe is treated as incompatible. These checks **do not guarantee that an arbitrary model will work**.
+
+**Failure and retry**:
+
+- If configuration is invalid (explicit empty values, missing fields, illegal paths/file names), files are missing, the model is incompatible or contains external data, or the child process fails, custom `zh` **fails explicitly** and never silently falls back to built-in `zh`; `en` remains available with built-in Kroko. The Settings panel shows unavailable plus a retry button, and `/asr` returns stable error codes (503 for configuration/model unavailability, 503 for a segment child-process failure, 504 for a segment timeout).
+- When an older usable instance exists, existing segments and in-flight finalization keep being served by the old instance until the segment ends or goes idle; a candidate instance takes over new segments only after initialization and the probe succeed, and a failed candidate leaves the old instance in place while showing the failure.
+- **Retry** re-reads the same configuration and performs local read-only validation and child-process start only; it **never goes online, downloads or writes to disk**, and concurrent retries are merged.
+- HTTP, SSE and the Settings panel expose only fixed labels and stable error codes; error logs likewise record stable codes only, without model directory paths or raw child-process exceptions.
+
+**Explicitly unsupported**: Microsoft Speech Pack; arbitrary RNN-T / CTC / Paraformer / NeMo models; custom SenseVoice models; custom `en` models; multiple model slots; directory picker/path UI; runtime hot switching; shared/sync/network drives; download, repair, cleanup or copy of custom directories; and deployments where the model directory can be modified by other processes at runtime.
+
+**Current validation status**: this capability has been validated on Linux for loading, two real Chinese models and child-process integration, and the locally packed tarball passes fresh pnpm and npm installs. Windows Desktop (official Electron installation) on real hardware, a hard memory cap for the child process (cgroup v2 / Windows Job Object) and reaping a stuck child after the host is force-killed have not been implemented or measured; they remain pre-release acceptance items, so this does not claim full support on Windows Desktop.
 
 ---
 
