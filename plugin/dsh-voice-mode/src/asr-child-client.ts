@@ -9,6 +9,7 @@
  *  - 所有错误只带稳定 code，不把文件路径/原始异常写进 message。
  */
 import { fork, type ChildProcess } from 'node:child_process'
+import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import type { LocalModelDirConfig } from './asr-local-model.ts'
 
@@ -64,6 +65,8 @@ export interface AsrChildClientOptions {
   maxSegmentSamples?: number
   /** 诊断回调：只接收截断后的 stderr 行，不进入错误 message。 */
   onStderrLine?: (line: string) => void
+  /** B2：pending 请求数变化通知（用于宿主在队列释放后继续按流清理，不轮询/不设固定放弃时限）。 */
+  onPendingChange?: (pending: number) => void
 }
 
 export interface AsrChildInitConfig extends LocalModelDirConfig {
@@ -83,6 +86,8 @@ interface PendingRequest {
   resolve: (value: unknown) => void
   reject: (reason: unknown) => void
   timer: NodeJS.Timeout
+  /** 该请求的绝对超时时刻（单调时钟 performance.now；reset 超时会叠加排队在前的请求剩余时限）。 */
+  deadline: number
   op: Op
   rawBytes: number
   /** feed 所属 streamId（失败时用于标记该段并拒绝同流排队请求）。 */
@@ -157,6 +162,7 @@ export class AsrChildClient {
   private readonly maxMessageBytes: number
   private readonly maxSegmentSamples: number
   private readonly onStderrLine?: (line: string) => void
+  private readonly onPendingChange?: (pending: number) => void
 
   private child: ChildProcess | null = null
   private nextId = 1
@@ -215,6 +221,7 @@ export class AsrChildClient {
         ? Math.floor(maxSegment)
         : ASR_CHILD_MAX_SEGMENT_SAMPLES
     this.onStderrLine = options.onStderrLine
+    this.onPendingChange = options.onPendingChange
   }
 
   /** 当前子进程 PID；未启动或已退出时为 undefined。 */
@@ -367,12 +374,14 @@ export class AsrChildClient {
       other.onSettledError?.()
       other.reject(new AsrChildError('asr_child_stream_failed'))
     }
+    this.notifyPending()
   }
 
   private settlePending(id: number, p: PendingRequest): void {
     this.pending.delete(id)
     clearTimeout(p.timer)
     if (p.op === 'feed') this.queuedPcmBytes = Math.max(0, this.queuedPcmBytes - p.rawBytes)
+    this.notifyPending()
   }
 
   private rejectAll(error: Error): void {
@@ -383,6 +392,15 @@ export class AsrChildClient {
     }
     this.pending.clear()
     this.queuedPcmBytes = 0
+    this.notifyPending()
+  }
+
+  private notifyPending(): void {
+    try {
+      this.onPendingChange?.(this.pending.size)
+    } catch {
+      // 回调异常不得影响协议处理/终止流程
+    }
   }
 
   private failFatal(code: string): void {
@@ -480,15 +498,27 @@ export class AsrChildClient {
     }
     this.nextId++
     hooks.beforeQueue?.()
+    // reset 按流清理可能排在 init/final 之后（子进程串行处理消息）。默认 resetMs=1s 从入队计时
+    // 会误杀仍在正常 init/final 的子进程；这里把 reset 的超时起点顺延到前面请求的剩余时限之后。
+    // 排队余量/截止必须用单调时钟：父端墙钟前跳不得把剩余时限算短而误杀正常子进程。
+    let effectiveTimeout = timeoutMs
+    const queuedAt = performance.now()
+    if (op === 'reset') {
+      for (const pending of this.pending.values()) {
+        const remaining = pending.deadline - queuedAt
+        if (remaining > 0) effectiveTimeout = Math.max(effectiveTimeout, remaining + timeoutMs)
+      }
+    }
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (!this.pending.has(id)) return
         this.failFatal('asr_child_timeout')
-      }, timeoutMs)
+      }, effectiveTimeout)
       const p: PendingRequest = {
         resolve: (value: unknown) => resolve(value as T),
         reject,
         timer,
+        deadline: queuedAt + effectiveTimeout,
         op,
         rawBytes,
         streamId: hooks.streamId,
@@ -497,6 +527,7 @@ export class AsrChildClient {
       }
       this.pending.set(id, p)
       if (op === 'feed') this.queuedPcmBytes += rawBytes
+      this.notifyPending()
       try {
         // 返回 false 只表示 IPC 背压；不阻塞等待，由回执/超时推进。
         child.send(message, (err: Error | null) => {

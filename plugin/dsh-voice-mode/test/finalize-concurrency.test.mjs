@@ -106,6 +106,8 @@ let FINAL_403_MODE = null
 /** B2：自定义 zh 终态错误模拟（503/504 稳定码）；null = 正常。 */
 let TERMINAL_FINAL_CODE = null
 let TERMINAL_PARTIAL_CODE = null
+/** B2：延迟送达的旧 partial 503 JSON（headers 先到，body 在 A 定稿/B 开口后才放行）。 */
+let DELAYED_PARTIAL = null
 let firstFinalEpoch = null
 let once403Used = false
 const realSleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -169,6 +171,13 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify({ ok: true }), { status: 200 })
   }
   if (p.get('vadOnly') === '1') return new Response(JSON.stringify({ isSpeech: false }), { status: 200 })
+  if (!final && DELAYED_PARTIAL) {
+    const d = DELAYED_PARTIAL
+    DELAYED_PARTIAL = null
+    d.started?.()
+    // 响应头（ok/status）立即给到客户端；json() 延迟到测试放行后才返回终态码。
+    return { ok: false, status: 503, json: async () => { await d.gate.promise; return { code: 'asr_custom_unavailable', error: 'terminal' } } }
+  }
   const raw = init.body ? new Float32Array(init.body) : new Float32Array(0)
   if (final) {
     hostLog.finals++
@@ -249,15 +258,18 @@ function makeEngine(opts = {}) {
   FINAL_403_MODE = null
   TERMINAL_FINAL_CODE = null
   TERMINAL_PARTIAL_CODE = null
+  DELAYED_PARTIAL = null
   firstFinalEpoch = null
   once403Used = false
   const segments = []
+  const segmentMetas = []
   const errors = []
+  const errorMetas = []
   const engine = createAsrEngine(
     {
       silenceMs: 1500,
       basePath: '/voice-mode',
-      mode: 'toggle',
+      mode: opts.mode ?? 'toggle',
       bargeInMode: 'auto',
       wakeWord: '',
       isPlaying: () => false,
@@ -266,9 +278,15 @@ function makeEngine(opts = {}) {
     },
     'sess-finalizec',
   )
-  engine.onSegment((t) => segments.push(t))
-  engine.onError((e) => errors.push(e))
-  return { engine, segments, errors }
+  engine.onSegment((t, meta) => {
+    segments.push(t)
+    segmentMetas.push(meta)
+  })
+  engine.onError((e, meta) => {
+    errors.push(e)
+    errorMetas.push(meta)
+  })
+  return { engine, segments, segmentMetas, errors, errorMetas }
 }
 
 let passed = 0
@@ -686,6 +704,118 @@ try {
       assert.equal(h4.segments.length, 0, '不得发射文本（不会自动发送）')
     })
     await h4.engine.stop()
+  }
+
+  // ---- ⑧c B2：旧 partial 的 503 JSON 迟到（Blocker 3）----------------------
+  console.log('⑧c 旧 partial 的 503 JSON 迟到（A 定稿、B 开口后才到）：不得给 B 打终态标记')
+
+  await t('旧 A 的 503 JSON 迟到不得吞掉 B 的定稿（真实 asr.ts 时序）', async () => {
+    const h = makeEngine()
+    await h.engine.start()
+    const gate = Promise.withResolvers()
+    let startedResolve
+    const started = new Promise((r) => { startedResolve = r })
+    DELAYED_PARTIAL = { gate, started: startedResolve }
+    await say(AMP_A, 800)
+    await started
+    await settle(10)
+    // A 收尾定稿（此时 A 的 partial json 仍未放行）
+    await say(SIL_AMP, 2000)
+    await settle(20)
+    // B 开口（新段；A 的 json 仍未放行）
+    await say(AMP_B, 800)
+    // 放行旧 A 的 JSON 终态错误
+    gate.resolve()
+    await settle(30)
+    // B 收尾定稿：必须正常发出 final 并发射 B 文本
+    await say(SIL_AMP, 2000)
+    await settle(40)
+    assert.equal(h.errors.length, 0, `旧段终态错误不应误报到新段（actual=${JSON.stringify(h.errors)}）`)
+    assert.equal(h.segments.length, 2, `A/B 两段都应发射定稿（actual=${JSON.stringify(h.segments)}）`)
+    assert.ok(h.segments.some((t) => t.includes(CHAR_B) && !t.includes(CHAR_A)), 'B 的定稿必须发出')
+    await h.engine.stop()
+  })
+
+  // ---- ⑧d B2 复审：终态失败后仍在途的旧段：A 落稿但 noAutoSend；后续 C 不受影响 ----
+  console.log('⑧d 终态失败后旧段仍在途：A 成功文本可落稿但 meta.noAutoSend；后续 C 不受影响')
+
+  for (const [code, key] of [
+    ['asr_custom_unavailable', 'asrCustomUnavailable'],
+    ['asr_custom_segment_lost', 'asrCustomSegmentLost'],
+  ]) {
+    await t(`B 终态 ${code} → A 释放后 meta.noAutoSend，C 仍正常（不被旧段失败误伤）`, async () => {
+      const h = makeEngine()
+      const gate = Promise.withResolvers()
+      try {
+        await h.engine.start()
+        FINAL_DELAYS.push(gate.promise)
+        await say(AMP_A, 800)
+        await say(SIL_AMP, 2000)
+        await settle(10)
+        assert.equal(hostLog.finals, 1, 'A 定稿应已在途')
+        // B 段定稿收到自定义终态错误
+        TERMINAL_FINAL_CODE = code
+        await say(AMP_B, 800)
+        await say(SIL_AMP, 2000)
+        await settle(20)
+        assert.equal(h.segments.length, 0, 'A 未释放前不应发射')
+        assert.deepEqual(h.errors, [key], `应报稳定错误键，actual=${JSON.stringify(h.errors)}`)
+        const failedSeq = h.errorMetas[0]?.segmentSeq
+        assert.equal(typeof failedSeq, 'number', '终态错误应带段身份')
+        // 错误之后的新段 C 正常定稿（等待 A 序位后按序发射）
+        TERMINAL_FINAL_CODE = null
+        await say(AMP_A, 800)
+        await say(SIL_AMP, 2000)
+        await settle(20)
+        // A 回落成功文本
+        gate.resolve()
+        await settle(40)
+        assert.equal(h.segments.length, 2, `应发射 A 与 C 两条（actual=${JSON.stringify(h.segments)}）`)
+        assert.equal(h.segmentMetas[0]?.noAutoSend, true, 'A（旧段）应带 noAutoSend，允许落稿但不得自动发送')
+        assert.equal(h.segmentMetas[1]?.noAutoSend === true, false, 'C（后续新段）不得被误伤为 noAutoSend')
+      } finally {
+        gate.resolve()
+        await h.engine.stop()
+      }
+    })
+  }
+
+  // ---- ⑧e B2 复审：hold >30s 滚段失败后，新段取得独立身份，松手定稿不被禁发 ----
+  console.log('⑧e hold 滚段终态失败后：下一段使用独立段身份，松手成功定稿不带 noAutoSend')
+
+  for (const [code, key] of [
+    ['asr_custom_unavailable', 'asrCustomUnavailable'],
+    ['asr_custom_segment_lost', 'asrCustomSegmentLost'],
+  ]) {
+    await t(`hold >30s 滚段收到 ${code}：松手尾段成功落稿且可提交（不被旧失败阈值误伤）`, async () => {
+      const h = makeEngine({ mode: 'hold' })
+      try {
+        await h.engine.start()
+        h.engine.beginHeld()
+        TERMINAL_FINAL_CODE = code
+        // 超过 30s 触发滚段定稿（终态失败）；余下帧进入新的尾段
+        await say(AMP_A, 30500)
+        await settle(40)
+        assert.equal(h.segments.length, 0, '滚段终态失败不得发射')
+        assert.deepEqual(h.errors, [key], `滚段应报稳定终态错误，actual=${JSON.stringify(h.errors)}`)
+        const failedSeq = h.errorMetas[0]?.segmentSeq
+        assert.equal(typeof failedSeq, 'number')
+        // 失败之后继续按住（新段已获得独立身份），松手强制定稿
+        TERMINAL_FINAL_CODE = null
+        await say(AMP_A, 1000)
+        await settle(5)
+        h.engine.endHeld()
+        await settle(40)
+        assert.equal(h.segments.length, 1, `松手尾段应成功发射（actual=${JSON.stringify(h.segments)}）`)
+        assert.ok(h.segments[0].includes(CHAR_A), `尾段文本异常：${JSON.stringify(h.segments)}`)
+        assert.equal(h.segmentMetas[0]?.noAutoSend === true, false, '滚段后的新段不得沿用失败段身份被禁发')
+        assert.equal(hostLog.finalReqs.length, 1, '尾段只应有 1 次成功 final（滚段失败不落 finalReqs）')
+        assert.ok(hostLog.finalReqs[0].epoch >= 2, `尾段应使用新宿主 epoch，actual=${hostLog.finalReqs[0].epoch}`)
+      } finally {
+        TERMINAL_FINAL_CODE = null
+        await h.engine.stop()
+      }
+    })
   }
 
   // ---- ⑨ 源码锁：守卫本身不得被删/半改 ------------------------------------

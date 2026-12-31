@@ -148,6 +148,13 @@ export interface AsrConfig {
 export interface SegmentMeta {
   /** true = 强制发送触发；flushed = 切标签页/切会话被动收口触发（只落草稿或暂存，不自动发送）。 */
   force?: boolean; flushed?: boolean
+  /** 本段命中自定义 ASR 终态失败：文本可落稿，但客户端不得自动发送（不设置会话级守卫）。 */
+  noAutoSend?: boolean
+}
+
+export interface AsrErrorMeta {
+  /** 触发终态失败的段身份（segmentSeq）。 */
+  segmentSeq?: number
 }
 
 export interface AsrEngine {
@@ -193,7 +200,7 @@ export interface AsrEngine {
   /** 实时字幕（partial，仅预览）。 */
   readonly onPartial: (fn: (text: string) => void) => () => void
   readonly onState: (fn: (s: AsrState) => void) => () => void
-  readonly onError: (fn: (msg: string) => void) => () => void
+  readonly onError: (fn: (msg: string, meta?: AsrErrorMeta) => void) => () => void
   /** Issue #15 批 7：瞬态提示通道（连败计数达阈值的识别通道异常等可自愈场景）。
    *  与 onError（硬失败、持续显示）区分：notice 由客户端 5s 自动清除。 */
   readonly onNotice: (fn: (key: string) => void) => () => void
@@ -235,10 +242,13 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
   // 运行中的配置独立于调用方。回调仍在使用时求值，静音阈值只在新段开始时更新。
   const config = { ...settings, mode: settings.mode ?? 'toggle' }
   let segmentEnglish = false
+  /** B2：段单调身份（每次真正开新段递增）；终态失败按它作废旧段自动发送资格。 */
+  let segmentSeq = 0
   const beginSegment = (): void => {
     config.silenceMs = settings.silenceMs
     segmentEnglish = settings.streamingAsrModel?.() === 'en'
     segmentTerminalAsr = false
+    segmentSeq++
   }
   /** 归一化后的唤醒词（空 = 关）。 */
   const wakeWord = (config.wakeWord ?? '').trim().toLowerCase().replace(/[\s\u3000]+/g, '')
@@ -249,10 +259,10 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
   let runtimeBargeInMode: 'auto' | 'manual' | 'detect' = config.bargeInMode ?? 'auto'
   let state: AsrState = 'idle'
   const stateListeners = new Set<(s: AsrState) => void>()
-  const errorListeners = new Set<(msg: string) => void>()
-  const emitError = (msg: string): void => {
+  const errorListeners = new Set<(msg: string, meta?: AsrErrorMeta) => void>()
+  const emitError = (msg: string, meta?: AsrErrorMeta): void => {
     for (const fn of errorListeners) {
-      try { fn(msg) } catch { /* ignore */ }
+      try { fn(msg, meta) } catch { /* ignore */ }
     }
   }
   const transcriptListeners = new Set<(text: string, meta?: SegmentMeta) => void>()
@@ -348,12 +358,14 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
   let discardGen = 0
   /** 定稿序号（保序发射）：finalize 入口单调分配，结果按序号顺序 emit（草稿语序不乱）。 */
   let finalizeSeq = 0
+  /** B2：自定义 ASR 终态失败后，<= 该段身份的旧段即使成功落稿也不得自动发送（后续新段不受影响）。 */
+  let suppressAutoSendThroughSeq = 0
   /** 下一个待发定稿序号（保序游标）。 */
   let nextEmitSeq = 1
   /** 待发定稿缓冲：序号 → 待发文本（null = 该序号落定为「不发」，仅推进游标）。
    *  记录入队时的 discardGen 快照：flush 出队时复检，防慢 A(seq=1) 晚到 settle(null) 推进游标后
    *  把已作废的 B(seq=2) 发射给订阅方（退出/打断后幽灵草稿）。 */
-  type Final = { text: string; meta?: SegmentMeta; discardGen: number } | null
+  type Final = { text: string; meta?: SegmentMeta; discardGen: number; segmentSeq?: number } | null
   const pendingFinals = new Map<number, Final>()
   // 超时收口的序号不再占用新录音的发射游标。每个序号只在原请求落定时消费一次。
   const lateFinals = new Map<number, { generation: number; drain: () => void }>()
@@ -450,7 +462,9 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       pendingFinals.delete(nextEmitSeq)
       nextEmitSeq++
       if (item && item.discardGen === discardGen && (active || draining)) {
-        emit(transcriptListeners, item.text, draining ? { force: false, flushed: true } : item.meta)
+        const late = item.segmentSeq !== undefined && item.segmentSeq <= suppressAutoSendThroughSeq
+        const meta = late ? { ...item.meta, noAutoSend: true } : item.meta
+        emit(transcriptListeners, item.text, draining ? { force: false, flushed: true } : meta)
       }
     }
   }
@@ -644,9 +658,13 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
         } catch {
           // 非 JSON 错误体：按既有瞬时失败路径处理
         }
+        // 读 JSON 期间可能已弃段/进入下一句：旧响应的终态只能作用于原段，绝不给新段打标记。
+        if (epoch !== segmentEpoch || !active) return
         if (terminalKey) {
           segmentTerminalAsr = true
-          emitError(terminalKey)
+          const failedSeq = segmentSeq
+          suppressAutoSendThroughSeq = Math.max(suppressAutoSendThroughSeq, failedSeq)
+          emitError(terminalKey, { segmentSeq: failedSeq })
           return
         }
         // Minor-3（R2）：连败计数此前只覆盖首个 fetch 的网络 throw——202 重试超时
@@ -905,6 +923,8 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
     // I2 修复：清段前保留段引用（chunk 数组不可变，零额外内存）——
     // 403 恢复时 host 流已被 reset，需从 0 全量重发，否则定稿缺前半句。
     const recoverySegment = segment
+    // B2：本段身份（segment 开始分配）在入口快照，供终态失败后作废旧段自动发送资格。
+    const mySegmentSeq = segmentSeq
     // 对抗性审查 Fix：epoch 用「本段」世代快照（递增前）；本段是否作废按弃段令牌（discardGen）判定。
     const epochSnapshot = segmentEpoch
     segmentEpoch++
@@ -916,7 +936,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
     // 本次定稿的落定闸（幂等）：成功/跳过/意外异常都只落定一次——
     // 重复落定会二次发射，或让保序游标跳过已发文本。
     let settled = false
-    const settle = (item: { text: string; meta?: SegmentMeta } | null): void => {
+    const settle = (item: { text: string; meta?: SegmentMeta; segmentSeq?: number } | null): void => {
       if (settled) return
       settled = true
       settleFinal(mySeq, item ? { ...item, discardGen: discardSnapshot } : null)
@@ -940,6 +960,9 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
     // B1 修复：hold 段因 3MB 上限裁过头时，在定稿入口消费标记并给出 5s 瞬态提示（原错贴在 403 分支）。
     const wasHoldTrimmed = holdTrimmed
     holdTrimmed = false
+    // B2：本段是否已收到自定义 ASR 终态错误必须在入口快照（只影响本段；新段开口会重置全局标记）。
+    const terminalAsrAtEntry = segmentTerminalAsr
+    segmentTerminalAsr = false
     forcePending = false
     speechMs = 0 // P1-3：新段重新起算纯语音时长
     uploadedSamples = 0
@@ -964,8 +987,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       const MAX_FINAL_ATTEMPTS = 3
       const restoreState = (): void => setState(active ? (speechActive || holdActive ? 'speech' : (wakeEnabled ? 'wake' : 'listening')) : 'idle')
       // B2：本段已收到自定义 ASR 终态错误（模型不可用/段丢失）——不再上行定稿、不重试、不自动发送。
-      if (segmentTerminalAsr) {
-        segmentTerminalAsr = false
+      if (terminalAsrAtEntry) {
         restoreState()
         settle(null)
         return
@@ -1109,8 +1131,10 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
           }
           if (terminalKey) {
             if (canSettle()) {
+              // 终态失败：作废仍在途的旧段（<= 失败段身份）的自动发送资格；A 的成功文本仍可落稿。
+              suppressAutoSendThroughSeq = Math.max(suppressAutoSendThroughSeq, mySegmentSeq)
               restoreState()
-              emitError(terminalKey)
+              emitError(terminalKey, { segmentSeq: mySegmentSeq })
             }
             settle(null)
             return
@@ -1171,12 +1195,12 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
           // B1 补充：裁头提示只在真的产出文本时发——413/弃段/空文本时发提示会误导
           //（用户被告知「只识别最后一段」，却根本没收到文本）。
           if (wasHoldTrimmed) emit(noticeListeners, 'holdTrimmedNotice')
-          settle({ text: finalText, meta })
+          settle({ text: finalText, meta, segmentSeq: mySegmentSeq })
         } else {
           // 按住说话的松手也有序落定，末句为空时通知客户端收尾。取消、失败和被动收口没有提交意图。
           const wakeOnly = consumedWake && !wasSalvaged
           emitEmptyFinal(wakeOnly)
-          settle(meta.force && config.mode === 'hold' && !draining ? { text: '', meta } : null)
+          settle(meta.force && config.mode === 'hold' && !draining ? { text: '', meta, segmentSeq: mySegmentSeq } : null)
           if (consumedWake && active && !speechActive && !holdActive) {
             // D5：本段只说了唤醒词（剥完为空）→ **不关命令窗口**，保持聆听等用户补命令。
             // 「唤醒词…停顿（> silenceMs）…命令」是高频交互；若回待机态，后面的命令会被当
@@ -1357,6 +1381,9 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
     if (holdActive) {
       // hold：按压区间全部保留（绕过 VAD 门控与静音切句），仅段长上限兜底。
       if (!speechActive) {
+        // B2：hold >30s 滚段/取消后重新开口必须取得独立段身份（新宿主 epoch 同步递增），
+        // 否则尾段会沿用失败滚段的 segmentSeq 被终态失败阈值误禁发。
+        beginSegment()
         speechActive = true
         emitSpeechStart(false)
         if (state !== 'speech') setState('speech')

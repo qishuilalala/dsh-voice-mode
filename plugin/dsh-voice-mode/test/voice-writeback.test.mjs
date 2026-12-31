@@ -2586,3 +2586,62 @@ test('换实例完整非空首拍查询后，订阅仍绑定新 store 并能解�
   await x.r.advance(1300)
   assert.equal([...x.steered, ...x.submitted].some((s) => /typed.*fresh/.test(s)), true)
 })
+
+for (const code of ['asrCustomUnavailable', 'asrCustomSegmentLost']) {
+  test(`B2 hold：${code} 终态失败后，迟到空定稿 noAutoSend 不得提交暂存稿（草稿保留）`, async t => {
+    const x = await mount(t, {})
+    await x.configure({ mode: 'hold' })
+    x.mic.stateFn('speech')
+    x.mic.hasPendingFinals = () => true
+    await x.finish('第一句', { force: true })
+    assert.equal(x.input.draft, '第一句', '首段应落稿并暂存为 heldDraft')
+    assert.deepEqual(x.submitted, [], '第二段定稿在途时不得提交')
+    // 第三段 partial 终态失败（客户端 onError 应撤销暂存提交意图）
+    x.mic.errorFn(code)
+    await x.r.flush()
+    x.mic.holding = false
+    x.mic.hasPendingFinals = () => false
+    // 第二段空定稿随后到达，带 force + noAutoSend
+    await x.finish('', { force: true, noAutoSend: true })
+    await x.r.advance(1300)
+    assert.deepEqual(x.submitted, [], `${code}: 空定稿 noAutoSend 不得提交旧稿`)
+    assert.equal(x.input.draft, '第一句', `${code}: 草稿应保留`)
+  })
+}
+
+test('B2 hold：无终态失败时，正常松手空定稿仍提交暂存稿（保持既有行为）', async t => {
+  const x = await mount(t, {})
+  await x.configure({ mode: 'hold' })
+  x.mic.stateFn('speech')
+  x.mic.hasPendingFinals = () => true
+  await x.finish('正常松手稿', { force: true })
+  assert.deepEqual(x.submitted, [], '在途期间暂存')
+  x.mic.hasPendingFinals = () => false
+  await x.finish('', { force: true })
+  await x.r.advance(100)
+  assert.deepEqual(x.submitted, ['正常松手稿'], '正常松手收尾必须提交暂存稿')
+  assert.equal(x.input.draft, '', '提交后草稿清空')
+})
+
+test('B2：换图 + 第二段终态失败 + 第一段 noAutoSend 迟到落稿：先登记附件守卫，第三段不得把旧稿与新图提交', async t => {
+  const x = await mount(t, { attachmentIds: ['A'] })
+  x.mic.stateFn('speech')
+  x.mic.partialFn('旧图')
+  await x.r.render()
+  x.input.attachmentIds = ['B']
+  await x.r.render()
+  // 第二段终态失败
+  x.mic.errorFn('asrCustomSegmentLost')
+  await x.r.flush()
+  // 第一段带 noAutoSend 迟到落稿（此时已检测到附件 A→B）
+  await x.finish('旧图的问题', { noAutoSend: true })
+  assert.ok(x.input.draft.includes('旧图的问题'), '旧段文本应落稿')
+  assert.deepEqual(x.input.attachmentIds, ['B'])
+  // 第三段成功：必须被附件变更守卫拦住，不得把两段文字与新图 B 一起提交
+  x.mic.stateFn('speech')
+  await x.finish('第二段的问题')
+  await x.r.advance(1300)
+  assert.deepEqual(x.submitted, [], '后续新段不得把旧留稿与新附件一起提交')
+  assert.ok(x.input.draft.includes('旧图的问题') && x.input.draft.includes('第二段的问题'), '草稿应保留两段文字')
+  assert.deepEqual(x.input.attachmentIds, ['B'], '附件保持新图 B')
+})

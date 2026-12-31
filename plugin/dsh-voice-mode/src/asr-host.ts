@@ -164,6 +164,11 @@ export interface AsrRuntimeOptions {
   customStreamingAsr?: CustomStreamingAsrSnapshot
   /** B2 测试注入：透传给 AsrChildClient 的选项（子入口/超时/限额）；产品路径不传。 */
   customAsrChildOptions?: AsrChildClientOptions
+  /**
+   * B2：额外受管目录（apply 传入 cacheDir 下 TTS 仓库/目录），与自定义目录互含时拒绝，
+   * 防止 TTS 校验/修复/递归清理到达自定义模型目录。
+   */
+  extraManagedPaths?: string[]
 }
 
 /** 宿主 Config.customStreamingAsr 的五个字符串字段（host-only，不下发客户端）。 */
@@ -403,9 +408,8 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     }
     if (s.sourceKind === 'custom') {
       // 自定义流经子进程释放（final 成功时子进程已自行释放，streamId 会被清空）。
-      if (s.streamId && s.customInstance && !s.customInstance.dead && !customDisposed && !s.customInstance.disposing) {
-        void s.customInstance.client.reset(s.streamId).catch(() => undefined)
-      }
+      // 只用指定 streamId 清理本段拥有的流；队列满时由宿主串行重试，且不清别的会话。
+      scheduleCustomStreamReset(s.customInstance, s.streamId)
       s.streamId = null
       if (s.customInstance) {
         const inst = s.customInstance
@@ -481,6 +485,12 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     refs: number
     dead: boolean
     disposing: boolean
+    /** 待按流清理的 streamId（去重登记；队列释放后继续清理，不设固定放弃时限）。 */
+    pendingResets: Set<string>
+    /** 是否正在串行执行 pendingResets 清理。 */
+    resetDraining: boolean
+    /** 清理期间发生过队列变化：结束后补一次，避免漏唤醒。 */
+    resetWake: boolean
   }
   const customInstances = new Set<CustomInstance>()
   /** 当前已通过 init 探针且仍存活的子进程实例。 */
@@ -505,6 +515,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     join(cacheDir, EN_MODEL_REPO),
     join(cacheDir, VAD_REPO),
     join(cacheDir, SENSE_REPO),
+    ...(options.extraManagedPaths ?? []).filter((p): p is string => typeof p === 'string' && p.length > 0),
   ]
 
   const errorCodeOf = (e: unknown): string => {
@@ -596,6 +607,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     if (inst === customCurrent) return
     if (inst.refs > 0 || inst.disposing) return
     inst.disposing = true
+    inst.pendingResets.clear()
     customInstances.delete(inst)
     void inst.client.dispose().catch(() => undefined)
   }
@@ -612,6 +624,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   const markCustomInstanceDead = (inst: CustomInstance, reason: string): void => {
     if (inst.dead) return
     inst.dead = true
+    inst.pendingResets.clear()
     if (customCurrent === inst) {
       customCurrent = null
       if (!customDisposed) {
@@ -632,6 +645,63 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     return true
   }
 
+  /**
+   * 串行清理某实例登记的待清理流（只清指定 streamId，绝不无 streamId 清全部）。
+   * B1 客户端 pending 上限为 2：队列满时 reset 被本地拒绝（asr_child_busy）→ 保留登记项，
+   * 等 onPendingChange 回调（队列释放）后继续；不轮询、不设固定放弃时限。
+   * 子进程退出/替换/被 dispose 时清空登记（流随进程回收）。
+   */
+  const drainCustomStreamResets = (inst: CustomInstance): void => {
+    if (inst.resetDraining) return
+    if (customDisposed || inst.dead || inst.disposing) {
+      inst.pendingResets.clear()
+      return
+    }
+    if (inst.pendingResets.size === 0) return
+    inst.resetDraining = true
+    inst.resetWake = false
+    void (async () => {
+      try {
+        while (inst.pendingResets.size > 0 && !customDisposed && !inst.dead && !inst.disposing) {
+          const streamId = inst.pendingResets.values().next().value as string | undefined
+          if (streamId === undefined) break
+          try {
+            await inst.client.reset(streamId)
+            inst.pendingResets.delete(streamId)
+          } catch (e) {
+            const code = errorCodeOf(e)
+            if (code === 'asr_child_busy') {
+              // 队列满：保留登记，等 pending 变化回调再次唤醒；不设放弃时限。
+              return
+            }
+            if (CUSTOM_FATAL_CHILD_CODES.has(code) || inst.client.exited) {
+              // 子进程终止/替换：流随进程回收，剩余待清理项自然作废。
+              inst.pendingResets.clear()
+              return
+            }
+            // 其他应用错误（如 invalid_request）：按流无法清理，丢弃该项避免无限重试。
+            inst.pendingResets.delete(streamId)
+          }
+        }
+      } finally {
+        inst.resetDraining = false
+        if (inst.resetWake) {
+          inst.resetWake = false
+          if (inst.pendingResets.size > 0 && !customDisposed && !inst.dead && !inst.disposing) {
+            queueMicrotask(() => drainCustomStreamResets(inst))
+          }
+        }
+      }
+    })()
+  }
+
+  const scheduleCustomStreamReset = (inst: CustomInstance | null, streamId: string | null): void => {
+    if (!inst || !streamId || customDisposed) return
+    if (inst.dead || inst.disposing) return
+    inst.pendingResets.add(streamId)
+    drainCustomStreamResets(inst)
+  }
+
   /** 启动一个候选子进程：校验 + 加载 + 探针，全部成功才算 ready；失败保留旧实例。 */
   const startCustomCandidate = (): Promise<CustomInstance | null> => {
     if (customCandidate) return customCandidate
@@ -648,9 +718,29 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     customReason = null
     const run = (async (): Promise<CustomInstance | null> => {
       const gen = ++customGeneration
-      const client = createAsrChildClient(customChildOptions)
-      const inst: CustomInstance = { generation: gen, client, refs: 0, dead: false, disposing: false }
-      customInstances.add(inst)
+      let inst: CustomInstance | null = null
+      const client = createAsrChildClient({
+        ...customChildOptions,
+        onPendingChange: (pending) => {
+          customChildOptions.onPendingChange?.(pending)
+          if (inst) {
+            inst.resetWake = true
+            drainCustomStreamResets(inst)
+          }
+        },
+      })
+      inst = {
+        generation: gen,
+        client,
+        refs: 0,
+        dead: false,
+        disposing: false,
+        pendingResets: new Set<string>(),
+        resetDraining: false,
+        resetWake: false,
+      }
+      const created = inst
+      customInstances.add(created)
       try {
         await client.init({
           dir: config.dir,
@@ -664,31 +754,43 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
           padSec: STREAMING_MODELS.zh.finalizePadSec,
         })
         if (customDisposed) {
-          inst.dead = true
+          created.dead = true
+          created.pendingResets.clear()
           void client.dispose().catch(() => undefined)
           return null
         }
         if (client.exited) throw new AsrChildError('asr_child_exited')
         const old = customCurrent
-        customCurrent = inst
+        customCurrent = created
         customState = 'ready'
         customReason = null
         customAutoRetry = true
         customWaiters.clear()
-        if (old && old !== inst) maybeDisposeCustomInstance(old)
-        return inst
+        if (old && old !== created) maybeDisposeCustomInstance(old)
+        return created
       } catch (e) {
-        inst.dead = true
+        created.dead = true
+        created.pendingResets.clear()
         const info = classifyInitFailure(e)
+        // 候选失败：旧可用实例只继续服务其已有旧段，不再接新段（新段按当前目标选源）。
+        const demoted = customCurrent
+        if (demoted) customCurrent = null
         if (!customDisposed) {
           customState = 'failed'
           customReason = info.reason
           customAutoRetry = info.transient
         }
+        if (demoted) maybeDisposeCustomInstance(demoted)
         // 冷启动失败：等待中的段写入 unavailable 终态，同 epoch 不允许再次触发 init。
         for (const waiter of customWaiters.values()) {
           if (customDisposed) continue
           if ((resetGen.get(waiter.sessionId) ?? 0) !== waiter.gen) continue
+          // 段终态优先：已成功/已作废/在途 final 的段不得被候选失败覆盖。
+          if (finalized.get(waiter.sessionId)?.results.get(waiter.epoch) !== undefined) continue
+          if (finalizing.get(waiter.sessionId)?.has(waiter.epoch)) continue
+          // 同 epoch 已有活跃段（可能是切换后的内置 en 段）：旧候选失败不得覆盖其段终态。
+          if (segments.get(waiter.sessionId)?.has(waiter.epoch)) continue
+          if (finalizingSegments.get(waiter.sessionId)?.has(waiter.epoch)) continue
           cacheFinal(waiter.sessionId, waiter.epoch, {
             text: '',
             model: 'zh',
@@ -696,7 +798,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
           })
         }
         customWaiters.clear()
-        customInstances.delete(inst)
+        customInstances.delete(created)
         void client.dispose().catch(() => undefined)
         return null
       }
@@ -829,11 +931,14 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
    * 清空 finalizing 登记的窗口）；否则继续用旧模型，待旧段/定稿结束后的下一次调用再切
    * （I1：in-flight finalize 的旧 recognizer 引用不可被 free）。
    */
-  const getRecognizer = (): Promise<SherpaRecognizer | null> => {
+  const getRecognizer = (target: StreamingAsrModel): Promise<SherpaRecognizer | null> => {
     const run = recognizerChain.then(async (): Promise<SherpaRecognizer | null> => {
       // M-2：入口判序——dispose 之后不得再起 recognizer 初始化。
       if (recognizerDisposed) return null
-      const wanted = desiredStreamingModel()
+      // B2：目标必须由调用方在来源选择时一次捕获后传入（队列内不得重读语言设置）。
+      const wanted = target
+      // 自定义 zh 配置存在时绝不创建/下载内置中文 recognizer（新段只能走 child 或明确失败）。
+      if (wanted === 'zh' && customSnapshot.kind !== 'unconfigured') return null
       if (recognizer && recognizerModel === wanted) {
         recognizerRefs++
         return recognizer
@@ -907,8 +1012,11 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     | { kind: 'custom'; instance: CustomInstance; release: () => void }
 
   /**
-   * B2：统一来源选择（内置 zh/en 仍走原 getRecognizer 门槛；自定义 zh 走 B1 子进程）。
-   * 已有可用实例服务到段边界；候选探针通过才接新段；自定义失败时绝不启用内置 zh。
+   * B2：新段的来源选择（旧段由 feedRaw 的固定来源快路径继续服务，不经过这里）。
+   * - en 永远内置 Kroko（不因旧自定义段仍有引用而返回自定义）；
+   * - zh 且配置了自定义 → 只能 child 或明确失败，绝不复用旧内置 en / 内置 zh；
+   * - zh 未配置 → 既有内置 zh/en 切换门槛不变。
+   * 语言目标与内置 recognizer 初始化使用同一次捕获的 wanted（队列内不重读设置）。
    */
   const acquireRecognitionSource = async (
     finalRequest: boolean,
@@ -918,49 +1026,17 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     const wanted = desiredStreamingModel()
     const customTarget = wanted === 'zh' && customSnapshot.kind !== 'unconfigured'
     if (!customTarget) {
-      // 目标为内置（en 或未配置自定义时的 zh）。
-      if (wanted === 'en' && customCurrent) {
-        if (customInstanceAlive(customCurrent) && (customCurrent.refs > 0 || segments.size > 0)) {
-          const inst = customCurrent
-          retainCustomInstance(inst)
-          return { kind: 'custom', instance: inst, release: () => releaseCustomInstance(inst) }
-        }
-      }
-      const rec = await getRecognizer()
+      // 目标为内置（en 或未配置自定义时的 zh）；只使用这次捕获的 wanted。
+      const rec = await getRecognizer(wanted)
       if (!rec) {
         if (recognizerDisposed) return { kind: 'loading' }
-        // 自定义配置存在但目标 en：内置 en 失败仍按既有语义返回 loading/无识别器。
+        // 内置 en 加载失败按既有语义返回 loading/无识别器（不退回自定义）。
         return { kind: 'loading' }
       }
       currentSource = 'builtin'
       return { kind: 'builtin', rec, release: releaseRecognizer }
     }
-    // 目标为自定义 zh：旧内置实例只允许是 en（绝不新建/复用内置 zh）。
-    const oldBuiltin = recognizer && recognizerModel === 'en' ? recognizer : null
-    const customUsable = customCurrent ? customInstanceAlive(customCurrent) : false
-    if (customUsable && customCurrent) {
-      if (oldBuiltin && currentSource === 'builtin' && (recognizerRefs > 0 || segments.size > 0)) {
-        recognizerRefs++
-        return { kind: 'builtin', rec: oldBuiltin, release: releaseRecognizer }
-      }
-      currentSource = 'custom'
-      const inst = customCurrent
-      retainCustomInstance(inst)
-      return { kind: 'custom', instance: inst, release: () => releaseCustomInstance(inst) }
-    }
-    if (oldBuiltin) {
-      // 有旧可用实例（内置 en）：旧实例继续服务，同时后台启动候选探针（失败时显示失败）。
-      if (customSnapshot.kind === 'invalid') {
-        customState = 'failed'
-        customReason = 'custom_config_invalid'
-        customAutoRetry = false
-      } else if (!customCandidate && !customDisposed && !(customState === 'failed' && !customAutoRetry)) {
-        void startCustomCandidate()
-      }
-      recognizerRefs++
-      currentSource = 'builtin'
-      return { kind: 'builtin', rec: oldBuiltin, release: releaseRecognizer }
-    }
+    // 目标为自定义 zh：新段必须走 child 或明确失败；不得回退旧内置 en/zh。
     const acquired = await acquireCustomSource(finalRequest, waiter)
     if (acquired.kind === 'loading') return acquired
     if (acquired.kind === 'unavailable') return acquired
@@ -1185,19 +1261,67 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     const myGen = resetGen.get(sessionId) ?? 0
     const segmentSilence = silenceMs()
     const stale = (): boolean => recognizerDisposed || (resetGen.get(sessionId) ?? 0) !== myGen
-    // 段终态优先：自定义段失败后，同 epoch 的 partial/final 重试直接返回同一错误，
-    // 不允许重建流或重喂半段（下一新段才允许受控重建）。
-    const earlyCached = finalized.get(sessionId)?.results.get(epoch)
-    if (earlyCached?.failure) return { text: '', model: earlyCached.model, failure: earlyCached.failure }
-    // 已有自定义段：来源与子进程代际固定，直接保留该实例（不随新候选/语言切换变化）。
+    // 段终态优先于来源选择：已成功/已作废/失败缓存与在途 final 都在获取来源前返回，
+    // 避免子进程退出/候选失败/语言切换时覆盖已成功 final 或重建半段。
+    if (!recognizerDisposed) {
+      const earlyCached = finalized.get(sessionId)?.results.get(epoch)
+      if (earlyCached !== undefined) {
+        if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: '', dropped: true }
+        return earlyCached
+      }
+      const earlyInflight = finalizing.get(sessionId)?.get(epoch)
+      if (earlyInflight) {
+        if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: '', dropped: true }
+        return await earlyInflight
+      }
+    }
+    // 已有段：来源与子进程代际固定，直接沿用该段的来源（不随新候选/语言切换变化）。
+    const sourceForSegment = (seg: Segment): RecognitionAcquire | null => {
+      if (seg.sourceKind === 'custom' && seg.customInstance) {
+        const inst = seg.customInstance
+        retainCustomInstance(inst)
+        return { kind: 'custom', instance: inst, release: () => releaseCustomInstance(inst) }
+      }
+      if (seg.sourceKind === 'builtin' && seg.rec) {
+        recognizerRefs++
+        const rec = seg.rec
+        return { kind: 'builtin', rec, release: releaseRecognizer }
+      }
+      return null
+    }
     const peekSeg = segments.get(sessionId)?.get(epoch)
-    let acquired: RecognitionAcquire
-    if (peekSeg && peekSeg.sourceKind === 'custom' && peekSeg.customInstance) {
-      const inst = peekSeg.customInstance
-      retainCustomInstance(inst)
-      acquired = { kind: 'custom', instance: inst, release: () => releaseCustomInstance(inst) }
-    } else {
-      acquired = await acquireRecognitionSource(final, { sessionId, epoch, gen: myGen })
+    let acquired: RecognitionAcquire | null = peekSeg ? sourceForSegment(peekSeg) : null
+    if (!acquired) acquired = await acquireRecognitionSource(final, { sessionId, epoch, gen: myGen })
+    const releaseAcquired = (): void => {
+      if (acquired && (acquired.kind === 'builtin' || acquired.kind === 'custom')) acquired.release()
+    }
+    // 来源等待结束后先核对代际：整场 reset/重入后旧请求只能明确取消，不得返回新代会话的结果。
+    if (recognizerDisposed || (resetGen.get(sessionId) ?? 0) !== myGen) {
+      releaseAcquired()
+      return { text: '', dropped: true }
+    }
+    // 等待期间该 epoch 可能已成功/失败/作废或进入在途 final：优先返回已有终态，避免先 202/串取新结果。
+    {
+      const cachedNow = finalized.get(sessionId)?.results.get(epoch)
+      if (cachedNow !== undefined) {
+        releaseAcquired()
+        return cachedNow
+      }
+      const inflightNow = finalizing.get(sessionId)?.get(epoch)
+      if (inflightNow) {
+        releaseAcquired()
+        return await inflightNow
+      }
+    }
+    // 来源等待期间同 epoch 可能已被其他来源请求建立为活跃段（如切 en 后同 epoch 已有正常段）：
+    // 按当前段归属继续，不得返回 loading/503 或让旧候选失败覆盖该段。
+    if (acquired.kind === 'loading' || acquired.kind === 'unavailable') {
+      const segNow = segments.get(sessionId)?.get(epoch)
+      const segSource = segNow ? sourceForSegment(segNow) : null
+      if (segSource) {
+        releaseAcquired()
+        acquired = segSource
+      }
     }
     if (acquired.kind === 'loading') return { text: '', loading: true }
     if (acquired.kind === 'unavailable') {
@@ -1207,7 +1331,14 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         failure: { errorCode: 'asr_custom_unavailable', status: 503 },
       }
       // 终态失败按段缓存：同 epoch 重试不再触发 init/重建（下一新段才允许受控重建）。
-      if (!stale() && !recognizerDisposed) cacheFinal(sessionId, epoch, failureResult)
+      // 若该 epoch 已有成功/作废/在途 final/活跃段，则绝不覆盖。
+      if (!stale() && !recognizerDisposed &&
+          finalized.get(sessionId)?.results.get(epoch) === undefined &&
+          !finalizing.get(sessionId)?.has(epoch) &&
+          !segments.get(sessionId)?.has(epoch) &&
+          !finalizingSegments.get(sessionId)?.has(epoch)) {
+        cacheFinal(sessionId, epoch, failureResult)
+      }
       return failureResult
     }
     let releaseSource: (() => void) | null = acquired.release
@@ -1478,16 +1609,22 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
                   const input = customFinalSamples ?? new Float32Array(0)
                   settled = await customInst.client.feed(seg.streamId, input, { final: true })
                   seg.lastText = settled
+                  // 成功：子进程已释放该流，无需再按流 reset。
+                  seg.streamId = null
                 }
               } catch (e) {
                 if (!stale() && !seg.freed && !seg.epochCancelled) {
                   const info = classifyFeedFailure(e)
-                  if (info.fatal) markCustomInstanceDead(customInst, info.reason)
+                  if (info.fatal) {
+                    // 致命：子进程将退出/已回收，流随进程释放。
+                    markCustomInstanceDead(customInst, info.reason)
+                    seg.streamId = null
+                  }
+                  // 非致命（含 final 被 B1 队列入队前拒绝）：保留 streamId，由 freeSegment 按流 reset，
+                  // 清理子进程/父端遗留的半流状态。
                   failure = info.failure
                 }
               } finally {
-                // 子进程 final 已释放流（或超时由客户端回收该代进程），无需再 reset。
-                seg.streamId = null
                 freeSegment(seg)
               }
             } else if (builtinRec) {
@@ -1633,17 +1770,12 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   const effectiveSourceLabel = (): AsrSourceLabel => {
     const targetCustom = customTargetActive()
     if (targetCustom) {
-      const customUsable = customCurrent ? customInstanceAlive(customCurrent) : false
-      const oldBuiltin = recognizer && recognizerModel === 'en' ? recognizer : null
-      if (customUsable && customCurrent) {
-        if (oldBuiltin && currentSource === 'builtin' && (recognizerRefs > 0 || segments.size > 0)) return 'builtin'
-        return 'custom'
-      }
-      if (oldBuiltin) return 'builtin'
-      return 'none'
+      // 新 zh 段只能用当前已通过探针的自定义实例；失败/加载中没有可用来源（不回退旧内置）。
+      return customCurrent && customInstanceAlive(customCurrent) ? 'custom' : 'none'
     }
-    if (currentSource === 'custom' && customCurrent && customInstanceAlive(customCurrent) &&
-        (customCurrent.refs > 0 || segments.size > 0)) {
+    // 目标为内置（en 或未配置 zh）：旧自定义段仍存活时如实显示其来源，待其结束即内置。
+    if (currentSource === 'custom' && !recognizer &&
+        [...customInstances].some((inst) => customInstanceAlive(inst) && inst.refs > 0)) {
       return 'custom'
     }
     return 'builtin'
@@ -1678,9 +1810,8 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         if (inflight) {
           inflight.epochCancelled = true
           // 自定义在途定稿：清理指定流（子进程串行处理，final 回执后再释放）。
-          if (inflight.sourceKind === 'custom' && inflight.streamId && inflight.customInstance && !customDisposed &&
-              !inflight.customInstance.dead && !inflight.customInstance.disposing) {
-            void inflight.customInstance.client.reset(inflight.streamId).catch(() => undefined)
+          if (inflight.sourceKind === 'custom') {
+            scheduleCustomStreamReset(inflight.customInstance, inflight.streamId)
           }
         }
         sessSegs?.delete(epoch)
@@ -1695,12 +1826,9 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         }
         segments.delete(sessionId)
       }
-      // 自定义子进程：整场 reset 释放全部在途流（含在途 final 的流；子进程串行处理）。
-      for (const inst of customInstances) {
-        if (!customDisposed && customInstanceAlive(inst)) {
-          void inst.client.reset().catch(() => undefined)
-        }
-      }
+      // 自定义子进程：整场 reset 只清理本会话各段拥有的流（上面的 freeSegment 已按 streamId
+      // 清理）；空会话不向 child 发任何清场，绝不调用无 streamId 的 reset（会清掉别的会话音频，
+      // 且短超时排队在 init/final 后会误杀子进程）。
       finalized.delete(sessionId) // 会话重置：清定稿缓存（重入后 epoch 从 0 重新起算）
       resetGen.set(sessionId, (resetGen.get(sessionId) ?? 0) + 1) // 递增代际：作废在途定稿的缓存写回
       finalizing.delete(sessionId) // 清在途定稿登记（其 .then 靠代际守卫放弃缓存写回）
@@ -1737,6 +1865,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       for (const inst of customToDispose) {
         inst.dead = true
         inst.disposing = true
+        inst.pendingResets.clear()
         void inst.client.dispose().catch(() => undefined)
       }
       if (customSnapshot.kind !== 'unconfigured') {
@@ -1778,13 +1907,14 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     },
     warmup: () => {
       // B2：自定义 zh 目标只读/启动 child（不触发内置 zh/en/VAD/SenseVoice 下载循环）。
-      if (customTargetActive()) {
+      const wanted = desiredStreamingModel()
+      if (wanted === 'zh' && customSnapshot.kind !== 'unconfigured') {
         warmupCustomTarget()
         return
       }
       // 非阻塞预热：host 启动即后台加载，把 ~5s 模型加载前移。
       // 逐项 fire-and-forget，任一项失败不影响其它；下载失败会走既有 60s 退避。
-      void getRecognizer()
+      void getRecognizer(wanted)
         .then((rec) => {
           if (rec) releaseRecognizer()
         })
@@ -1829,7 +1959,10 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       }
       const targetCustom = lang === 'zh' && customSnapshot.kind !== 'unconfigured'
       const active = effectiveSourceLabel()
-      const customStateView: AsrCustomState = customSnapshot.kind === 'unconfigured' ? 'off' : customState
+      // 配置快照非法（显式空值/缺项/非对象）是确定失败：未触发加载也如实报告 failed。
+      const customStateView: AsrCustomState =
+        customSnapshot.kind === 'unconfigured' ? 'off' : customSnapshot.kind === 'invalid' ? 'failed' : customState
+      const customReasonView = customSnapshot.kind === 'invalid' ? 'custom_config_invalid' : customReason
       const spec = STREAMING_MODELS[lang]
       const specDir = modelDir(spec)
       const asrFiles: ModelFileStatus[] = spec.files.map((n) => ({
@@ -1886,7 +2019,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
             target: targetCustom ? 'custom' : 'builtin',
             active,
             state: customStateView,
-            reason: customReason,
+            reason: customReasonView,
           },
         },
         vad: {

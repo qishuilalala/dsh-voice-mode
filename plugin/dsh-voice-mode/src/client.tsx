@@ -5095,6 +5095,16 @@ export function MicButton({
       })
       engine.onError((key) => {
         if (engineRef.current !== engine) return
+        // B2：自定义 ASR 终态失败（模型不可用/段丢失）——撤销上一句被新开口暂停的自动发送候选，
+        // 并作废在途纠错周期/候选身份：即使旧 /correct 之后返回，也不得重建候选/触发发送。
+        if (key === 'asrCustomUnavailable' || key === 'asrCustomSegmentLost') {
+          cancelAutoSend()
+          correctCycleRef.current++
+          inflightCandidateRef.current = undefined
+          // 终态失败撤销暂存的提交意图（hold 跨句暂存稿/恢复候选）；文本保留在草稿中。
+          heldDraft = null
+          heldDraftIdentity = undefined
+        }
         bus.setUi({ error: t(key as 'recognitionFail') })
       })
       engine.onNotice((key) => {
@@ -5248,6 +5258,11 @@ export function MicButton({
         const guardAtEntry = autoSendBlockedFor(sid)
         bus.setUi({ partial: '' }) // 定稿即清实时字幕（防旧 partial 遮蔽思考/朗读状态条）
         if (!trimmed) {
+          // B2：终态失败后的晚到空定稿（noAutoSend）也不得借力透传提交暂存稿。
+          if (meta?.noAutoSend) {
+            heldDraft = null
+            heldDraftIdentity = undefined
+          }
           // onState 的空段清理在下一拍。先撤下本段实际写入的临时稿，绝不剥掉用户的同名尾字。
           if (written && meta?.force) {
             // 撤尾必须证明仍是同一输入实例、同一 revision 的原位临时尾；
@@ -5270,7 +5285,7 @@ export function MicButton({
             if (bootNow().mode === 'once' || holdReleaseExitRef.current) pendingSuppressedExitRef.current = true
           }
           // 连续按住时前句已写入，末句识别为空。仅恢复这一次明确的松手意图。
-          if (meta?.force && heldDraft && !engine.holding && !engine.hasPendingFinals?.()) {
+          if (!meta?.noAutoSend && meta?.force && heldDraft && !engine.holding && !engine.hasPendingFinals?.()) {
             const saved = heldDraft
             const savedIdentity = heldDraftIdentity
             heldDraft = null
@@ -5369,6 +5384,13 @@ export function MicButton({
           // 禁止自动提交覆盖整份待发草稿；单次/按住松手要等全部在途段排空再退出。
           if (holdReleaseExitRef.current || bootNow().mode === 'once') pendingSuppressedExitRef.current = true
           maybeExitSuppressed()
+          return
+        }
+        // B2：自定义 ASR 终态失败后仍在途的旧段：成功文本正常落稿，但不得自动发送。
+        // 上面的附件/陈旧/既有草稿守卫已先执行；无守卫时才跳过自动发送，且不设置会话级守卫。
+        if (meta?.noAutoSend) {
+          cancelAutoSend()
+          cancelPendingSubmit()
           return
         }
         // 新定稿即将进入自动提交/强制提交/hold 暂存：从候选产生时让 VoiceBus 追踪

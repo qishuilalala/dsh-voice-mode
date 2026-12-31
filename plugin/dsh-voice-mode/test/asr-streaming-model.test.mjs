@@ -360,16 +360,20 @@ await t('B2：坏自定义配置下 en 仍走内置 Kroko（不启动 child、�
   assert.equal(globalThis.__recs.length, 1)
   assert.ok(globalThis.__recs[0].config.modelConfig.transducer.encoder.endsWith(`${EN_MODEL_REPO}/encoder.onnx`))
   assert.equal(rt.modelStatus().asr.source, 'builtin')
-  // 切 zh 且无内置 zh 可建：有旧 en 实例时继续旧实例并显示失败；绝不新建内置 zh
+  // 切 zh：新段按当前目标选源 → 自定义失效必须明确失败，不得复用旧 en 成功；旧 en 段仍可完成
   lang = 'zh'
   const pz = await feed(rt, 's', false, 1)
-  assert.equal(pz.model, 'en', '有旧实例时继续旧实例')
+  assert.equal(pz.failure?.errorCode, 'asr_custom_unavailable')
+  assert.equal(pz.failure?.status, 503)
   assert.equal(globalThis.__recs.length, 1, '不得创建内置 zh recognizer')
   const st = rt.modelStatus().asr
   assert.equal(st.source, 'custom')
   assert.equal(st.custom.state, 'failed')
   assert.equal(st.custom.reason, 'custom_config_invalid')
-  assert.equal(st.custom.active, 'builtin')
+  assert.equal(st.custom.active, 'none')
+  // 已在途的旧 en 段按固定来源完成（不被新目标失败吞掉）
+  const oldFin = await feed(rt, 's', true, 0, new Float32Array(0))
+  assert.equal(oldFin.model, 'en')
   rt.dispose()
 })
 

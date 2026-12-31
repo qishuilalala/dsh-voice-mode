@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "90d8fc3";
+globalThis.__DSHVM_BUILD_TAG__ = "5ee5356";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -1322,6 +1322,7 @@ if (parentPort) {
 
 // src/asr-child-client.ts
 import { fork } from "node:child_process";
+import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 var ASR_CHILD_DEFAULT_TIMEOUTS = {
   initMs: 3e4,
@@ -1388,6 +1389,7 @@ var AsrChildClient = class {
   maxMessageBytes;
   maxSegmentSamples;
   onStderrLine;
+  onPendingChange;
   child = null;
   nextId = 1;
   pending = /* @__PURE__ */ new Map();
@@ -1429,6 +1431,7 @@ var AsrChildClient = class {
     const maxSegment = options.maxSegmentSamples;
     this.maxSegmentSamples = typeof maxSegment === "number" && Number.isFinite(maxSegment) && maxSegment >= 1 ? Math.floor(maxSegment) : ASR_CHILD_MAX_SEGMENT_SAMPLES;
     this.onStderrLine = options.onStderrLine;
+    this.onPendingChange = options.onPendingChange;
   }
   /** 当前子进程 PID；未启动或已退出时为 undefined。 */
   get childPid() {
@@ -1564,11 +1567,13 @@ var AsrChildClient = class {
       other.onSettledError?.();
       other.reject(new AsrChildError("asr_child_stream_failed"));
     }
+    this.notifyPending();
   }
   settlePending(id, p2) {
     this.pending.delete(id);
     clearTimeout(p2.timer);
     if (p2.op === "feed") this.queuedPcmBytes = Math.max(0, this.queuedPcmBytes - p2.rawBytes);
+    this.notifyPending();
   }
   rejectAll(error) {
     for (const p2 of this.pending.values()) {
@@ -1578,6 +1583,13 @@ var AsrChildClient = class {
     }
     this.pending.clear();
     this.queuedPcmBytes = 0;
+    this.notifyPending();
+  }
+  notifyPending() {
+    try {
+      this.onPendingChange?.(this.pending.size);
+    } catch {
+    }
   }
   failFatal(code) {
     if (this.fatalCode === null) this.fatalCode = code;
@@ -1656,15 +1668,24 @@ var AsrChildClient = class {
     }
     this.nextId++;
     hooks.beforeQueue?.();
+    let effectiveTimeout = timeoutMs;
+    const queuedAt = performance.now();
+    if (op === "reset") {
+      for (const pending of this.pending.values()) {
+        const remaining = pending.deadline - queuedAt;
+        if (remaining > 0) effectiveTimeout = Math.max(effectiveTimeout, remaining + timeoutMs);
+      }
+    }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         if (!this.pending.has(id)) return;
         this.failFatal("asr_child_timeout");
-      }, timeoutMs);
+      }, effectiveTimeout);
       const p2 = {
         resolve: (value) => resolve(value),
         reject,
         timer,
+        deadline: queuedAt + effectiveTimeout,
         op,
         rawBytes,
         streamId: hooks.streamId,
@@ -1673,6 +1694,7 @@ var AsrChildClient = class {
       };
       this.pending.set(id, p2);
       if (op === "feed") this.queuedPcmBytes += rawBytes;
+      this.notifyPending();
       try {
         child.send(message, (err) => {
           if (err && this.pending.has(id)) this.failFatal("asr_child_send_failed");
@@ -2277,9 +2299,7 @@ function createAsrRuntime(options) {
     } catch {
     }
     if (s.sourceKind === "custom") {
-      if (s.streamId && s.customInstance && !s.customInstance.dead && !customDisposed && !s.customInstance.disposing) {
-        void s.customInstance.client.reset(s.streamId).catch(() => void 0);
-      }
+      scheduleCustomStreamReset(s.customInstance, s.streamId);
       s.streamId = null;
       if (s.customInstance) {
         const inst = s.customInstance;
@@ -2346,7 +2366,8 @@ function createAsrRuntime(options) {
     join4(cacheDir, MODEL_REPO),
     join4(cacheDir, EN_MODEL_REPO),
     join4(cacheDir, VAD_REPO),
-    join4(cacheDir, SENSE_REPO)
+    join4(cacheDir, SENSE_REPO),
+    ...(options.extraManagedPaths ?? []).filter((p2) => typeof p2 === "string" && p2.length > 0)
   ];
   const errorCodeOf = (e) => {
     if (e instanceof AsrChildError) return e.code;
@@ -2430,6 +2451,7 @@ function createAsrRuntime(options) {
     if (inst === customCurrent) return;
     if (inst.refs > 0 || inst.disposing) return;
     inst.disposing = true;
+    inst.pendingResets.clear();
     customInstances.delete(inst);
     void inst.client.dispose().catch(() => void 0);
   };
@@ -2443,6 +2465,7 @@ function createAsrRuntime(options) {
   const markCustomInstanceDead = (inst, reason) => {
     if (inst.dead) return;
     inst.dead = true;
+    inst.pendingResets.clear();
     if (customCurrent === inst) {
       customCurrent = null;
       if (!customDisposed) {
@@ -2461,6 +2484,52 @@ function createAsrRuntime(options) {
     }
     return true;
   };
+  const drainCustomStreamResets = (inst) => {
+    if (inst.resetDraining) return;
+    if (customDisposed || inst.dead || inst.disposing) {
+      inst.pendingResets.clear();
+      return;
+    }
+    if (inst.pendingResets.size === 0) return;
+    inst.resetDraining = true;
+    inst.resetWake = false;
+    void (async () => {
+      try {
+        while (inst.pendingResets.size > 0 && !customDisposed && !inst.dead && !inst.disposing) {
+          const streamId = inst.pendingResets.values().next().value;
+          if (streamId === void 0) break;
+          try {
+            await inst.client.reset(streamId);
+            inst.pendingResets.delete(streamId);
+          } catch (e) {
+            const code = errorCodeOf(e);
+            if (code === "asr_child_busy") {
+              return;
+            }
+            if (CUSTOM_FATAL_CHILD_CODES.has(code) || inst.client.exited) {
+              inst.pendingResets.clear();
+              return;
+            }
+            inst.pendingResets.delete(streamId);
+          }
+        }
+      } finally {
+        inst.resetDraining = false;
+        if (inst.resetWake) {
+          inst.resetWake = false;
+          if (inst.pendingResets.size > 0 && !customDisposed && !inst.dead && !inst.disposing) {
+            queueMicrotask(() => drainCustomStreamResets(inst));
+          }
+        }
+      }
+    })();
+  };
+  const scheduleCustomStreamReset = (inst, streamId) => {
+    if (!inst || !streamId || customDisposed) return;
+    if (inst.dead || inst.disposing) return;
+    inst.pendingResets.add(streamId);
+    drainCustomStreamResets(inst);
+  };
   const startCustomCandidate = () => {
     if (customCandidate) return customCandidate;
     if (customDisposed) return Promise.resolve(null);
@@ -2476,9 +2545,29 @@ function createAsrRuntime(options) {
     customReason = null;
     const run = (async () => {
       const gen = ++customGeneration;
-      const client = createAsrChildClient(customChildOptions);
-      const inst = { generation: gen, client, refs: 0, dead: false, disposing: false };
-      customInstances.add(inst);
+      let inst = null;
+      const client = createAsrChildClient({
+        ...customChildOptions,
+        onPendingChange: (pending) => {
+          customChildOptions.onPendingChange?.(pending);
+          if (inst) {
+            inst.resetWake = true;
+            drainCustomStreamResets(inst);
+          }
+        }
+      });
+      inst = {
+        generation: gen,
+        client,
+        refs: 0,
+        dead: false,
+        disposing: false,
+        pendingResets: /* @__PURE__ */ new Set(),
+        resetDraining: false,
+        resetWake: false
+      };
+      const created = inst;
+      customInstances.add(created);
       try {
         await client.init({
           dir: config.dir,
@@ -2492,30 +2581,39 @@ function createAsrRuntime(options) {
           padSec: STREAMING_MODELS.zh.finalizePadSec
         });
         if (customDisposed) {
-          inst.dead = true;
+          created.dead = true;
+          created.pendingResets.clear();
           void client.dispose().catch(() => void 0);
           return null;
         }
         if (client.exited) throw new AsrChildError("asr_child_exited");
         const old = customCurrent;
-        customCurrent = inst;
+        customCurrent = created;
         customState = "ready";
         customReason = null;
         customAutoRetry = true;
         customWaiters.clear();
-        if (old && old !== inst) maybeDisposeCustomInstance(old);
-        return inst;
+        if (old && old !== created) maybeDisposeCustomInstance(old);
+        return created;
       } catch (e) {
-        inst.dead = true;
+        created.dead = true;
+        created.pendingResets.clear();
         const info = classifyInitFailure(e);
+        const demoted = customCurrent;
+        if (demoted) customCurrent = null;
         if (!customDisposed) {
           customState = "failed";
           customReason = info.reason;
           customAutoRetry = info.transient;
         }
+        if (demoted) maybeDisposeCustomInstance(demoted);
         for (const waiter of customWaiters.values()) {
           if (customDisposed) continue;
           if ((resetGen.get(waiter.sessionId) ?? 0) !== waiter.gen) continue;
+          if (finalized.get(waiter.sessionId)?.results.get(waiter.epoch) !== void 0) continue;
+          if (finalizing.get(waiter.sessionId)?.has(waiter.epoch)) continue;
+          if (segments.get(waiter.sessionId)?.has(waiter.epoch)) continue;
+          if (finalizingSegments.get(waiter.sessionId)?.has(waiter.epoch)) continue;
           cacheFinal(waiter.sessionId, waiter.epoch, {
             text: "",
             model: "zh",
@@ -2523,7 +2621,7 @@ function createAsrRuntime(options) {
           });
         }
         customWaiters.clear();
-        customInstances.delete(inst);
+        customInstances.delete(created);
         void client.dispose().catch(() => void 0);
         return null;
       }
@@ -2617,10 +2715,11 @@ function createAsrRuntime(options) {
       }
     });
   };
-  const getRecognizer = () => {
+  const getRecognizer = (target) => {
     const run = recognizerChain.then(async () => {
       if (recognizerDisposed) return null;
-      const wanted = desiredStreamingModel();
+      const wanted = target;
+      if (wanted === "zh" && customSnapshot.kind !== "unconfigured") return null;
       if (recognizer && recognizerModel === wanted) {
         recognizerRefs++;
         return recognizer;
@@ -2684,44 +2783,13 @@ function createAsrRuntime(options) {
     const wanted = desiredStreamingModel();
     const customTarget = wanted === "zh" && customSnapshot.kind !== "unconfigured";
     if (!customTarget) {
-      if (wanted === "en" && customCurrent) {
-        if (customInstanceAlive(customCurrent) && (customCurrent.refs > 0 || segments.size > 0)) {
-          const inst = customCurrent;
-          retainCustomInstance(inst);
-          return { kind: "custom", instance: inst, release: () => releaseCustomInstance(inst) };
-        }
-      }
-      const rec = await getRecognizer();
+      const rec = await getRecognizer(wanted);
       if (!rec) {
         if (recognizerDisposed) return { kind: "loading" };
         return { kind: "loading" };
       }
       currentSource = "builtin";
       return { kind: "builtin", rec, release: releaseRecognizer };
-    }
-    const oldBuiltin = recognizer && recognizerModel === "en" ? recognizer : null;
-    const customUsable = customCurrent ? customInstanceAlive(customCurrent) : false;
-    if (customUsable && customCurrent) {
-      if (oldBuiltin && currentSource === "builtin" && (recognizerRefs > 0 || segments.size > 0)) {
-        recognizerRefs++;
-        return { kind: "builtin", rec: oldBuiltin, release: releaseRecognizer };
-      }
-      currentSource = "custom";
-      const inst = customCurrent;
-      retainCustomInstance(inst);
-      return { kind: "custom", instance: inst, release: () => releaseCustomInstance(inst) };
-    }
-    if (oldBuiltin) {
-      if (customSnapshot.kind === "invalid") {
-        customState = "failed";
-        customReason = "custom_config_invalid";
-        customAutoRetry = false;
-      } else if (!customCandidate && !customDisposed && !(customState === "failed" && !customAutoRetry)) {
-        void startCustomCandidate();
-      }
-      recognizerRefs++;
-      currentSource = "builtin";
-      return { kind: "builtin", rec: oldBuiltin, release: releaseRecognizer };
     }
     const acquired = await acquireCustomSource(finalRequest, waiter);
     if (acquired.kind === "loading") return acquired;
@@ -2901,16 +2969,60 @@ function createAsrRuntime(options) {
     const myGen = resetGen.get(sessionId) ?? 0;
     const segmentSilence = silenceMs();
     const stale = () => recognizerDisposed || (resetGen.get(sessionId) ?? 0) !== myGen;
-    const earlyCached = finalized.get(sessionId)?.results.get(epoch);
-    if (earlyCached?.failure) return { text: "", model: earlyCached.model, failure: earlyCached.failure };
+    if (!recognizerDisposed) {
+      const earlyCached = finalized.get(sessionId)?.results.get(epoch);
+      if (earlyCached !== void 0) {
+        if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: "", dropped: true };
+        return earlyCached;
+      }
+      const earlyInflight = finalizing.get(sessionId)?.get(epoch);
+      if (earlyInflight) {
+        if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: "", dropped: true };
+        return await earlyInflight;
+      }
+    }
+    const sourceForSegment = (seg) => {
+      if (seg.sourceKind === "custom" && seg.customInstance) {
+        const inst = seg.customInstance;
+        retainCustomInstance(inst);
+        return { kind: "custom", instance: inst, release: () => releaseCustomInstance(inst) };
+      }
+      if (seg.sourceKind === "builtin" && seg.rec) {
+        recognizerRefs++;
+        const rec = seg.rec;
+        return { kind: "builtin", rec, release: releaseRecognizer };
+      }
+      return null;
+    };
     const peekSeg = segments.get(sessionId)?.get(epoch);
-    let acquired;
-    if (peekSeg && peekSeg.sourceKind === "custom" && peekSeg.customInstance) {
-      const inst = peekSeg.customInstance;
-      retainCustomInstance(inst);
-      acquired = { kind: "custom", instance: inst, release: () => releaseCustomInstance(inst) };
-    } else {
-      acquired = await acquireRecognitionSource(final, { sessionId, epoch, gen: myGen });
+    let acquired = peekSeg ? sourceForSegment(peekSeg) : null;
+    if (!acquired) acquired = await acquireRecognitionSource(final, { sessionId, epoch, gen: myGen });
+    const releaseAcquired = () => {
+      if (acquired && (acquired.kind === "builtin" || acquired.kind === "custom")) acquired.release();
+    };
+    if (recognizerDisposed || (resetGen.get(sessionId) ?? 0) !== myGen) {
+      releaseAcquired();
+      return { text: "", dropped: true };
+    }
+    {
+      const cachedNow = finalized.get(sessionId)?.results.get(epoch);
+      if (cachedNow !== void 0) {
+        releaseAcquired();
+        return cachedNow;
+      }
+      const inflightNow = finalizing.get(sessionId)?.get(epoch);
+      if (inflightNow) {
+        releaseAcquired();
+        return await inflightNow;
+      }
+    }
+    if (acquired.kind === "loading" || acquired.kind === "unavailable") {
+      const segNow = segments.get(sessionId)?.get(epoch);
+      const segSource = segNow ? sourceForSegment(segNow) : null;
+      if (segSource) {
+        releaseAcquired();
+        acquired = segSource;
+      }
     }
     if (acquired.kind === "loading") return { text: "", loading: true };
     if (acquired.kind === "unavailable") {
@@ -2919,7 +3031,9 @@ function createAsrRuntime(options) {
         model: "zh",
         failure: { errorCode: "asr_custom_unavailable", status: 503 }
       };
-      if (!stale() && !recognizerDisposed) cacheFinal(sessionId, epoch, failureResult);
+      if (!stale() && !recognizerDisposed && finalized.get(sessionId)?.results.get(epoch) === void 0 && !finalizing.get(sessionId)?.has(epoch) && !segments.get(sessionId)?.has(epoch) && !finalizingSegments.get(sessionId)?.has(epoch)) {
+        cacheFinal(sessionId, epoch, failureResult);
+      }
       return failureResult;
     }
     let releaseSource = acquired.release;
@@ -3154,15 +3268,18 @@ function createAsrRuntime(options) {
                   const input = customFinalSamples ?? new Float32Array(0);
                   settled = await customInst.client.feed(seg.streamId, input, { final: true });
                   seg.lastText = settled;
+                  seg.streamId = null;
                 }
               } catch (e) {
                 if (!stale() && !seg.freed && !seg.epochCancelled) {
                   const info = classifyFeedFailure(e);
-                  if (info.fatal) markCustomInstanceDead(customInst, info.reason);
+                  if (info.fatal) {
+                    markCustomInstanceDead(customInst, info.reason);
+                    seg.streamId = null;
+                  }
                   failure = info.failure;
                 }
               } finally {
-                seg.streamId = null;
                 freeSegment(seg);
               }
             } else if (builtinRec) {
@@ -3282,16 +3399,9 @@ function createAsrRuntime(options) {
   const effectiveSourceLabel = () => {
     const targetCustom = customTargetActive();
     if (targetCustom) {
-      const customUsable = customCurrent ? customInstanceAlive(customCurrent) : false;
-      const oldBuiltin = recognizer && recognizerModel === "en" ? recognizer : null;
-      if (customUsable && customCurrent) {
-        if (oldBuiltin && currentSource === "builtin" && (recognizerRefs > 0 || segments.size > 0)) return "builtin";
-        return "custom";
-      }
-      if (oldBuiltin) return "builtin";
-      return "none";
+      return customCurrent && customInstanceAlive(customCurrent) ? "custom" : "none";
     }
-    if (currentSource === "custom" && customCurrent && customInstanceAlive(customCurrent) && (customCurrent.refs > 0 || segments.size > 0)) {
+    if (currentSource === "custom" && !recognizer && [...customInstances].some((inst) => customInstanceAlive(inst) && inst.refs > 0)) {
       return "custom";
     }
     return "builtin";
@@ -3319,8 +3429,8 @@ function createAsrRuntime(options) {
         const inflight = finalizingSegments.get(sessionId)?.get(epoch);
         if (inflight) {
           inflight.epochCancelled = true;
-          if (inflight.sourceKind === "custom" && inflight.streamId && inflight.customInstance && !customDisposed && !inflight.customInstance.dead && !inflight.customInstance.disposing) {
-            void inflight.customInstance.client.reset(inflight.streamId).catch(() => void 0);
+          if (inflight.sourceKind === "custom") {
+            scheduleCustomStreamReset(inflight.customInstance, inflight.streamId);
           }
         }
         sessSegs?.delete(epoch);
@@ -3333,11 +3443,6 @@ function createAsrRuntime(options) {
           freeSegment(s);
         }
         segments.delete(sessionId);
-      }
-      for (const inst of customInstances) {
-        if (!customDisposed && customInstanceAlive(inst)) {
-          void inst.client.reset().catch(() => void 0);
-        }
       }
       finalized.delete(sessionId);
       resetGen.set(sessionId, (resetGen.get(sessionId) ?? 0) + 1);
@@ -3367,6 +3472,7 @@ function createAsrRuntime(options) {
       for (const inst of customToDispose) {
         inst.dead = true;
         inst.disposing = true;
+        inst.pendingResets.clear();
         void inst.client.dispose().catch(() => void 0);
       }
       if (customSnapshot.kind !== "unconfigured") {
@@ -3403,11 +3509,12 @@ function createAsrRuntime(options) {
       detectVadLastUse.clear();
     },
     warmup: () => {
-      if (customTargetActive()) {
+      const wanted = desiredStreamingModel();
+      if (wanted === "zh" && customSnapshot.kind !== "unconfigured") {
         warmupCustomTarget();
         return;
       }
-      void getRecognizer().then((rec) => {
+      void getRecognizer(wanted).then((rec) => {
         if (rec) releaseRecognizer();
       }).catch(() => void 0);
       void ensureVadModel().catch(() => void 0);
@@ -3440,7 +3547,8 @@ function createAsrRuntime(options) {
       }
       const targetCustom = lang === "zh" && customSnapshot.kind !== "unconfigured";
       const active = effectiveSourceLabel();
-      const customStateView = customSnapshot.kind === "unconfigured" ? "off" : customState;
+      const customStateView = customSnapshot.kind === "unconfigured" ? "off" : customSnapshot.kind === "invalid" ? "failed" : customState;
+      const customReasonView = customSnapshot.kind === "invalid" ? "custom_config_invalid" : customReason;
       const spec = STREAMING_MODELS[lang];
       const specDir = modelDir(spec);
       const asrFiles = spec.files.map((n) => ({
@@ -3497,7 +3605,7 @@ function createAsrRuntime(options) {
             target: targetCustom ? "custom" : "builtin",
             active,
             state: customStateView,
-            reason: customReason
+            reason: customReasonView
           }
         },
         vad: {
@@ -6420,15 +6528,10 @@ var Config = z2.object({
   composerShortcut: z2.string().default("Alt+Enter"),
   spokenFormat: z2.boolean().default(true),
   streamingAsrModel: z2.union([z2.const("zh"), z2.const("en")]).default("zh"),
-  // B2：host-only 自定义 zh 流式模型；default(undefined) 使「缺省」与「显式空值/缺项」可区分。
+  // B2：host-only 自定义 zh 流式模型；接受任意值（缺省/非法值都不在 schema 抛错、不回显原值），
+  // 由 apply() 的 parseCustomStreamingAsr 统一归一为 unconfigured/invalid/configured。
   // 不进入 VoiceSettingsSchema / 设置持久化 / 客户端载荷（路径只留在宿主配置）。
-  customStreamingAsr: z2.object({
-    dir: z2.string().default(""),
-    encoder: z2.string().default(""),
-    decoder: z2.string().default(""),
-    joiner: z2.string().default(""),
-    tokens: z2.string().default("")
-  }).default(void 0).description("Optional custom zh streaming ASR model (host-only). dir must be an absolute local directory; the other four are single-level file names inside it. Restart/reload the plugin after changing."),
+  customStreamingAsr: z2.any().description("Optional custom zh streaming ASR model (host-only): {dir, encoder, decoder, joiner, tokens}. dir must be an absolute local directory; the other four are single-level file names inside it. Restart/reload the plugin after changing."),
   senseVoice: z2.boolean().default(true),
   wakeWord: z2.string().default(""),
   toolBeep: z2.boolean().default(false),
@@ -6759,7 +6862,13 @@ function apply(ctx, config) {
     bargeInMode: () => vset.bargeInMode,
     replaceText: (text, isFinal) => replacerBox.fn(text, isFinal !== false),
     // B2：自定义 zh 流式模型快照（host-only；不由设置覆盖层修改）。
-    customStreamingAsr
+    customStreamingAsr,
+    // B2：TTS 受管目录也纳入自定义目录归属校验（防 TTS 校验/修复/递归清理到达自定义目录）。
+    extraManagedPaths: [
+      join7(config.cacheDir, TTS_MODEL_REPO),
+      join7(config.cacheDir, kokoroModelDir("int8")),
+      join7(config.cacheDir, kokoroModelDir("fp32"))
+    ]
   });
   let pluginDisposed = false;
   let toggleGen = 0;
@@ -7378,7 +7487,12 @@ function apply(ctx, config) {
             respondJson2(res, 400, { code: "bad_request", error: "invalid json" });
             return;
           }
-          if (kind === "asr" && asr.modelStatus().asr?.custom?.target === "custom") {
+          const asrStatus = asr.modelStatus().asr;
+          if (kind === "asr" && asrStatus?.custom?.target === "custom") {
+            if (asrStatus.custom.reason === "custom_config_invalid") {
+              respondJson2(res, 200, { ok: false, kind });
+              return;
+            }
             void asr.retryModel(kind).catch((e) => {
               console.warn(`[dsh-voice-mode] model retry failed: ${redactSecrets(e)}`);
             });

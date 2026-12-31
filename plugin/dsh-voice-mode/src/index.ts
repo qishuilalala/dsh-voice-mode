@@ -785,18 +785,12 @@ export const Config: z<Config> = z.object({
   composerShortcut: z.string().default('Alt+Enter'),
   spokenFormat: z.boolean().default(true),
   streamingAsrModel: z.union([z.const('zh'), z.const('en')]).default('zh'),
-  // B2：host-only 自定义 zh 流式模型；default(undefined) 使「缺省」与「显式空值/缺项」可区分。
+  // B2：host-only 自定义 zh 流式模型；接受任意值（缺省/非法值都不在 schema 抛错、不回显原值），
+  // 由 apply() 的 parseCustomStreamingAsr 统一归一为 unconfigured/invalid/configured。
   // 不进入 VoiceSettingsSchema / 设置持久化 / 客户端载荷（路径只留在宿主配置）。
   customStreamingAsr: z
-    .object({
-      dir: z.string().default(''),
-      encoder: z.string().default(''),
-      decoder: z.string().default(''),
-      joiner: z.string().default(''),
-      tokens: z.string().default(''),
-    })
-    .default(undefined as unknown as CustomStreamingAsrConfig)
-    .description('Optional custom zh streaming ASR model (host-only). dir must be an absolute local directory; the other four are single-level file names inside it. Restart/reload the plugin after changing.'),
+    .any()
+    .description('Optional custom zh streaming ASR model (host-only): {dir, encoder, decoder, joiner, tokens}. dir must be an absolute local directory; the other four are single-level file names inside it. Restart/reload the plugin after changing.'),
   senseVoice: z.boolean().default(true),
   wakeWord: z.string().default(''),
   toolBeep: z.boolean().default(false),
@@ -1262,6 +1256,12 @@ export function apply(ctx: Context, config: Config): void {
     replaceText: (text: string, isFinal?: boolean) => replacerBox.fn(text, isFinal !== false),
     // B2：自定义 zh 流式模型快照（host-only；不由设置覆盖层修改）。
     customStreamingAsr,
+    // B2：TTS 受管目录也纳入自定义目录归属校验（防 TTS 校验/修复/递归清理到达自定义目录）。
+    extraManagedPaths: [
+      join(config.cacheDir, TTS_MODEL_REPO),
+      join(config.cacheDir, kokoroModelDir('int8')),
+      join(config.cacheDir, kokoroModelDir('fp32')),
+    ],
   })
   // 卸载/热重载时释放 ASR runtime（清段 + 定时器，防悬挂）并作废在途 /toggle 预热（I14）。
   let pluginDisposed = false
@@ -2119,7 +2119,13 @@ export function apply(ctx: Context, config: Config): void {
           }
           // B2：自定义 zh 重试只读校验并启动 child（不下载不写盘）；启动即回 202，
           // 最终结果由 /models/status 轮询显示（已通过探针才算 ready）。
-          if (kind === 'asr' && asr.modelStatus().asr?.custom?.target === 'custom') {
+          const asrStatus = asr.modelStatus().asr
+          if (kind === 'asr' && asrStatus?.custom?.target === 'custom') {
+            // 确定无效的配置（重读同一配置不可能成功）：明确失败，不假装 loading。
+            if (asrStatus.custom.reason === 'custom_config_invalid') {
+              respondJson(res, 200, { ok: false, kind })
+              return
+            }
             void asr.retryModel(kind).catch((e) => {
               console.warn(`[dsh-voice-mode] model retry failed: ${redactSecrets(e)}`)
             })

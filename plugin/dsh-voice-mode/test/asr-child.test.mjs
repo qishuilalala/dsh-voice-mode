@@ -191,6 +191,7 @@ try {
       '  const op = msg && msg.op',
       "  if (op === 'init') {",
       "    if (msg.encoder === 'ignore-shutdown') { ignoreShutdown = true; process.on('SIGTERM', () => {}) }",
+      "    if (msg.encoder === 'slow-init') { setTimeout(() => reply(id, { ok: true }), 300); return }",
       "    if (msg.encoder === 'fail-local-model') {",
       "      reply(id, { ok: false, error: 'local_model_external_data' }, () => process.exit(1))",
       '      return',
@@ -203,6 +204,8 @@ try {
       "    if (streamId === 'hang') return",
       "    if (streamId === 'die') { process.exit(7); return }",
       "    if (streamId === 'slow') { setTimeout(() => respondFeed(msg), 80); return }",
+      "    if (streamId === 'slow-b') { setTimeout(() => respondFeed(msg), 120); return }",
+      "    if (streamId === 'slow-c') { setTimeout(() => respondFeed(msg), 500); return }",
       "    if (streamId === 'late') {",
       "      try { process.send({ id: msg.id + 999, ok: true, text: 'wrong-id' }) } catch {}",
       '      respondFeed(msg)',
@@ -342,6 +345,53 @@ try {
       }
       assert.equal(dead, true, '子进程应已被杀死')
       await expectRejectCode(client.feed('x', new Float32Array(1)), 'asr_child_timeout')
+    } finally {
+      await client.dispose().catch(() => {})
+    }
+  })
+
+  await t('墙钟前跳 25s：reset 排队余量用单调时钟计算，不误杀 C 定稿（B2 复审）', async () => {
+    const client = makeMockClient({ timeouts: { initMs: 2000, partialMs: 1000, finalMs: 5000, resetMs: 100 } })
+    try {
+      await client.init(mockConfig)
+      await client.feed('a', new Float32Array([1]))
+      await client.feed('b', new Float32Array([1]))
+      await client.feed('c', new Float32Array([1]))
+      const realNow = Date.now
+      let offset = 0
+      Date.now = () => realNow() + offset
+      try {
+        // B 回执 120ms → reset 在 B 回执后入队；C 定稿 500ms。墙钟前跳 25s 后，
+        // 旧实现用 Date.now 算剩余时限只剩 0/负 → reset 按 100ms 超时杀 child。
+        const pB = client.feed('slow-b', new Float32Array([1]), true)
+        const pC = client.feed('slow-c', new Float32Array([1]), true)
+        offset = 25000
+        const pReset = pB.then(() => client.reset('a'))
+        await pReset
+        const cText = await pC
+        assert.ok(cText.startsWith('slow-c:'), 'C 定稿应正常完成')
+        assert.equal(client.exited, false, '墙钟前跳不得让 reset 超时杀 child')
+        assert.equal(typeof client.childPid, 'number')
+      } finally {
+        Date.now = realNow
+      }
+      const after = await client.feed('d', new Float32Array([1]))
+      assert.ok(after.startsWith('d:'), 'child 仍可服务新流')
+    } finally {
+      await client.dispose().catch(() => {})
+    }
+  })
+
+  await t('reset 排在慢 init 之后：超时顺延不误杀正在初始化的子进程（B2 修复）', async () => {
+    const client = makeMockClient({ timeouts: { initMs: 2000, resetMs: 100 } })
+    try {
+      const initP = client.init({ ...mockConfig, encoder: 'slow-init' })
+      const resetP = client.reset()
+      await Promise.all([initP, resetP])
+      assert.equal(client.exited, false, 'reset 不得因 init 排队超时杀掉子进程')
+      assert.equal(typeof client.childPid, 'number')
+      const text = await client.feed('ok', new Float32Array([1]))
+      assert.ok(text.startsWith('ok:'), 'init+reset 后仍可正常 feed')
     } finally {
       await client.dispose().catch(() => {})
     }
@@ -1074,7 +1124,8 @@ try {
           files: MODEL1_FILES,
           samplesA: audio.samplesA,
           samplesB: audio.samplesB,
-          tail: '散步吧',
+          // VITS 合成带有随机性，句末语气词可能变化；固定校验实词尾词。
+          tail: '散步',
         })
       })
     } else {
@@ -1088,7 +1139,7 @@ try {
           files: MODEL2_FILES,
           samplesA: audio.samplesA,
           samplesB: audio.samplesB,
-          tail: '散步吧',
+          tail: '散步',
         })
       })
     } else {

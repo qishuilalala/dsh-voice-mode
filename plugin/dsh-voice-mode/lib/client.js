@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "90d8fc3";
+globalThis.__DSHVM_BUILD_TAG__ = "5ee5356";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -789,10 +789,12 @@ var BUFFER_SIZE = 1024;
 function createAsrEngine(settings, sessionId) {
   const config = { ...settings, mode: settings.mode ?? "toggle" };
   let segmentEnglish = false;
+  let segmentSeq = 0;
   const beginSegment = () => {
     config.silenceMs = settings.silenceMs;
     segmentEnglish = settings.streamingAsrModel?.() === "en";
     segmentTerminalAsr = false;
+    segmentSeq++;
   };
   const wakeWord = (config.wakeWord ?? "").trim().toLowerCase().replace(/[\s\u3000]+/g, "");
   let wakeEnabled = wakeWord !== "" && config.mode !== "hold";
@@ -800,10 +802,10 @@ function createAsrEngine(settings, sessionId) {
   let state = "idle";
   const stateListeners = /* @__PURE__ */ new Set();
   const errorListeners = /* @__PURE__ */ new Set();
-  const emitError = (msg) => {
+  const emitError = (msg, meta) => {
     for (const fn of errorListeners) {
       try {
-        fn(msg);
+        fn(msg, meta);
       } catch {
       }
     }
@@ -869,6 +871,7 @@ function createAsrEngine(settings, sessionId) {
   let segmentTerminalAsr = false;
   let discardGen = 0;
   let finalizeSeq = 0;
+  let suppressAutoSendThroughSeq = 0;
   let nextEmitSeq = 1;
   const pendingFinals = /* @__PURE__ */ new Map();
   const lateFinals = /* @__PURE__ */ new Map();
@@ -922,7 +925,9 @@ function createAsrEngine(settings, sessionId) {
       pendingFinals.delete(nextEmitSeq);
       nextEmitSeq++;
       if (item && item.discardGen === discardGen && (active || draining)) {
-        emit(transcriptListeners, item.text, draining ? { force: false, flushed: true } : item.meta);
+        const late = item.segmentSeq !== void 0 && item.segmentSeq <= suppressAutoSendThroughSeq;
+        const meta = late ? { ...item.meta, noAutoSend: true } : item.meta;
+        emit(transcriptListeners, item.text, draining ? { force: false, flushed: true } : meta);
       }
     }
   };
@@ -1067,9 +1072,12 @@ function createAsrEngine(settings, sessionId) {
           terminalKey = terminalCustomAsrKey(await res.json());
         } catch {
         }
+        if (epoch !== segmentEpoch || !active) return;
         if (terminalKey) {
           segmentTerminalAsr = true;
-          emitError(terminalKey);
+          const failedSeq = segmentSeq;
+          suppressAutoSendThroughSeq = Math.max(suppressAutoSendThroughSeq, failedSeq);
+          emitError(terminalKey, { segmentSeq: failedSeq });
           return;
         }
         if (res.status !== 202 && ++partialFailStreak >= 3) emit(noticeListeners, "partialFail");
@@ -1229,6 +1237,7 @@ function createAsrEngine(settings, sessionId) {
     const from2 = uploadedSamples;
     const samples = sliceSince(from2);
     const recoverySegment = segment;
+    const mySegmentSeq = segmentSeq;
     const epochSnapshot = segmentEpoch;
     segmentEpoch++;
     const discardSnapshot = discardGen;
@@ -1251,6 +1260,8 @@ function createAsrEngine(settings, sessionId) {
     const requestedEnglish = segmentEnglish;
     const wasHoldTrimmed = holdTrimmed;
     holdTrimmed = false;
+    const terminalAsrAtEntry = segmentTerminalAsr;
+    segmentTerminalAsr = false;
     forcePending = false;
     speechMs = 0;
     uploadedSamples = 0;
@@ -1271,8 +1282,7 @@ function createAsrEngine(settings, sessionId) {
       }
       const MAX_FINAL_ATTEMPTS = 3;
       const restoreState = () => setState(active ? speechActive || holdActive ? "speech" : wakeEnabled ? "wake" : "listening" : "idle");
-      if (segmentTerminalAsr) {
-        segmentTerminalAsr = false;
+      if (terminalAsrAtEntry) {
         restoreState();
         settle(null);
         return;
@@ -1398,8 +1408,9 @@ function createAsrEngine(settings, sessionId) {
           }
           if (terminalKey) {
             if (canSettle()) {
+              suppressAutoSendThroughSeq = Math.max(suppressAutoSendThroughSeq, mySegmentSeq);
               restoreState();
-              emitError(terminalKey);
+              emitError(terminalKey, { segmentSeq: mySegmentSeq });
             }
             settle(null);
             return;
@@ -1438,11 +1449,11 @@ function createAsrEngine(settings, sessionId) {
             return;
           }
           if (wasHoldTrimmed) emit(noticeListeners, "holdTrimmedNotice");
-          settle({ text: finalText, meta });
+          settle({ text: finalText, meta, segmentSeq: mySegmentSeq });
         } else {
           const wakeOnly = consumedWake && !wasSalvaged;
           emitEmptyFinal(wakeOnly);
-          settle(meta.force && config.mode === "hold" && !draining ? { text: "", meta } : null);
+          settle(meta.force && config.mode === "hold" && !draining ? { text: "", meta, segmentSeq: mySegmentSeq } : null);
           if (consumedWake && active && !speechActive && !holdActive) {
             setState("listening");
           }
@@ -1562,6 +1573,7 @@ function createAsrEngine(settings, sessionId) {
     }
     if (holdActive) {
       if (!speechActive) {
+        beginSegment();
         speechActive = true;
         emitSpeechStart(false);
         if (state !== "speech") setState("speech");
@@ -11377,6 +11389,13 @@ function MicButton({
       });
       engine.onError((key) => {
         if (engineRef.current !== engine) return;
+        if (key === "asrCustomUnavailable" || key === "asrCustomSegmentLost") {
+          cancelAutoSend();
+          correctCycleRef.current++;
+          inflightCandidateRef.current = void 0;
+          heldDraft = null;
+          heldDraftIdentity = void 0;
+        }
         bus.setUi({ error: t(key) });
       });
       engine.onNotice((key) => {
@@ -11487,6 +11506,10 @@ function MicButton({
         const guardAtEntry = autoSendBlockedFor(sid);
         bus.setUi({ partial: "" });
         if (!trimmed) {
+          if (meta?.noAutoSend) {
+            heldDraft = null;
+            heldDraftIdentity = void 0;
+          }
           if (written && meta?.force) {
             if (!removeWrittenTail(written)) {
               cancelAutoSend();
@@ -11504,7 +11527,7 @@ function MicButton({
             heldDraftIdentity = void 0;
             if (bootNow().mode === "once" || holdReleaseExitRef.current) pendingSuppressedExitRef.current = true;
           }
-          if (meta?.force && heldDraft && !engine.holding && !engine.hasPendingFinals?.()) {
+          if (!meta?.noAutoSend && meta?.force && heldDraft && !engine.holding && !engine.hasPendingFinals?.()) {
             const saved = heldDraft;
             const savedIdentity = heldDraftIdentity;
             heldDraft = null;
@@ -11583,6 +11606,11 @@ function MicButton({
           }
           if (holdReleaseExitRef.current || bootNow().mode === "once") pendingSuppressedExitRef.current = true;
           maybeExitSuppressed();
+          return;
+        }
+        if (meta?.noAutoSend) {
+          cancelAutoSend();
+          cancelPendingSubmit();
           return;
         }
         watchCurrentDraftCandidate(sid);
