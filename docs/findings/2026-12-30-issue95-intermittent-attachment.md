@@ -410,4 +410,15 @@ v0.7.67 发布后，独立技术复审以 `b39d09f` 为基线，在真实 DSH 0.
 
 2026-12-31 第 7 次窄范围最终复审（只读）给出 **ACCEPT**：上轮唯一 Blocker（完整非空首拍查询后未绑定新 store）已关闭；`voice-writeback` 144/144、真实 DSH 0.4.0-rc.1 与 0.3.0-rc.1 `host-input` 各 17/17、双端 TypeScript、`git diff --check`、`check-release-sync` 均通过；独立 store 探针确认每次重绑退订旧监听、新 store 只绑定一次，守卫解除/dispose 后监听数归零。报告：`/tmp/codex-narrow-final7.log`（Verdict — ACCEPT）。无 Blocker、无 Important；仅 Minor：CHANGELOG 解除条件漏列“新实例首拍完整且为空”，已在本文件同步前修正。
 
-当前 **尚未提交、尚未发布 v0.7.68**；下一步等待用户确认后，按发布流程执行提交、版本切换、构建、发布、重启 dsh.service 与四端点/严重日志/重启计数验证，最后公开更正 Issue #95 评论。残余风险延续：真实 Cordis 装载、Windows 真机/真实麦克风未验证；多请求账本、唤醒词扩展、重叠后自动恢复延期。
+截至 8.21 记录时尚未提交、尚未发布；最终提交、版本顺延与发布结果见 8.22。残余风险延续：真实 Cordis 装载、Windows 真机/真实麦克风未验证；多请求账本、唤醒词扩展、重叠后自动恢复延期。
+
+### 8.22 v0.7.69 发布、部署与 Issue #95 更正
+
+- **发布顺延**：Candidate 先按 v0.7.68 提交并触发 tag；CI 在 `THIRD_PARTY_NOTICES.md` 与锁文件一致性门禁失败（`ws` 从 8.23.1 升到 8.23.4 后未回填 notices），未生成 npm 版本与 GitHub Release。按仓库“失败 tag 不作回滚锚点”的既有规则（参见 v0.7.66），保留失败 tag、修复 notices 后顺延为 **v0.7.69**。
+- **安全修复**：`pnpm-workspace.yaml` 的 `ws` override 升到 `>=8.23.4`，关闭 2026-12-31 公布的 4 个 high 公告；`pnpm audit --audit-level high` 无公告，`THIRD_PARTY_NOTICES.md` 33 个包版本与锁文件一致。
+- **提交**：`8a7009e` fix(voice) 实时输入快照与守卫收口；`ee928be` ws 8.23.4；`bd0478c` notices 回填与 v0.7.69 声明；`cfc556b` release: v0.7.69；`39817a2` lib/tag（v0.7.69）。发布工作流 run 52914306066 全绿（含 typecheck、128 文件测试、lib drift、notices、release-sync、npm publish provenance、GitHub Release）。
+- **验证**：`voice-writeback` 144 项、ASR/宿主/唤醒/steer 聚焦 43 项、真实 `host-input` 0.4.0-rc.1 与 0.3.0-rc.1 各 17/17；Codex 窄范围最终复审 **ACCEPT**（`/tmp/codex-narrow-final7.log`）；`pnpm audit` 无 high；发布门禁全绿。
+- **分发**：npm `0.7.69` 已传播；tarball 24 个文件，`lib/index.js` 与 `lib/client.js` BUILD_TAG 均为 `39817a2`（tag 重建口径）；integrity `sha512-dP97MevpivAC5bCofC9a836qHMnQaeSPxTBx8kMbNZKdXyE+Dy9g4NsBPRhKAfk7t7mm1nNaZ1V2c1Wnye1c/Q==`；全新目录 `npm install dsh-voice-mode@0.7.69 --ignore-scripts` 后 import 通过。GitHub Release：https://github.com/qishuilalala/dsh-voice-mode/releases/tag/v0.7.69 。
+- **线上**：2026-12-31 14:22:34 由 transient 单元重启 dsh.service，旧 PID 535319 → 新 PID 1035444；`active`、`NRestarts=0`、dsh 0.3.0-rc.1；`/voice-mode`、`/config`、`/settings`、`/models/status` 均 200；`buildTag=cfc556b`；client bundle rev `a5cbb670573e`、tag `cfc556b`；设置保持 `autoSend=true/mode=hold/noiseSuppression=true/llmCorrect=false`；启动后严重日志计数 0。
+- **公开更正**：在 Issue #95 下发布 v0.7.69 说明，明确 v0.7.67 回复的不完整处与本轮修复范围；不把未复核的 Windows 真机说成已验证，不要求报告者补日志或执行验证方案。
+- **残余**：真实 Cordis 装载、Windows 官方桌面端、真实麦克风/多口音未验证；唤醒词扩展、多请求并发结算、重叠后自动恢复延期；无 `Intl.Segmenter` 时保守多拦可能仍在。上一正式版 v0.7.67 为回滚锚点；失败 tag v0.7.68 不对外称已发布。
