@@ -14,7 +14,7 @@
 
 ## 开放风险
 
-- **Issue #99 未发布**：B 的自定义本地 ASR 模型代码已在工作区实现（未提交，宿主 `customStreamingAsr` 仅覆盖 `zh` 流式 Zipformer2），待 Windows Desktop 真机、子进程硬内存上限（cgroup v2 / Job Object）与宿主强杀后卡死子进程回收验收后才能发布；A 的固定缓存离线文档已补，但 v0.7.69 正式包在 Windows 的离线实测仍待补；C 的微软 Speech Pack 不作兼容承诺。证据与范围见 [findings](../findings/2026-12-31-issue99-local-model.md)。
+- **Issue #99 未发布**：B 的自定义本地 ASR 模型已通过 Codex 内部验收并提交（`6e85cf6`，修订 `bbefdbe`；宿主 `customStreamingAsr` 仅覆盖 `zh` 流式 Zipformer2），待 Windows Desktop 真机、子进程硬内存上限（cgroup v2 / Job Object）与宿主强杀后卡死子进程回收验收后才能发布；A 的固定缓存离线文档已补，但 v0.7.69 正式包在 Windows 的离线实测仍待补；C 的微软 Speech Pack 不作兼容承诺。证据与范围见 [findings](../findings/2026-12-31-issue99-local-model.md)。
 - **真机验收未完成**：尚未在 Windows 11 官方桌面端按 #95/#94 原环境复核选区、图片、中途换图；真实麦克风、多口音、高底噪、外放回声、真人听审与英文口音未复核。英文 Kroko 未缓存，未做真实英文识别。自动化、输入层宿主测试、离线模型与合成 TTS 不能替代。
 - **旧宿主输入层**：0.1.1/0.1.2/0.1.5/0.1.6 没有 `insertText`；保护态只能走 `setDraft` 失败后的找回，本轮新增了复制入口，但体验仍不如现代宿主原位插入。
 - **找回区与保守取舍**：迟到的同会话定稿会进入内存找回区并暂停后续口述的自动发送，新口述可能并入找回内容；找回区仅当前页面内存、最多 16 个会话，刷新/关页清空。普通文本里出现 `> ` 也会触发保护路径，跳过实时整稿回填、纠错和纯文字转发。
