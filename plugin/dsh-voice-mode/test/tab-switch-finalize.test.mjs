@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { voiceClient } from './helpers/voice-client.mjs'
+import { liveInputCtx, voiceClient } from './helpers/voice-client.mjs'
 import { voiceHost, deferred } from './helpers/voice-host.mjs'
 import { micRenderer, reactStub, asrStub } from './helpers/mic-renderer.mjs'
 
@@ -219,7 +219,13 @@ test('2. MicButton 切标签页与跨会话（A→B→A）：切页定稿只进�
     globalThis.__micEngine = e;
     return e;
   }`
-  const c = await voiceClient({ react: reactStub, 'asr.ts': flushAwareAsrStub })
+  const drafts = { A: '', B: '' }
+  const liveStates = {
+    A: { get draft() { return drafts.A }, attachmentIds: [], occurrences: [], draftRev: 1, phase: 'plain' },
+    B: { get draft() { return drafts.B }, attachmentIds: [], occurrences: [], draftRev: 1, phase: 'plain' },
+  }
+  const { ctx } = liveInputCtx((s) => liveStates[s] ?? liveStates.A, { allowSession: (s) => s === 'A' || s === 'B' })
+  const c = await voiceClient({ react: reactStub, 'asr.ts': flushAwareAsrStub }, { ctx })
   const docEvents = new Map()
   globalThis.document.addEventListener = (k, fn) => {
     if (!docEvents.has(k)) docEvents.set(k, new Set())
@@ -249,7 +255,6 @@ test('2. MicButton 切标签页与跨会话（A→B→A）：切页定稿只进�
   }
 
   let sid = 'A'
-  const drafts = { A: '', B: '' }
   let submits = 0
   const props = () => ({
     bus: c.bus,

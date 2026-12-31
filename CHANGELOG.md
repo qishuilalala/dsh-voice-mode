@@ -5,7 +5,22 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.7.68] - 2026-12-31
+
+### 修复
+
+- **Issue #95 二次深挖：用宿主实时输入快照消除整稿覆盖与附件/phase 时序窗口**：通过会话作用域同步读取宿主当前的 draft、结构、phase、附件与 revision（兼容 `attachmentIds`/`imageIds`、`binding(sid).ctx` 与阶段枚举），partial、定稿、撤尾、替尾、纠错写回与提交校验全部改读实时状态；整稿 `setDraft` 仅在实时状态无可编辑结构、无附件且 phase 允许时使用，其余只走带宿主校验的单次 `insertText`，写后重新读取完整快照。
+- **附件与草稿生命周期守卫**：VoiceBus 会话级显式守卫与候选追踪跨 `MicButton` 重挂保留；守卫只在同一输入实例、保护写入后 revision 前进且明确空稿时解除，或换到完整且为空的新输入实例时解除；字段残缺/旧实例空稿不误解除；识别期间换图、1200ms 窗口换图、强制定稿与重挂后不再自动发送整份草稿，用户清空后下一稿恢复自动发送。
+- **临时尾只认原位证明**：临时尾证据绑定输入实例 token、写入 revision 与宿主坐标；任何 revision 变化都不再认原位，保留完整原稿交找回；空段撤尾、弃段、切设置、后台收尾与找回共用同一证据入口。附件变化且尾证成立时定稿仍原位写回，但留稿待用户确认。
+- **单飞 steer 与保守交付**：同一会话同时只允许一笔 steer 在途；成功回包仅在同一输入实例、revision、草稿与守卫仍匹配时清稿一次，并读回同实例空稿确认；确认失败、开新段或证据不足时留稿并暂停自动提交，不代清新稿；显式失败且身份仍有效时回退既有队列路径，传输异常等交付未知结果留稿禁发（开新段后也不恢复旧候选、不覆盖既有守卫），同会话换输入实例时守卫重绑新实例而不解除，迟到回包按目标会话版本写守卫（不误用当前焦点会话版本）；换实例首拍缺 draft/draftRev 时保留守卫待完整快照重设（订阅与查询共用重设/清稿判定，清稿后立即键入可恢复）；目标版本暂不可读时不以 -1 降低既有守卫基线，避免误放行或无法解除；避免双发。
+- **ASR 与宿主定稿协议**：新增 `onSpeechStart`/`onEmptyFinal(wakeOnly)` 供开段暂停与 once 排空；`dropped` 不推进上传水位且不冒充合法空定稿，宿主词表替换对 `dropped` 短路；宿主保留并发 final 幂等、段级 reset 取消、旧任务按身份清登记与有效迟到文本找回，异常定稿恢复状态。
+- **候选归属**：NFC + 字素边界判断旧候选是否仍留在当前草稿，补 `查看README` 等 CJK→拉丁续写；`カ` 不误入浊音字素、ZWJ/肤色不误归；无 `Intl.Segmenter` 时按“仍包含”保守保护。
+- **范围说明（v0.7.68 收窄）**：按架构师指导，本候选撤回尚未收口的唤醒词归一化/容错扩展（回到 v0.7.67 基线）、steer 多请求登记/已交付草稿账本/逐请求空稿解锁；重叠或证据不足时以手动确认替代自动恢复发送，相关体验扩展延期。
+
+### 测试
+
+- 补齐实时 phase、渲染前加引用/附件、连续两段定稿、临时半句篡改、旧宿主 `imageIds`、手动清空恢复自动发送、组件卸载重挂守卫、窗口换图后下一段/重挂、守卫订阅空稿、临时尾证据与空段保留用户重建、hold 撤尾失败丢弃候选、单飞 steer 重挂与换实例、纠错/steer/重试在开段后返回、once 改稿/纠错收麦、空稿证据与附件守卫回归；真实 DSH 0.4.0-rc.1 与 0.3.0-rc.1 输入层各 **17 场景**通过。
+- 当前 `voice-writeback` **144 项**、聚焦 ASR/宿主/唤醒/steer 测试 43 项、默认全量 128 个测试文件通过；双端 TypeScript 通过。更新 `docs/findings/2026-12-30-issue95-intermittent-attachment.md` 第 8.20 节记录收窄范围、保留契约与残余边界。
 
 ## [0.7.67] - 2026-12-30
 
@@ -1127,7 +1142,8 @@ R2 验真轮发现 6 个新 Important（其中 2 个是 R2 修复自身引入的
 - 采集/门控打断引擎（`asr.ts`）的 finalize 幂等性：重复 finalize 不再破坏识别句柄（不变量 I1 起点）。
 - `client.inject` 9 个锚点冻结：宿主注入契约逐字锁定（不变量 I6 起点）。
 
-[Unreleased]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.64...HEAD
+[0.7.68]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.67...v0.7.68
+[Unreleased]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.68...HEAD
 [0.7.64]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.63...v0.7.64
 [0.7.37]: https://github.com/qishuilalala/dsh-voice-mode/compare/v0.7.36...v0.7.37
 [0.7.7]: https://github.com/qishuilalala/dsh-voice-mode/releases/tag/v0.7.7

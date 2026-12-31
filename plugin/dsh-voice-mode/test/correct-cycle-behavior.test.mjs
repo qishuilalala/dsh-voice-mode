@@ -151,8 +151,8 @@ assert.ok(sdnEnd > sdnStart, 'submitDraftNow 尾锚点失效（scheduleAutoSend 
 const sdnText = clientSrc.slice(sdnStart, sdnEnd).trim().replace(/;$/, '')
 // 产物层自检：四条安全腿必须在提取块内（任一被删→红，防提取到残缺块仍绿）
 assert.ok(sdnText.includes('const myCycle = ++correctCycleRef.current'), '块缺周期令牌腿（R2 I-1）')
-assert.ok(sdnText.includes('if (correctCycleRef.current !== myCycle) return'), '块缺令牌失配即弃腿')
-assert.ok(sdnText.includes('if (submitInFlightRef.current) return'), '块缺双发防护腿（R2 I-2）')
+assert.ok(sdnText.includes('if (correctCycleRef.current !== myCycle)'), '块缺令牌失配即弃腿')
+assert.ok(sdnText.includes('if (submitInFlightRef.current)'), '块缺双发防护腿（R2 I-2）')
 assert.ok(sdnText.includes('submitInFlightRef.current = true'), '块缺 runSubmit 置位腿（真发才置位）')
 assert.ok(!/\n\s*submitInFlightRef\.current = true;/.test(sdnText.slice(0, sdnText.indexOf('const runSubmit'))), '入口又置了在途标记（R2 I-2 回归形态）')
 
@@ -179,6 +179,24 @@ const SDN_PARAMS = [
   'composeDraft',
   'protectedInput',
   'editingLocked',
+  // 草稿级自动发送守卫 / 版本跟踪（v0.7.68）：提交入口读同一守卫，写回后同步已知版本
+  'autoSendBlockedFor',
+  'cancelAutoSend',
+  'noteDraftRevision',
+  'refreshLiveInput',
+  'submissionStillValid',
+  'liveDraftRevision',
+  'speechOpenSeqRef',
+  'pauseSubmissionCandidate',
+  'autoSendPendingIdentityRef',
+  'readLiveInput',
+  'watchCurrentDraftCandidate',
+  'settleDeliveredSteer',
+  'inflightCandidateRef',
+  'markAutoSendBlocked',
+  'noteSubmissionGaveUp',
+  'resumePausedCandidateIfIdle',
+  'steerPendingRef',
 ]
 const makeSubmitDraftNow = (deps) => {
   // OQ2 键序自检：调用处传 Object.values(deps)——按插入序取值，与 SDN_PARAMS 逐位
@@ -200,6 +218,9 @@ const hbIdx = clientSrc.indexOf(HB_ANCHOR)
 assert.ok(hbIdx >= 0, 'bundle 缺 hardBreak 清在途+废周期三行块（提取锚点失效）')
 const hbText = clientSrc.slice(hbIdx, hbIdx + HB_ANCHOR.length)
 assert.ok(hbText.includes('submitInFlightRef.current = false') && hbText.includes('correctCycleRef.current++'), 'hardBreak 块缺清标记/废周期腿')
+const hbResumeIdx = clientSrc.indexOf('const resumeOnce =')
+assert.match(clientSrc.slice(hbResumeIdx, hbResumeIdx + 400), /segmentSeen = false;[\s\S]*speechOpenSeqRef\.current\+\+[\s\S]*clearOnce\(\)[\s\S]*resetIdle\(\)/, 'hardBreak 恢复 once 时未重置本录轮次段标记/开口轮次')
+assert.match(clientSrc, /engineRef\.current === submitEngine[\s\S]{0,120}speechOpenSeqRef\.current === submitEpoch/, '旧纠错回包收麦未绑定本次录音轮次')
 const runHardBreakCore = (cancelAutoSend, submitInFlightRef, correctCycleRef, bus) =>
   vm.runInNewContext(
     `(function(cancelAutoSend, submitInFlightRef, correctCycleRef, bus){\n${hbText}\n})`,
@@ -286,6 +307,23 @@ function makeDeps({ correctDraft, llmCorrect = true, draftText = '帮我查天�
     composeDraft: composeDraftStub,
     protectedInput: () => false,
     editingLocked: () => false,
+    autoSendBlockedFor: () => false,
+    cancelAutoSend: () => {},
+    noteDraftRevision: () => {},
+    refreshLiveInput: () => false,
+    submissionStillValid: () => true,
+    liveDraftRevision: () => undefined,
+    speechOpenSeqRef: { current: 0 },
+    pauseSubmissionCandidate: () => {},
+    autoSendPendingIdentityRef: { current: undefined },
+    readLiveInput: () => ({ draft: deps.draftRef.current, attachments: '', token: undefined, rev: undefined }),
+    watchCurrentDraftCandidate: () => {},
+    settleDeliveredSteer: () => {},
+    inflightCandidateRef: { current: undefined },
+    markAutoSendBlocked: () => {},
+    noteSubmissionGaveUp: () => {},
+    resumePausedCandidateIfIdle: () => {},
+    steerPendingRef: { current: undefined },
   }
   return { deps, counters, cleanup: () => deps.cancelPendingSubmit() }
 }

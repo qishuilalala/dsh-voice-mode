@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "8ffaed3";
+globalThis.__DSHVM_BUILD_TAG__ = "b39d09f";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -803,6 +803,24 @@ function createAsrEngine(settings, sessionId) {
   };
   const transcriptListeners = /* @__PURE__ */ new Set();
   const partialListeners = /* @__PURE__ */ new Set();
+  const speechStartListeners = /* @__PURE__ */ new Set();
+  const emitSpeechStart = (fresh) => {
+    for (const fn of speechStartListeners) {
+      try {
+        fn(fresh);
+      } catch {
+      }
+    }
+  };
+  const emptyFinalListeners = /* @__PURE__ */ new Set();
+  const emitEmptyFinal = (wakeOnly) => {
+    for (const fn of emptyFinalListeners) {
+      try {
+        fn(wakeOnly);
+      } catch {
+      }
+    }
+  };
   const noticeListeners = /* @__PURE__ */ new Set();
   const levelListeners = /* @__PURE__ */ new Set();
   const telemetryListeners = /* @__PURE__ */ new Set();
@@ -1040,6 +1058,7 @@ function createAsrEngine(settings, sessionId) {
       }
       const out = await res.json();
       if (epoch !== segmentEpoch || !active) return;
+      if (out.dropped) return;
       if (out.model) segmentEnglish = out.model === "en";
       if (state === "wake" && wakeEnabled) {
         uploadedSamples = Math.max(uploadedSamples, from2 + samples.length);
@@ -1048,6 +1067,7 @@ function createAsrEngine(settings, sessionId) {
         if (matchWakeWord(out.text ?? "", wakeWord)) {
           wakeConsumed = true;
           speechActive = true;
+          emitSpeechStart(true);
           silenceMs = wakeSilenceMs;
           if (active) setState("listening");
         }
@@ -1355,6 +1375,11 @@ function createAsrEngine(settings, sessionId) {
           if (attempt === MAX_FINAL_ATTEMPTS - 1) console.warn("[dsh-voice-mode] finalize response is not JSON (retries exhausted)");
           continue;
         }
+        if (out.dropped) {
+          if (canSettle()) restoreState();
+          settle(null);
+          return;
+        }
         const rawText = out.text ?? "";
         const finalText = consumedWake ? stripWakePrefix(rawText, wakeWord) : rawText;
         const english = out.model ? out.model === "en" : requestedEnglish;
@@ -1376,6 +1401,8 @@ function createAsrEngine(settings, sessionId) {
           if (wasHoldTrimmed) emit(noticeListeners, "holdTrimmedNotice");
           settle({ text: finalText, meta });
         } else {
+          const wakeOnly = consumedWake && !wasSalvaged;
+          emitEmptyFinal(wakeOnly);
           settle(meta.force && config.mode === "hold" && !draining ? { text: "", meta } : null);
           if (consumedWake && active && !speechActive && !holdActive) {
             setState("listening");
@@ -1392,6 +1419,10 @@ function createAsrEngine(settings, sessionId) {
       const detail = err instanceof Error ? err.stack ?? err.message : String(err);
       console.warn(`[dsh-voice-mode] finalize unexpected error (seq=${mySeq}, settled as no-emit): ${redactSecrets(detail)}`);
       settle(null);
+      if (active && discardGen === discardSnapshot) {
+        setState(speechActive || holdActive ? "speech" : wakeEnabled ? "wake" : "listening");
+        emitError("recognitionFail");
+      }
     });
   };
   let latestResidualRms = 0;
@@ -1493,6 +1524,7 @@ function createAsrEngine(settings, sessionId) {
     if (holdActive) {
       if (!speechActive) {
         speechActive = true;
+        emitSpeechStart(false);
         if (state !== "speech") setState("speech");
       }
       segmentMs += durationMs;
@@ -1547,6 +1579,7 @@ function createAsrEngine(settings, sessionId) {
         if (!speechActive) {
           beginSegment();
           speechActive = true;
+          emitSpeechStart(true);
           detectChunks = [];
           detectSent = 0;
           detectGeneration++;
@@ -1803,6 +1836,9 @@ function createAsrEngine(settings, sessionId) {
     for (const fn of list) fn();
   };
   const engine = {
+    hasActiveSpeech() {
+      return active && (speechActive || holdActive);
+    },
     get state() {
       return state;
     },
@@ -2003,6 +2039,7 @@ function createAsrEngine(settings, sessionId) {
       detectSent = 0;
       detectGeneration++;
       speechActive = true;
+      emitSpeechStart(true);
       lastPollAt = 0;
       setState("speech");
     },
@@ -2050,6 +2087,7 @@ function createAsrEngine(settings, sessionId) {
           speechMs = seededMs;
           silenceMs = 0;
           speechActive = true;
+          emitSpeechStart(true);
           uploadedSamples = 0;
           salvagedSegment = true;
           salvaged = true;
@@ -2121,6 +2159,18 @@ function createAsrEngine(settings, sessionId) {
       partialListeners.add(fn);
       return () => {
         partialListeners.delete(fn);
+      };
+    },
+    onSpeechStart(fn) {
+      speechStartListeners.add(fn);
+      return () => {
+        speechStartListeners.delete(fn);
+      };
+    },
+    onEmptyFinal(fn) {
+      emptyFinalListeners.add(fn);
+      return () => {
+        emptyFinalListeners.delete(fn);
       };
     },
     onState(fn) {
@@ -2346,7 +2396,9 @@ var zh = {
   disabled: "\u8BED\u97F3\u6A21\u5F0F\u5DF2\u7981\u7528\uFF08\u63D2\u4EF6 enabled=false\uFF09",
   sendFailKept: "\u53D1\u9001\u5931\u8D25\uFF0C\u5DF2\u4FDD\u7559\u5728\u8349\u7A3F",
   draftNotInserted: "\u8BED\u97F3\u672A\u5199\u5165\uFF0C\u672A\u53D1\u9001\u3002\u53EF\u590D\u5236\u4E0B\u65B9\u6587\u5B57\u6216\u91CD\u8BD5\u3002",
-  attachmentsChangedDraft: "\u8BED\u97F3\u5DF2\u586B\u5165\u8349\u7A3F\uFF0C\u4F46\u8BC6\u522B\u671F\u95F4\u9644\u4EF6\u53D1\u751F\u53D8\u5316\uFF0C\u672A\u81EA\u52A8\u53D1\u9001\u3002",
+  attachmentsChangedDraft: "\u8BED\u97F3\u5DF2\u586B\u5165\u8349\u7A3F\uFF1B\u8BC6\u522B\u671F\u95F4\u9644\u4EF6\u53D1\u751F\u53D8\u5316\uFF0C\u672A\u81EA\u52A8\u53D1\u9001\uFF0C\u8BF7\u68C0\u67E5\u540E\u624B\u52A8\u53D1\u9001\u3002",
+  staleInputDraft: "\u8BED\u97F3\u5DF2\u586B\u5165\u8349\u7A3F\uFF1B\u8F93\u5165\u6846\u5185\u5BB9\u521A\u521A\u53D8\u5316\uFF0C\u672A\u81EA\u52A8\u53D1\u9001\uFF0C\u8BF7\u68C0\u67E5\u540E\u624B\u52A8\u53D1\u9001\u3002",
+  recoveryTailUnresolved: "\u4E34\u65F6\u8F6C\u5199\u53EF\u80FD\u4ECD\u5728\u8349\u7A3F\u4E2D\uFF0C\u65E0\u6CD5\u786E\u8BA4\u4F4D\u7F6E\uFF0C\u672A\u81EA\u52A8\u8FFD\u52A0\uFF1B\u8BF7\u5148\u6E05\u7406\u4E34\u65F6\u6587\u5B57\uFF0C\u6216\u590D\u5236/\u4E22\u5F03\u8FD9\u6BB5\u5B9A\u7A3F\u3002",
   retryDraft: "\u91CD\u65B0\u586B\u5165\u8349\u7A3F",
   copyDraft: "\u590D\u5236\u6587\u5B57",
   copyDraftFailed: "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u4E0B\u65B9\u6587\u5B57\u3002",
@@ -2813,7 +2865,9 @@ var en = {
   disabled: "Voice mode disabled (plugin enabled=false)",
   sendFailKept: "Send failed; text kept in draft",
   draftNotInserted: "Speech could not be inserted. Nothing was sent. Copy the text below or try again.",
-  attachmentsChangedDraft: "Speech was inserted into the draft, but attachments changed while speaking, so it was not sent automatically.",
+  attachmentsChangedDraft: "Speech was inserted into the draft, but attachments changed while speaking, so it was not sent automatically. Review it and send it manually.",
+  staleInputDraft: "Speech was inserted into the draft, but the input changed during recognition, so it was not sent automatically. Review it and send it manually.",
+  recoveryTailUnresolved: "The interim transcript may still be in the draft and its position could not be verified, so the final was not appended automatically. Clear the interim text first, or copy/discard this final.",
   retryDraft: "Insert into draft",
   copyDraft: "Copy text",
   copyDraftFailed: "Copy failed \u2014 select the text below manually.",
@@ -3353,8 +3407,8 @@ async function trySteerSubmit(session, text) {
   try {
     const r = await session.prompt([{ type: "text", text }], "steer");
     return !(r && r.ok === false);
-  } catch {
-    return false;
+  } catch (e) {
+    throw e;
   }
 }
 
@@ -3373,8 +3427,9 @@ function shouldWritePartial(state) {
 function needsInsert(input) {
   return !!(input?.quotes?.length || input?.occurrences?.length || input?.claim || input?.draft?.includes("> "));
 }
-function tailSpanFor(current, written, occurrences = []) {
+function tailSpanFor(current, written, occurrences = [], hasCommandChip = false) {
   if (!written?.tail || !written.draft.endsWith(written.tail)) return null;
+  if (hasCommandChip) return null;
   if (!current.startsWith(written.draft)) return null;
   const end = written.draft.length;
   const start = end - written.tail.length;
@@ -3384,6 +3439,7 @@ function tailSpanFor(current, written, occurrences = []) {
     const chip = occurrences.some((o) => o && o.offset === end && typeof o.clipboardText === "string" && suffix.startsWith(o.clipboardText));
     if (!quote && !chip) return null;
   }
+  if (occurrences.some((o) => o && typeof o.offset === "number" && o.offset < end)) return null;
   return { start, end };
 }
 function replaceTail(actions, span, text, attachments) {
@@ -3406,13 +3462,9 @@ function draftRevision(actions) {
 function insertFinal(actions, text, attachments) {
   if (!actions?.captureInsertion || !actions.insertText) return null;
   try {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const span = actions.captureInsertion();
-      if (actions.insertText(text, { ...span, start: span.end })) {
-        return { text, revision: draftRevision(actions), attachments };
-      }
-    }
-    return null;
+    const span = actions.captureInsertion();
+    if (!actions.insertText(text, { ...span, start: span.end })) return null;
+    return { text, revision: draftRevision(actions), attachments };
   } catch {
     return null;
   }
@@ -7478,6 +7530,65 @@ var interruptFirstAt = 0;
 var isSpeechFalseRun = 0;
 var lastReenterAt = 0;
 var MAX_STASHED_DRAFTS = 16;
+function containsOwnedDraftCandidate(draft, candidate) {
+  const needle = candidate.trim().normalize("NFC");
+  if (!needle) return false;
+  const text = draft.trim().normalize("NFC");
+  if (!text) return false;
+  const isWord = (ch) => !!ch && /[\p{L}\p{M}\p{N}_]/u.test(ch);
+  const isCJK = (ch) => !!ch && /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}/u.test(ch);
+  const isMark = (ch) => !!ch && /\p{M}/u.test(ch);
+  const charAt = (index) => {
+    if (index < 0 || index >= text.length) return void 0;
+    let start = index;
+    const code = text.charCodeAt(index);
+    if (code >= 56320 && code <= 57343 && index > 0) start--;
+    const cp = text.codePointAt(start);
+    return cp === void 0 ? void 0 : String.fromCodePoint(cp);
+  };
+  const stepBack = (index) => {
+    if (index <= 0) return -1;
+    let i = index - 1;
+    const code = text.charCodeAt(i);
+    if (code >= 56320 && code <= 57343 && i > 0) i--;
+    return i;
+  };
+  const graphemeBaseBefore = (index) => {
+    let i = index;
+    while (i > 0) {
+      const start = stepBack(i);
+      if (start < 0) return void 0;
+      const ch = charAt(start);
+      if (!ch) return void 0;
+      if (!isMark(ch)) return ch;
+      i = start;
+    }
+    return void 0;
+  };
+  const needleChars = Array.from(needle);
+  const needleFirst = needleChars[0];
+  const needleLast = needleChars[needleChars.length - 1];
+  const segmenter = Intl?.Segmenter ? new Intl.Segmenter(void 0, { granularity: "grapheme" }) : null;
+  if (!segmenter) return text.includes(needle);
+  const boundaries = /* @__PURE__ */ new Set();
+  for (const part of segmenter.segment(text)) boundaries.add(part.index);
+  boundaries.add(text.length);
+  let at = text.indexOf(needle);
+  while (at >= 0) {
+    if (!boundaries.has(at) || !boundaries.has(at + needle.length)) {
+      at = text.indexOf(needle, at + 1);
+      continue;
+    }
+    const atEnd = at + needle.length === text.length;
+    const before = graphemeBaseBefore(at);
+    const after = atEnd ? void 0 : charAt(at + needle.length);
+    const leftOk = at === 0 || !isWord(before) || !isWord(needleFirst) || isCJK(before);
+    const rightOk = !isMark(after) && (atEnd || !isWord(after) || !isWord(needleLast) || isCJK(after) || isCJK(needleLast));
+    if (leftOk && rightOk) return true;
+    at = text.indexOf(needle, at + 1);
+  }
+  return false;
+}
 var stashedSessionDrafts = /* @__PURE__ */ new Map();
 var stashedTailCleanups = /* @__PURE__ */ new Map();
 function rememberTailCleanup(sessionId, preview) {
@@ -8123,6 +8234,240 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
 }
 function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
   let activeSessionId = null;
+  const draftAutoSendGuards = /* @__PURE__ */ new Map();
+  const liveHostInput = (sessionId) => {
+    if (!sessionId) return void 0;
+    try {
+      const c = ctx;
+      const scoped = c?.sessions?.scope?.(sessionId) ?? c?.sessions?.binding?.(sessionId)?.ctx;
+      if (!scoped) return void 0;
+      const conversation = scoped?.get?.("conversation") ?? scoped?.conversation ?? c?.get?.("conversation") ?? c?.conversation;
+      if (!conversation?.input?.for) return void 0;
+      const input = conversation.input.for(scoped);
+      const snap = input?.state?.getSnapshot?.();
+      return { snapshot: snap && typeof snap === "object" ? snap : void 0, input };
+    } catch {
+      return void 0;
+    }
+  };
+  const readHostInput = (sessionId) => liveHostInput(sessionId)?.snapshot;
+  const readHostToken = (sessionId) => liveHostInput(sessionId)?.input;
+  const clearDraftAutoSendGuard = (sessionId) => {
+    const guard = draftAutoSendGuards.get(sessionId);
+    if (!guard) return;
+    draftAutoSendGuards.delete(sessionId);
+    try {
+      guard.unsubscribe?.();
+    } catch {
+    }
+  };
+  const ensureDraftGuardSubscription = (sessionId, guard) => {
+    const live = liveHostInput(sessionId);
+    if (!live?.input) return;
+    if (guard.token !== void 0 && guard.token !== live.input) {
+      try {
+        guard.unsubscribe?.();
+      } catch {
+      }
+      guard.unsubscribe = void 0;
+      guard.pendingRebase = true;
+    }
+    guard.token = live.input;
+    if (guard.unsubscribe) return;
+    const state = live.input?.state;
+    if (typeof state?.subscribe !== "function") return;
+    const subscribedInput = live.input;
+    try {
+      const off = state.subscribe(() => {
+        const entry = draftAutoSendGuards.get(sessionId);
+        if (entry !== guard) return;
+        const current = liveHostInput(sessionId);
+        if (!current || current.input !== subscribedInput || guard.token !== subscribedInput) return;
+        let snap;
+        try {
+          snap = state.getSnapshot?.();
+        } catch {
+          return;
+        }
+        if (!snap || typeof snap.draft !== "string" || typeof snap.draftRev !== "number") return;
+        if (guard.pendingRebase) {
+          if (snap.draft.trim() === "") {
+            clearDraftAutoSendGuard(sessionId);
+            return;
+          }
+          guard.revision = snap.draftRev;
+          guard.pendingRebase = false;
+          return;
+        }
+        if (snap.draft.trim() === "" && guard.revision !== void 0 && snap.draftRev > guard.revision) {
+          clearDraftAutoSendGuard(sessionId);
+        }
+      });
+      if (typeof off === "function") guard.unsubscribe = off;
+    } catch {
+    }
+  };
+  const armDraftAutoSendGuard = (sessionId, revision) => {
+    if (!sessionId) return;
+    const existing = draftAutoSendGuards.get(sessionId);
+    if (existing) {
+      if (revision !== void 0 && revision >= 0) {
+        existing.revision = existing.revision === void 0 || existing.revision < 0 ? revision : Math.max(existing.revision, revision);
+      } else if (existing.revision === void 0) {
+        existing.revision = revision;
+      }
+      ensureDraftGuardSubscription(sessionId, existing);
+    } else {
+      const guard = { revision };
+      draftAutoSendGuards.set(sessionId, guard);
+      ensureDraftGuardSubscription(sessionId, guard);
+    }
+  };
+  const draftCandidateWatches = /* @__PURE__ */ new Map();
+  const clearDraftCandidateWatch = (sessionId, watch) => {
+    const current = draftCandidateWatches.get(sessionId);
+    if (!current || watch && current !== watch) return;
+    draftCandidateWatches.delete(sessionId);
+    try {
+      current.unsubscribe?.();
+    } catch {
+    }
+  };
+  const evaluateDraftCandidate = (sessionId, watch) => {
+    if (draftCandidateWatches.get(sessionId) !== watch) return;
+    const live = liveHostInput(sessionId);
+    if (!live) return;
+    if (watch.token !== void 0 && live.input !== void 0 && watch.token !== live.input) {
+      try {
+        watch.unsubscribe?.();
+      } catch {
+      }
+      watch.unsubscribe = void 0;
+      watch.token = live.input;
+      ensureCandidateSubscription(sessionId, watch);
+      return;
+    }
+    if (watch.token === void 0 && live.input !== void 0) watch.token = live.input;
+    const snap = live.snapshot;
+    if (!snap || typeof snap.draft !== "string") return;
+    const ids = Array.isArray(snap.attachmentIds) ? snap.attachmentIds : Array.isArray(snap.imageIds) ? snap.imageIds : void 0;
+    if (!ids) return;
+    const draft = snap.draft;
+    const owns = watch.draft !== "" && containsOwnedDraftCandidate(draft, watch.draft);
+    if (draft.trim() === "" || !owns) {
+      clearDraftCandidateWatch(sessionId, watch);
+      return;
+    }
+    if (JSON.stringify(ids) !== watch.attachments) watch.blocked = true;
+  };
+  const ensureCandidateSubscription = (sessionId, watch) => {
+    const live = liveHostInput(sessionId);
+    if (!live?.input) return;
+    if (watch.token !== void 0 && watch.token !== live.input) {
+      try {
+        watch.unsubscribe?.();
+      } catch {
+      }
+      watch.unsubscribe = void 0;
+      watch.token = live.input;
+    }
+    watch.token = live.input;
+    if (watch.unsubscribe) return;
+    const state = live.input?.state;
+    if (typeof state?.subscribe !== "function") return;
+    try {
+      const off = state.subscribe(() => {
+        const entry = draftCandidateWatches.get(sessionId);
+        if (entry !== watch) return;
+        let snap;
+        try {
+          snap = state.getSnapshot?.();
+        } catch {
+          return;
+        }
+        if (!snap || typeof snap.draft !== "string") return;
+        if (!Array.isArray(snap.attachmentIds) && !Array.isArray(snap.imageIds)) return;
+        evaluateDraftCandidate(sessionId, watch);
+      });
+      if (typeof off === "function") watch.unsubscribe = off;
+    } catch {
+    }
+  };
+  const watchDraftCandidate = (sessionId, candidate) => {
+    if (!sessionId || !candidate.draft) return;
+    clearDraftCandidateWatch(sessionId);
+    const watch = { ...candidate, blocked: false };
+    draftCandidateWatches.set(sessionId, watch);
+    ensureCandidateSubscription(sessionId, watch);
+    evaluateDraftCandidate(sessionId, watch);
+  };
+  const candidateAutoSendBlocked = (sessionId) => {
+    const watch = draftCandidateWatches.get(sessionId);
+    if (!watch) return false;
+    ensureCandidateSubscription(sessionId, watch);
+    evaluateDraftCandidate(sessionId, watch);
+    return draftCandidateWatches.get(sessionId)?.blocked === true;
+  };
+  const explicitDraftGuardBlocked = (sessionId) => {
+    const guard = draftAutoSendGuards.get(sessionId);
+    if (!guard) return false;
+    const live = liveHostInput(sessionId);
+    if (live) {
+      const snap = live.snapshot;
+      const draft = snap && typeof snap.draft === "string" ? snap.draft : void 0;
+      const rev = snap && typeof snap.draftRev === "number" ? snap.draftRev : void 0;
+      const tokenChanged = guard.token !== void 0 && live.input !== void 0 && guard.token !== live.input;
+      if (tokenChanged || guard.pendingRebase) {
+        if (draft === void 0 || rev === void 0) {
+          guard.pendingRebase = true;
+          ensureDraftGuardSubscription(sessionId, guard);
+          return true;
+        }
+        if (draft.trim() === "") {
+          clearDraftAutoSendGuard(sessionId);
+          return false;
+        }
+        guard.revision = rev;
+        guard.pendingRebase = false;
+        if (guard.token !== live.input) {
+          try {
+            guard.unsubscribe?.();
+          } catch {
+          }
+          guard.unsubscribe = void 0;
+          guard.token = live.input;
+        }
+        ensureDraftGuardSubscription(sessionId, guard);
+      } else {
+        ensureDraftGuardSubscription(sessionId, guard);
+      }
+      if (draft !== void 0 && draft.trim() === "" && guard.revision !== void 0 && rev !== void 0 && rev > guard.revision) {
+        clearDraftAutoSendGuard(sessionId);
+        return false;
+      }
+    }
+    return true;
+  };
+  const draftAutoSendBlocked = (sessionId) => {
+    const explicit = explicitDraftGuardBlocked(sessionId);
+    const candidate = candidateAutoSendBlocked(sessionId);
+    return explicit || candidate;
+  };
+  const steerRequests = /* @__PURE__ */ new Map();
+  let steerRequestSeq = 0;
+  const beginSteer = (sessionId, token) => {
+    if (!sessionId || steerRequests.has(sessionId)) return void 0;
+    const id = ++steerRequestSeq;
+    steerRequests.set(sessionId, { id, token });
+    return id;
+  };
+  const endSteer = (sessionId, requestId) => {
+    const current = steerRequests.get(sessionId);
+    if (!current || requestId === void 0 || current.id !== requestId) return false;
+    steerRequests.delete(sessionId);
+    return true;
+  };
+  const steerPending = (sessionId) => steerRequests.has(sessionId);
   let focusedSessionId = null;
   const focusOwners = /* @__PURE__ */ new Map();
   let focusOwnerTab = null;
@@ -8901,6 +9246,30 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     get activeSessionId() {
       return activeSessionId;
     },
+    readLiveInput(sessionId) {
+      return readHostInput(sessionId);
+    },
+    readLiveInputToken(sessionId) {
+      return readHostToken(sessionId);
+    },
+    setDraftAutoSendGuard(sessionId, revision) {
+      armDraftAutoSendGuard(sessionId, revision);
+    },
+    watchDraftCandidate(sessionId, candidate) {
+      watchDraftCandidate(sessionId, candidate);
+    },
+    beginSteer(sessionId, token, draft) {
+      return beginSteer(sessionId, token);
+    },
+    endSteer(sessionId, requestId) {
+      return endSteer(sessionId, requestId);
+    },
+    steerPending(sessionId) {
+      return !!sessionId && steerPending(sessionId);
+    },
+    draftAutoSendBlocked(sessionId) {
+      return !!sessionId && draftAutoSendBlocked(sessionId);
+    },
     ui,
     subscribe(fn) {
       listeners2.add(fn);
@@ -9164,6 +9533,9 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
       stopPlayback();
       listeners2.clear();
       audioListeners.clear();
+      for (const sessionId of [...draftAutoSendGuards.keys()]) clearDraftAutoSendGuard(sessionId);
+      for (const sessionId of [...draftCandidateWatches.keys()]) clearDraftCandidateWatch(sessionId);
+      steerRequests.clear();
     }
   };
   return busApi;
@@ -9452,6 +9824,16 @@ function MicButton({
   const submitTimerRef = (0, import_react3.useRef)(null);
   const autoSendTimerRef = (0, import_react3.useRef)(null);
   const autoSendPendingRef = (0, import_react3.useRef)(null);
+  const autoSendPendingIdentityRef = (0, import_react3.useRef)(void 0);
+  const ownDraftRevisionRef = (0, import_react3.useRef)(void 0);
+  const inflightCandidateRef = (0, import_react3.useRef)(void 0);
+  const steerPendingRef = (0, import_react3.useRef)(void 0);
+  const speechOpenSeqRef = (0, import_react3.useRef)(0);
+  const autoSendBlockedRef = (0, import_react3.useRef)(/* @__PURE__ */ new Map());
+  const pendingSuppressedExitRef = (0, import_react3.useRef)(false);
+  const expectedDraftRevRef = (0, import_react3.useRef)(void 0);
+  const expectedDraftRevSessionRef = (0, import_react3.useRef)(void 0);
+  const expectedDraftRevActionsRef = (0, import_react3.useRef)(void 0);
   const [unwritten, setUnwritten] = (0, import_react3.useState)(null);
   const configRequest = (0, import_react3.useRef)(0);
   const idleTimerRef = (0, import_react3.useRef)(null);
@@ -9711,7 +10093,10 @@ function MicButton({
       clearTimeout(autoSendTimerRef.current);
       autoSendTimerRef.current = null;
     }
-    if (!opts?.keepPending) autoSendPendingRef.current = null;
+    if (!opts?.keepPending) {
+      autoSendPendingRef.current = null;
+      autoSendPendingIdentityRef.current = void 0;
+    }
   };
   const correctDraft = async (text) => {
     const hint = t("correctFixing");
@@ -9735,58 +10120,369 @@ function MicButton({
       return text;
     }
   };
-  const protectedInput = () => shouldSkipDraftWriteback(quoteRef.current, attachRef.current);
-  const writeFinal = (text, composed) => {
+  const readLiveInput = () => {
+    const session = sidRef.current;
+    if (!session) return void 0;
+    let raw;
+    try {
+      raw = bus.readLiveInput?.(session);
+    } catch {
+      return void 0;
+    }
+    if (!raw || typeof raw !== "object") return void 0;
+    if (typeof raw.draft !== "string" || typeof raw.draftRev !== "number" || typeof raw.phase !== "string" || raw.phase === "" || !Array.isArray(raw.attachmentIds) && !Array.isArray(raw.imageIds) || !Array.isArray(raw.occurrences)) return void 0;
+    const rawIds = Array.isArray(raw.attachmentIds) ? raw.attachmentIds : Array.isArray(raw.imageIds) ? raw.imageIds : [];
+    let token;
+    try {
+      token = bus.readLiveInputToken?.(session);
+    } catch {
+      token = void 0;
+    }
+    return {
+      draft: typeof raw.draft === "string" ? raw.draft : "",
+      attachments: JSON.stringify(rawIds),
+      attachmentsCount: rawIds.length,
+      occurrences: Array.isArray(raw.occurrences) ? raw.occurrences : EMPTY_OCCURRENCES,
+      hasCommand: raw.claim !== void 0 && raw.claim !== null,
+      hasStructure: needsInsert(raw),
+      phase: typeof raw.phase === "string" ? raw.phase : "",
+      rev: typeof raw.draftRev === "number" ? raw.draftRev : void 0,
+      token
+    };
+  };
+  const adoptLiveInput = (live) => {
+    draftRef.current = live.draft;
+    occurrencesRef.current = live.occurrences;
+    claimRef.current = live.hasCommand;
+    quoteRef.current = live.hasStructure ? 1 : 0;
+    attachmentsRef.current = live.attachments;
+    attachRef.current = live.attachmentsCount > 0 ? 1 : 0;
+    phaseRef.current = live.phase;
+    if (live.rev !== void 0) expectedDraftRevRef.current = live.rev;
+  };
+  const refreshLiveInput = () => {
+    const live = readLiveInput();
+    if (!live) return false;
+    adoptLiveInput(live);
+    return true;
+  };
+  const protectedInput = () => {
+    const live = readLiveInput();
+    if (live) return shouldSkipDraftWriteback(live.hasStructure ? 1 : 0, live.attachmentsCount > 0 ? 1 : 0);
+    return shouldSkipDraftWriteback(quoteRef.current, attachRef.current);
+  };
+  const liveDraftRevision = () => {
+    const live = readLiveInput();
+    if (live) return live.rev;
+    try {
+      return actionsRef.current?.captureInsertion?.().draftRev;
+    } catch {
+      return void 0;
+    }
+  };
+  const noteDraftRevision = (rev) => {
+    const value = rev ?? liveDraftRevision();
+    if (typeof value === "number") {
+      expectedDraftRevRef.current = Math.max(expectedDraftRevRef.current ?? value, value);
+    }
+  };
+  const draftInputStale = () => {
+    const live = liveDraftRevision();
+    const expected = expectedDraftRevRef.current;
+    return live !== void 0 && expected !== void 0 && live !== expected;
+  };
+  const autoSendBlockedFor = (session) => {
+    if (!session) return false;
+    if (bus.draftAutoSendBlocked?.(session)) return true;
+    return autoSendBlockedRef.current.has(session);
+  };
+  const markAutoSendBlocked = (session) => {
+    if (!session) return;
+    const live = readLiveInput();
+    if (bus.setDraftAutoSendGuard) {
+      let targetRev;
+      try {
+        const raw = bus.readLiveInput?.(session);
+        if (raw && typeof raw.draftRev === "number") targetRev = raw.draftRev;
+      } catch {
+      }
+      if (targetRev === void 0 && session === sidRef.current && live) targetRev = live.rev;
+      bus.setDraftAutoSendGuard(session, targetRev ?? -1);
+      autoSendBlockedRef.current.delete(session);
+    } else {
+      autoSendBlockedRef.current.set(session, true);
+    }
+  };
+  const maybeExitSuppressed = () => {
+    if (!pendingSuppressedExitRef.current) return false;
+    const eng = engineRef.current;
+    if (!eng) {
+      pendingSuppressedExitRef.current = false;
+      return false;
+    }
+    if (eng.holding || eng.hasPendingFinals?.() || eng.hasActiveSpeech?.()) return false;
+    pendingSuppressedExitRef.current = false;
+    clearHoldExit();
+    void exitModeRef.current("manual");
+    return true;
+  };
+  const noteSubmissionGaveUp = () => {
+    const eng = engineRef.current;
+    if (eng && (eng.state === "speech" || eng.holding || eng.hasPendingFinals?.() || eng.hasActiveSpeech?.())) {
+      return;
+    }
+    if (bootNow().mode === "once" || holdReleaseExitRef.current) {
+      pendingSuppressedExitRef.current = true;
+      maybeExitSuppressed();
+    }
+  };
+  const writeFinal = (text, tailToReplace = "") => {
     const actions = actionsRef.current;
+    const hasLive = refreshLiveInput();
     if (editingLocked()) return null;
-    if (protectedInput()) return insertFinal(actions, text, attachmentsRef.current);
+    if (!hasLive) {
+      if (!text.trim()) return null;
+      return insertFinal(actions, text, attachmentsRef.current);
+    }
+    if (protectedInput()) {
+      const inserted = insertFinal(actions, text, attachmentsRef.current);
+      if (inserted) {
+        refreshLiveInput();
+        const liveNow = readLiveInput();
+        if (liveNow?.rev !== void 0) inserted.revision = liveNow.rev;
+        else noteDraftRevision(inserted.revision);
+        inserted.attachments = attachmentsRef.current;
+      }
+      return inserted;
+    }
     if (!actions?.setDraft) return null;
     try {
+      const composed = composeDraft(draftRef.current, tailToReplace, text);
       actions.setDraft(composed);
-      draftRef.current = composed;
+      if (!refreshLiveInput()) {
+        draftRef.current = composed;
+        noteDraftRevision();
+      }
       return composed;
     } catch {
       return null;
     }
   };
-  const editingLocked = () => ["submitting", "adjudicating", "sending"].includes(phaseRef.current);
-  const stillCurrent = (saved) => {
+  const editingLocked = () => {
+    const live = readLiveInput();
+    return ["submitting", "adjudicating", "sending"].includes(live?.phase || phaseRef.current);
+  };
+  const stillCurrent = (saved, identity) => {
+    refreshLiveInput();
+    const live = readLiveInput();
+    if (!live) return false;
     if (editingLocked()) return false;
+    if (identity) {
+      const sid = sidRef.current;
+      if (!sid) return false;
+      if (identity.sid !== sid) return false;
+      if (identity.token !== void 0) {
+        let tokenNow;
+        try {
+          tokenNow = bus.readLiveInputToken?.(sid);
+        } catch {
+          tokenNow = void 0;
+        }
+        if (tokenNow !== identity.token) return false;
+      }
+      if (identity.rev !== void 0 && live.rev !== void 0 && live.rev !== identity.rev) return false;
+      if (identity.attachments !== attachmentsRef.current) return false;
+    }
     if (typeof saved === "string") return !protectedInput() && draftRef.current.trim() === saved.trim();
     return saved.revision !== void 0 && saved.revision === draftRevision(actionsRef.current) && saved.attachments === attachmentsRef.current;
   };
+  const submissionStillValid = (saved, expectedDraft, expectedRev, expectedSession, expectedToken) => {
+    refreshLiveInput();
+    const live = readLiveInput();
+    if (!live) return false;
+    if (editingLocked() || autoSendBlockedFor(sidRef.current)) return false;
+    const sid = sidRef.current;
+    if (!sid) return false;
+    if (expectedSession !== void 0 && sid !== expectedSession) return false;
+    if (expectedToken !== void 0) {
+      let tokenNow;
+      try {
+        tokenNow = bus.readLiveInputToken?.(sid);
+      } catch {
+        tokenNow = void 0;
+      }
+      if (tokenNow !== expectedToken) return false;
+    }
+    if (saved && typeof saved === "object") return stillCurrent(saved);
+    if (protectedInput() || draftRef.current.trim() !== expectedDraft.trim()) return false;
+    if (expectedRev !== void 0 && live.rev !== expectedRev) return false;
+    return true;
+  };
+  const guardPendingAttachmentMismatch = () => {
+    const pending = autoSendPendingRef.current;
+    const identity = autoSendPendingIdentityRef.current;
+    if (!pending || !identity) return false;
+    const live = readLiveInput();
+    if (!live) return false;
+    const draftNow = live.draft.trim();
+    const candidateDraft = identity.draft.trim();
+    const revMatches = identity.rev === void 0 || live.rev === void 0 || live.rev === identity.rev;
+    if (draftNow === "" || !revMatches) {
+      autoSendPendingRef.current = null;
+      autoSendPendingIdentityRef.current = void 0;
+      return false;
+    }
+    if (candidateDraft === "" || !containsOwnedDraftCandidate(draftNow, candidateDraft)) {
+      autoSendPendingRef.current = null;
+      autoSendPendingIdentityRef.current = void 0;
+      return false;
+    }
+    if (live.attachments === identity.attachments) return false;
+    autoSendPendingRef.current = null;
+    autoSendPendingIdentityRef.current = void 0;
+    markAutoSendBlocked(identity.sid);
+    return true;
+  };
+  const watchCurrentDraftCandidate = (sessionId2) => {
+    const sid = sessionId2 ?? sidRef.current;
+    if (!sid) return;
+    refreshLiveInput();
+    const live = readLiveInput();
+    if (!live || !live.draft.trim()) return;
+    bus.watchDraftCandidate?.(sid, { draft: live.draft, attachments: live.attachments, token: live.token });
+  };
+  const syncPendingIdentityRevision = () => {
+    const identity = autoSendPendingIdentityRef.current;
+    if (!identity) return;
+    const live = readLiveInput();
+    if (!live || identity.sid !== sidRef.current) return;
+    if (identity.token !== void 0 && live.token !== void 0 && identity.token !== live.token) return;
+    identity.rev = live.rev;
+  };
+  const recordOwnDraftRevision = () => {
+    const live = readLiveInput();
+    if (!live || live.rev === void 0) return;
+    ownDraftRevisionRef.current = { sid: sidRef.current, token: live.token, rev: live.rev };
+  };
+  const pauseSubmissionCandidate = (snapshot2, original) => {
+    if (!refreshLiveInput()) return;
+    const live = readLiveInput();
+    if (!live) return;
+    if (original?.token !== void 0 && live.token !== void 0 && original.token !== live.token) {
+      return;
+    }
+    if (original?.invalidated) return;
+    if (protectedInput() || editingLocked()) return;
+    const current = draftRef.current;
+    const stripped = lastPartialRef.current ? composeDraft(current, lastPartialRef.current, "").trim() : current.trim();
+    if (stripped === snapshot2.trim()) {
+      const sid = sidRef.current ?? original?.sid ?? "";
+      const own = ownDraftRevisionRef.current;
+      const revTrusted = original === void 0 || original.rev === void 0 || live.rev === original.rev || own !== void 0 && own.sid === sid && own.token === live.token && own.rev === live.rev;
+      if (!revTrusted) return;
+      const attachments = original?.attachments ?? live?.attachments ?? attachmentsRef.current;
+      const token = original?.token ?? live?.token;
+      autoSendPendingRef.current = snapshot2;
+      autoSendPendingIdentityRef.current = {
+        sid,
+        token,
+        rev: live?.rev,
+        attachments,
+        draft: snapshot2
+      };
+      if (sid) {
+        bus.watchDraftCandidate?.(sid, {
+          draft: snapshot2,
+          attachments,
+          token
+        });
+      }
+    }
+  };
+  const liveTailSpanFor = (written) => {
+    if (!written?.tail) return null;
+    if (!refreshLiveInput()) return null;
+    const live = readLiveInput();
+    if (!live) return null;
+    if (written.rev === void 0 || written.token === void 0) return null;
+    if (live.token === void 0 || live.token !== written.token) return null;
+    if (live.rev !== written.rev) {
+      return null;
+    }
+    return tailSpanFor(draftRef.current, written, occurrencesRef.current, claimRef.current);
+  };
   const removeWrittenTail = (written) => {
-    if (!written?.tail || editingLocked()) return false;
-    const span = tailSpanFor(draftRef.current, written, occurrencesRef.current);
+    const hasLive = refreshLiveInput();
+    if (!hasLive || !written?.tail || editingLocked()) return false;
+    const span = liveTailSpanFor(written);
     if (!span) return false;
     const actions = actionsRef.current;
     if (actions?.captureInsertion && actions.insertText) {
       const start = span.start > 0 && draftRef.current[span.start - 1] === " " ? span.start - 1 : span.start;
       if (!replaceTail(actions, { start, end: span.end }, "", attachmentsRef.current)) return false;
-      draftRef.current = draftRef.current.slice(0, start) + draftRef.current.slice(span.end);
+      if (!refreshLiveInput()) {
+        draftRef.current = draftRef.current.slice(0, start) + draftRef.current.slice(span.end);
+        noteDraftRevision();
+      }
+      syncPendingIdentityRevision();
+      recordOwnDraftRevision();
       return true;
     }
     if (protectedInput() || typeof actions?.setDraft !== "function") return false;
     try {
       const next = composeDraft(draftRef.current, written.tail, "");
       actions.setDraft(next);
-      draftRef.current = next;
+      if (!refreshLiveInput()) {
+        draftRef.current = next;
+        noteDraftRevision();
+      }
+      syncPendingIdentityRevision();
+      recordOwnDraftRevision();
       return true;
     } catch {
       return false;
     }
   };
   const replaceWrittenTail = (written, text) => {
-    if (!written?.tail || editingLocked()) return null;
-    const span = tailSpanFor(draftRef.current, written, occurrencesRef.current);
+    const hasLive = refreshLiveInput();
+    if (!hasLive || !written?.tail || editingLocked()) return null;
+    const span = liveTailSpanFor(written);
     if (!span) return null;
     const out = replaceTail(actionsRef.current, span, text, attachmentsRef.current);
     if (!out) return null;
-    draftRef.current = draftRef.current.slice(0, span.start) + text + draftRef.current.slice(span.end);
+    if (!refreshLiveInput()) {
+      draftRef.current = draftRef.current.slice(0, span.start) + text + draftRef.current.slice(span.end);
+      noteDraftRevision(out.revision);
+    } else {
+      const liveNow = readLiveInput();
+      if (liveNow?.rev !== void 0) out.revision = liveNow.rev;
+    }
+    out.attachments = attachmentsRef.current;
     return out;
   };
   const submitDraftNow = (expectedText) => {
     cancelPendingSubmit();
+    refreshLiveInput();
+    const submitEpoch = speechOpenSeqRef.current;
+    const submitSid = sidRef.current;
+    const submitEngine = engineRef.current;
+    let submitToken;
+    try {
+      submitToken = submitSid ? bus.readLiveInputToken?.(submitSid) : void 0;
+    } catch {
+      submitToken = void 0;
+    }
+    const steerRegistry = !!(bus.beginSteer && bus.endSteer && bus.steerPending);
+    const steerBusy = submitSid ? steerRegistry ? bus.steerPending(submitSid) === true : steerPendingRef.current?.sid === submitSid : false;
+    if (steerBusy) {
+      markAutoSendBlocked(submitSid);
+      return;
+    }
+    const baseRev = liveDraftRevision();
+    if (autoSendBlockedFor(sidRef.current)) {
+      cancelAutoSend();
+      return;
+    }
     const actions = actionsRef.current;
     const submitFn = actions?.submit;
     if (typeof submitFn !== "function") {
@@ -9799,15 +10495,47 @@ function MicButton({
       submitInFlightRef.current = false;
       return;
     }
+    if (!submissionStillValid(expectedText, draftSnapshot, baseRev, submitSid, submitToken)) {
+      noteSubmissionGaveUp();
+      return;
+    }
+    const liveAtSubmit = readLiveInput();
+    const candidateIdentity = {
+      sid: submitSid ?? sidRef.current ?? "",
+      token: submitToken,
+      rev: baseRev,
+      attachments: liveAtSubmit?.attachments ?? attachmentsRef.current,
+      draft: liveAtSubmit?.draft ?? draftRef.current
+    };
+    inflightCandidateRef.current = candidateIdentity;
+    watchCurrentDraftCandidate(submitSid);
     const runSubmit = (submitText) => {
+      const snapshot2 = submitText.trim() || draftSnapshot;
+      if (!submissionStillValid(expectedText, draftSnapshot, baseRev, submitSid, submitToken)) {
+        if (inflightCandidateRef.current === candidateIdentity) inflightCandidateRef.current = void 0;
+        noteSubmissionGaveUp();
+        return;
+      }
       submitInFlightRef.current = true;
       if (bootNow().mode === "once") beginOnceWait();
-      const snapshot2 = submitText.trim() || draftSnapshot;
+      if (inflightCandidateRef.current === candidateIdentity) inflightCandidateRef.current = void 0;
       let wroteBack = false;
+      let expectedRev = baseRev;
       if (snapshot2 !== draftSnapshot && typeof actions?.setDraft === "function") {
         try {
           actions.setDraft(snapshot2);
           wroteBack = true;
+          noteDraftRevision();
+          refreshLiveInput();
+          expectedRev = liveDraftRevision();
+          const liveAfterWrite = readLiveInput();
+          if (liveAfterWrite) {
+            candidateIdentity.draft = liveAfterWrite.draft;
+            candidateIdentity.rev = liveAfterWrite.rev;
+            candidateIdentity.attachments = liveAfterWrite.attachments;
+            candidateIdentity.token = liveAfterWrite.token ?? candidateIdentity.token;
+          }
+          watchCurrentDraftCandidate(submitSid);
         } catch {
         }
       }
@@ -9829,8 +10557,7 @@ function MicButton({
         let retryCount = 0;
         submitTimerRef.current = setInterval(() => {
           retryCount++;
-          const phase = phaseRef.current;
-          if (retryCount > 3 || phase === "submitting" || phase === "adjudicating" || phase === "sending" || protectedInput() || draftRef.current.trim() !== (wroteBack ? snapshot2 : draftSnapshot)) {
+          if (retryCount > 3 || speechOpenSeqRef.current !== submitEpoch || !submissionStillValid(void 0, wroteBack ? snapshot2 : draftSnapshot, expectedRev, submitSid, submitToken)) {
             cancelPendingSubmit();
             return;
           }
@@ -9840,19 +10567,59 @@ function MicButton({
       const sid = inserted ? null : sidRef.current;
       if (sid && shouldSteerSubmit(runningRef.current, snapshot2)) {
         const cycle = correctCycleRef.current;
-        const unchanged = () => cycle === correctCycleRef.current && sid === sidRef.current && !protectedInput() && !editingLocked() && draftRef.current.trim() === (wroteBack ? snapshot2 : draftSnapshot);
-        void bus.steerSubmit(sid, snapshot2).then((delivered) => {
-          if (!unchanged()) return;
-          if (delivered) {
+        const baseline = wroteBack ? snapshot2 : draftSnapshot;
+        const unchanged = () => {
+          if (!refreshLiveInput()) return false;
+          return cycle === correctCycleRef.current && sid === sidRef.current && (submitToken === void 0 || (() => {
             try {
-              actions?.setDraft?.("");
+              return bus.readLiveInputToken?.(sid) === submitToken;
             } catch {
+              return false;
+            }
+          })()) && (expectedRev === void 0 || liveDraftRevision() === expectedRev) && !autoSendBlockedFor(sid) && !protectedInput() && !editingLocked() && draftRef.current.trim() === baseline;
+        };
+        const steerRegistry2 = !!(bus.beginSteer && bus.endSteer && bus.steerPending);
+        const requestId = steerRegistry2 ? bus.beginSteer(sid, submitToken, baseline) : void 0;
+        if (steerRegistry2 && requestId === void 0) {
+          markAutoSendBlocked(sid);
+          return;
+        }
+        steerPendingRef.current = { sid };
+        void bus.steerSubmit(sid, snapshot2).then((delivered) => {
+          const requestOwned = steerRegistry2 ? bus.endSteer(sid, requestId) : true;
+          if (!requestOwned) return;
+          if (!steerRegistry2) steerPendingRef.current = void 0;
+          if (speechOpenSeqRef.current !== submitEpoch) {
+            markAutoSendBlocked(sid);
+            return;
+          }
+          if (delivered) {
+            if (unchanged()) {
+              try {
+                actions?.setDraft?.("");
+                noteDraftRevision();
+              } catch {
+              }
+            }
+            const liveOk = refreshLiveInput();
+            const liveNow = readLiveInput();
+            const sameToken = submitToken === void 0 || liveNow?.token === submitToken;
+            if (!(liveOk && liveNow && sameToken && liveNow.draft.trim() === "")) {
+              markAutoSendBlocked(sid);
             }
             return;
           }
+          if (!unchanged()) return;
           submitViaQueue();
         }).catch(() => {
-          if (unchanged()) submitViaQueue();
+          const requestOwned = steerRegistry2 ? bus.endSteer(sid, requestId) : true;
+          if (!requestOwned) return;
+          if (!steerRegistry2) steerPendingRef.current = void 0;
+          if (speechOpenSeqRef.current !== submitEpoch) {
+            markAutoSendBlocked(sid);
+            return;
+          }
+          markAutoSendBlocked(sid);
         });
         return;
       }
@@ -9861,12 +10628,39 @@ function MicButton({
     if (!inserted && bootNow().llmCorrect === true && !draftSnapshot.startsWith("/")) {
       const myCycle = ++correctCycleRef.current;
       void correctDraft(draftSnapshot).then((finalText) => {
-        if (correctCycleRef.current !== myCycle) return;
-        if (protectedInput() || editingLocked() || expectedText === void 0 && bootNow().autoSend === false) return;
-        if (submitInFlightRef.current) return;
+        refreshLiveInput();
+        if (correctCycleRef.current !== myCycle) {
+          if (inflightCandidateRef.current === candidateIdentity) inflightCandidateRef.current = void 0;
+          if (bootNow().autoSend === false && submitSid === sidRef.current && engineRef.current === submitEngine && speechOpenSeqRef.current === submitEpoch) noteSubmissionGaveUp();
+          return;
+        }
+        if (speechOpenSeqRef.current !== submitEpoch) {
+          pauseSubmissionCandidate(draftSnapshot, candidateIdentity);
+          resumePausedCandidateIfIdle();
+          if ((!autoSendPendingRef.current || bootNow().autoSend === false) && !autoSendTimerRef.current) {
+            noteSubmissionGaveUp();
+          }
+          if (inflightCandidateRef.current === candidateIdentity) inflightCandidateRef.current = void 0;
+          return;
+        }
+        if (autoSendBlockedFor(sidRef.current) || protectedInput() || editingLocked() || bootNow().autoSend === false) {
+          if (inflightCandidateRef.current === candidateIdentity) inflightCandidateRef.current = void 0;
+          noteSubmissionGaveUp();
+          return;
+        }
+        if (submitInFlightRef.current) {
+          if (inflightCandidateRef.current === candidateIdentity) inflightCandidateRef.current = void 0;
+          return;
+        }
         if (draftRef.current.trim() !== draftSnapshot) {
           const stripped = lastPartialRef.current ? composeDraft(draftRef.current, lastPartialRef.current, "").trim() : draftRef.current.trim();
-          if (stripped === draftSnapshot) autoSendPendingRef.current = draftSnapshot;
+          if (stripped === draftSnapshot) {
+            pauseSubmissionCandidate(draftSnapshot, candidateIdentity);
+            resumePausedCandidateIfIdle();
+          } else {
+            noteSubmissionGaveUp();
+          }
+          if (inflightCandidateRef.current === candidateIdentity) inflightCandidateRef.current = void 0;
           return;
         }
         runSubmit(finalText);
@@ -9877,21 +10671,81 @@ function MicButton({
   };
   const scheduleAutoSend = (snapshot2) => {
     cancelAutoSend();
+    const targetSid = sidRef.current;
+    if (!targetSid) return;
+    if (autoSendBlockedFor(targetSid)) return;
+    pendingSuppressedExitRef.current = false;
+    refreshLiveInput();
+    const liveAtSchedule = readLiveInput();
+    const identity = {
+      sid: targetSid,
+      token: liveAtSchedule?.token,
+      rev: liveAtSchedule?.rev,
+      attachments: typeof snapshot2 === "object" ? snapshot2.attachments : attachmentsRef.current,
+      draft: liveAtSchedule?.draft ?? draftRef.current
+    };
     autoSendPendingRef.current = snapshot2;
+    autoSendPendingIdentityRef.current = identity;
+    bus.watchDraftCandidate?.(targetSid, {
+      draft: identity.draft,
+      attachments: identity.attachments,
+      token: identity.token
+    });
     autoSendTimerRef.current = setTimeout(() => {
       autoSendTimerRef.current = null;
+      refreshLiveInput();
+      if (guardPendingAttachmentMismatch()) {
+        if (bootNow().mode === "once" || holdReleaseExitRef.current) pendingSuppressedExitRef.current = true;
+        maybeExitSuppressed();
+        return;
+      }
+      if (autoSendBlockedFor(targetSid)) {
+        autoSendPendingRef.current = null;
+        autoSendPendingIdentityRef.current = void 0;
+        if (bootNow().mode === "once" || holdReleaseExitRef.current) {
+          pendingSuppressedExitRef.current = true;
+          maybeExitSuppressed();
+        }
+        return;
+      }
       const eng = engineRef.current;
       if (eng?.hasPendingFinals?.()) return;
       autoSendPendingRef.current = null;
+      autoSendPendingIdentityRef.current = void 0;
       if (eng && eng.holding) return;
       if (bus.ui.playing) return;
       if (bootNow().autoSend === false) {
         if (bootNow().mode === "once") void exitModeRef.current("manual");
         return;
       }
-      if (!stillCurrent(snapshot2)) return;
-      submitDraftNow(typeof snapshot2 === "string" ? void 0 : snapshot2);
+      if (!refreshLiveInput()) {
+        if (bootNow().mode === "once" || holdReleaseExitRef.current) {
+          pendingSuppressedExitRef.current = true;
+          maybeExitSuppressed();
+        }
+        return;
+      }
+      if (!stillCurrent(snapshot2, identity)) {
+        if (bootNow().mode === "once" || holdReleaseExitRef.current) {
+          pendingSuppressedExitRef.current = true;
+          maybeExitSuppressed();
+        }
+        return;
+      }
+      submitDraftNow(snapshot2);
     }, AUTO_SEND_EXTRA_MS);
+  };
+  const resumePausedCandidateIfIdle = () => {
+    const pending = autoSendPendingRef.current;
+    if (!pending) return;
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (eng.state !== "listening" && eng.state !== "wake") return;
+    if (eng.hasPendingFinals?.() || eng.hasActiveSpeech?.()) return;
+    if (lastPartialRef.current) return;
+    if (autoSendTimerRef.current) return;
+    if (bootNow().autoSend === false) return;
+    scheduleAutoSend(pending);
   };
   const clearOnce = () => {
     const o = onceRef.current;
@@ -9954,6 +10808,7 @@ function MicButton({
   const exitMode = async (reason, overrideSid) => {
     if (localRef.current === "off") return;
     enterEpochRef.current++;
+    pendingSuppressedExitRef.current = false;
     const sid = overrideSid ?? sidRef.current;
     pendingHoldRef.current = false;
     pendingHoldReleaseRef.current = false;
@@ -9998,6 +10853,7 @@ function MicButton({
   const enterMode = async () => {
     const sid = sidRef.current;
     if (!sid || localRef.current !== "off" || document.hidden) return;
+    pendingSuppressedExitRef.current = false;
     isSpeechTrueCount = 0;
     isSpeechFalseRun = 0;
     micReadyRef.current = false;
@@ -10111,9 +10967,12 @@ function MicButton({
         silenceMs,
         sessionId: sid
       });
+      let segmentSeen = false;
       const hardBreak = async () => {
         const resumeOnce = (bootNow().mode === "once" || bootNow().mode === "hold") && onceRef.current !== null;
         if (resumeOnce) {
+          segmentSeen = false;
+          speechOpenSeqRef.current++;
           clearOnce();
           resetIdle();
         }
@@ -10313,59 +11172,123 @@ function MicButton({
       } catch {
       }
       let spokenAttachments;
+      let speechStartSeen = false;
       let preview;
+      let heldDraft = null;
+      let heldDraftIdentity;
+      const syncHeldDraftRevision = () => {
+        if (!heldDraftIdentity) return;
+        const live = readLiveInput();
+        if (!live || heldDraftIdentity.sid !== sid) return;
+        if (heldDraftIdentity.token !== void 0 && live.token !== void 0 && heldDraftIdentity.token !== live.token) return;
+        heldDraftIdentity.rev = live.rev;
+      };
+      engine.onSpeechStart?.((fresh) => {
+        if (engineRef.current !== engine) return;
+        speechOpenSeqRef.current++;
+        refreshLiveInput();
+        autoSendBlockedFor(sid);
+        if (guardPendingAttachmentMismatch() && (bootNow().mode === "once" || holdReleaseExitRef.current)) {
+          pendingSuppressedExitRef.current = true;
+        }
+        cancelAutoSend({ keepPending: true });
+        speechStartSeen = true;
+        if (!engine.hasPendingFinals?.() && (fresh || !engine.holding)) spokenAttachments = attachmentsRef.current;
+      });
+      engine.onEmptyFinal?.((wakeOnly) => {
+        if (engineRef.current !== engine) return;
+        if (!wakeOnly) segmentSeen = true;
+      });
       engine.onState((s) => {
         if (engineRef.current !== engine) return;
+        refreshLiveInput();
         bus.setUi({ state: s });
         if (s === "speech") {
-          spokenAttachments ??= attachmentsRef.current;
+          if (!speechStartSeen && !engine.holding && !engine.hasPendingFinals?.()) {
+            spokenAttachments = attachmentsRef.current;
+          } else {
+            spokenAttachments ??= attachmentsRef.current;
+          }
           cancelAutoSend({ keepPending: true });
         }
         if (s === "listening" || s === "wake") {
+          if (engine.hasActiveSpeech?.() && spokenAttachments === void 0) {
+            spokenAttachments = attachmentsRef.current;
+          }
           setTimeout(() => {
             const current = engineRef.current;
             if (current !== engine) return;
+            refreshLiveInput();
             const pendingFinals = current.hasPendingFinals?.() === true;
-            if (current.state !== "speech" && !pendingFinals) spokenAttachments = void 0;
+            const activeSpeech = current.hasActiveSpeech?.() === true;
+            if (current.state !== "speech" && !pendingFinals && !activeSpeech) spokenAttachments = void 0;
+            if (activeSpeech && spokenAttachments === void 0) spokenAttachments = attachmentsRef.current;
+            if (activeSpeech) return;
             if (localRef.current !== "on" || onceRef.current) {
               autoSendPendingRef.current = null;
+              autoSendPendingIdentityRef.current = void 0;
               return;
             }
             if (typeof document !== "undefined" && document.hidden) {
               autoSendPendingRef.current = null;
+              autoSendPendingIdentityRef.current = void 0;
               return;
             }
             if (current.state === "speech") return;
             if (pendingFinals) return;
             if (lastPartialRef.current) {
               const written = preview;
-              const recovered = composeDraft(draftRef.current, lastPartialRef.current, "");
               lastPartialRef.current = "";
               preview = void 0;
               if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null;
-              if (protectedInput()) {
-                if (!removeWrittenTail(written)) {
-                  cancelAutoSend();
-                  return;
-                }
-              } else if (writeFinal("", recovered) === null) {
+              let cleaned = true;
+              if (!written || !removeWrittenTail(written)) {
                 cancelAutoSend();
-                return;
+                cleaned = false;
+                heldDraft = null;
+                heldDraftIdentity = void 0;
+              } else {
+                syncHeldDraftRevision();
               }
-              bus.setUi({ partial: "" });
+              if (cleaned) bus.setUi({ partial: "" });
+            }
+            if (maybeExitSuppressed()) return;
+            if (guardPendingAttachmentMismatch()) {
+              if (bootNow().mode === "once" || holdReleaseExitRef.current) pendingSuppressedExitRef.current = true;
+              if (maybeExitSuppressed()) return;
+            }
+            if (autoSendBlockedFor(sidRef.current)) {
+              autoSendPendingRef.current = null;
+              autoSendPendingIdentityRef.current = void 0;
+              if (bootNow().mode === "once" && segmentSeen || holdReleaseExitRef.current) {
+                pendingSuppressedExitRef.current = true;
+                maybeExitSuppressed();
+              }
+              return;
             }
             const pending = autoSendPendingRef.current;
-            if (!pending) return;
+            if (!pending) {
+              if (bootNow().mode === "once" && segmentSeen && !inflightCandidateRef.current && !autoSendTimerRef.current && !pendingFinals && !activeSpeech) {
+                pendingSuppressedExitRef.current = true;
+                maybeExitSuppressed();
+              }
+              return;
+            }
             if (autoSendTimerRef.current) return;
-            if (!stillCurrent(pending)) {
+            if (!stillCurrent(pending, autoSendPendingIdentityRef.current)) {
               autoSendPendingRef.current = null;
+              autoSendPendingIdentityRef.current = void 0;
+              if (bootNow().mode === "once" || holdReleaseExitRef.current) {
+                pendingSuppressedExitRef.current = true;
+                maybeExitSuppressed();
+              }
               return;
             }
             scheduleAutoSend(pending);
           }, 0);
         }
         if (s === "idle") {
-          if (!engine.hasPendingFinals?.()) spokenAttachments = void 0;
+          if (!engine.hasPendingFinals?.() && !engine.hasActiveSpeech?.()) spokenAttachments = void 0;
           cancelAutoSend();
           if (!onceRef.current) resetIdle();
         }
@@ -10379,19 +11302,10 @@ function MicButton({
         if (key === "backchannelDropped") {
           if (lastPartialRef.current) {
             const written = preview;
-            const composed = composeDraft(draftRef.current, lastPartialRef.current, "");
             lastPartialRef.current = "";
             preview = void 0;
             if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null;
-            if (protectedInput()) {
-              removeWrittenTail(written);
-            } else {
-              try {
-                actionsRef.current?.setDraft?.(composed);
-                draftRef.current = composed;
-              } catch {
-              }
-            }
+            if (written) removeWrittenTail(written);
           }
           bus.setUi({ partial: "" });
         }
@@ -10403,10 +11317,11 @@ function MicButton({
         const next = cur.length < WAVE_BARS ? [...cur, l] : [...cur.slice(1), l];
         bus.setUi({ levels: next });
       });
-      let heldDraft = null;
       engine.onPartial((text) => {
         if (engineRef.current !== engine || onceRef.current) return;
-        spokenAttachments ??= attachmentsRef.current;
+        const hasLivePartial = refreshLiveInput();
+        autoSendBlockedFor(sidRef.current);
+        if (!spokenAttachments && engineRef.current?.state !== "wake") spokenAttachments = attachmentsRef.current;
         bus.setUi({ partial: text });
         if (!text) {
           if (engineRef.current?.state === "speech") cancelAutoSend({ keepPending: true });
@@ -10420,15 +11335,54 @@ function MicButton({
         cancelAutoSend({ keepPending: true });
         const partialActions = actionsRef.current;
         if (typeof partialActions?.setDraft !== "function") return;
+        if (lastPartialRef.current) {
+          const oldSpan = liveTailSpanFor(preview);
+          if (!oldSpan) return;
+        }
+        if (!hasLivePartial) return;
+        const liveBefore = readLiveInput();
+        const priorOwn = ownDraftRevisionRef.current;
+        if (liveBefore) {
+          const ownMatches = priorOwn !== void 0 && priorOwn.sid === sid && priorOwn.token === liveBefore.token && priorOwn.rev === liveBefore.rev;
+          if (!ownMatches) {
+            const inflight = inflightCandidateRef.current;
+            if (inflight && inflight.sid === sid && liveBefore.rev !== inflight.rev) inflight.invalidated = true;
+            if (heldDraftIdentity && heldDraftIdentity.rev !== void 0 && liveBefore.rev !== heldDraftIdentity.rev) {
+              heldDraft = null;
+              heldDraftIdentity = void 0;
+            }
+            const pendingIdentity = autoSendPendingIdentityRef.current;
+            if (pendingIdentity && pendingIdentity.rev !== void 0 && liveBefore.rev !== pendingIdentity.rev) {
+              autoSendPendingRef.current = null;
+              autoSendPendingIdentityRef.current = void 0;
+            }
+          }
+        }
         const composed = composeDraft(draftRef.current, lastPartialRef.current, text);
         if (!composed) return;
         if (shouldSkipDraftWriteback(quoteRef.current, attachRef.current) || editingLocked() || stashedSessionDrafts.has(sid)) return;
         try {
           partialActions.setDraft(composed);
-          draftRef.current = composed;
-          lastPartialRef.current = text.trim();
-          preview = { draft: composed, tail: lastPartialRef.current };
-          currentPreviewRef.current = { sid, preview };
+          const liveRefreshed = refreshLiveInput();
+          const liveAfter = readLiveInput();
+          if (!liveRefreshed) {
+            draftRef.current = composed;
+            noteDraftRevision();
+          }
+          const writtenDraft = draftRef.current;
+          if (liveRefreshed) recordOwnDraftRevision();
+          const tail = text.trim();
+          if (liveRefreshed && liveAfter && writtenDraft.endsWith(tail)) {
+            lastPartialRef.current = tail;
+            preview = { draft: writtenDraft, tail, rev: liveAfter.rev, token: liveAfter.token };
+            currentPreviewRef.current = { sid, preview };
+            syncPendingIdentityRevision();
+            syncHeldDraftRevision();
+          } else {
+            lastPartialRef.current = "";
+            preview = void 0;
+            if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null;
+          }
         } catch {
         }
       });
@@ -10442,26 +11396,38 @@ function MicButton({
           }
           return;
         }
+        segmentSeen = true;
         if (onceRef.current) return;
         const written = preview;
         resetIdle();
         submitInFlightRef.current = false;
+        const hasLiveInput = refreshLiveInput();
+        const guardAtEntry = autoSendBlockedFor(sid);
         bus.setUi({ partial: "" });
         if (!trimmed) {
           if (written && meta?.force) {
-            if (protectedInput()) {
-              removeWrittenTail(written);
-            } else if (draftRef.current === written.draft) {
-              writeFinal("", composeDraft(written.draft, written.tail, ""));
+            if (!removeWrittenTail(written)) {
+              cancelAutoSend();
+              heldDraft = null;
+              heldDraftIdentity = void 0;
+            } else {
+              syncHeldDraftRevision();
             }
             lastPartialRef.current = "";
             preview = void 0;
             if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null;
           }
+          if (autoSendBlockedFor(sid)) {
+            heldDraft = null;
+            heldDraftIdentity = void 0;
+            if (bootNow().mode === "once" || holdReleaseExitRef.current) pendingSuppressedExitRef.current = true;
+          }
           if (meta?.force && heldDraft && !engine.holding && !engine.hasPendingFinals?.()) {
             const saved = heldDraft;
+            const savedIdentity = heldDraftIdentity;
             heldDraft = null;
-            if (!document.hidden && bootNow().mode === "hold" && bootNow().autoSend !== false && !stashedSessionDrafts.has(sid) && stillCurrent(saved)) {
+            heldDraftIdentity = void 0;
+            if (!document.hidden && bootNow().mode === "hold" && bootNow().autoSend !== false && !stashedSessionDrafts.has(sid) && stillCurrent(saved, savedIdentity)) {
               if (holdReleaseExitRef.current) {
                 clearHoldExit();
                 beginOnceWait();
@@ -10470,59 +11436,86 @@ function MicButton({
               return;
             }
           }
-          if (holdReleaseExitRef.current && meta?.force) {
+          if (holdReleaseExitRef.current && meta?.force && !pendingSuppressedExitRef.current) {
             clearHoldExit();
             setTimeout(() => {
               if (!holdPtrRef.current) void exitModeRef.current("manual");
             }, 300);
           }
+          maybeExitSuppressed();
           return;
         }
         heldDraft = null;
+        heldDraftIdentity = void 0;
         preview = void 0;
         if (currentPreviewRef.current?.sid === sid) currentPreviewRef.current = null;
+        if (guardPendingAttachmentMismatch() && (bootNow().mode === "once" || holdReleaseExitRef.current)) {
+          pendingSuppressedExitRef.current = true;
+        }
         cancelAutoSend();
         cancelPendingSubmit();
         correctCycleRef.current++;
+        const staleInput = !hasLiveInput && draftInputStale();
         const attachmentsChanged = spokenAttachments !== void 0 && spokenAttachments !== attachmentsRef.current;
-        if (!engine.holding && !engine.hasPendingFinals?.()) spokenAttachments = void 0;
-        const changedToRich = lastPartialRef.current !== "" && protectedInput();
-        const composed = composeDraft(draftRef.current, lastPartialRef.current, trimmed);
+        const steerOverlap = bus.beginSteer && bus.endSteer && bus.steerPending ? bus.steerPending(sid) === true : steerPendingRef.current?.sid === sid;
+        const activeSpeech = engine.hasActiveSpeech?.() === true;
+        if (!engine.holding && !engine.hasPendingFinals?.() && !activeSpeech) spokenAttachments = void 0;
+        const tailPending = lastPartialRef.current !== "";
         lastPartialRef.current = "";
-        let nextDraft;
-        let suppressAutoSend = false;
-        if (stashedSessionDrafts.has(sid)) {
-          if (changedToRich) removeWrittenTail(written);
+        let nextDraft = null;
+        let suppressAutoSend = staleInput || !hasLiveInput || steerOverlap;
+        let tailUnresolved = false;
+        if (staleInput && tailPending) {
+          tailUnresolved = true;
+        } else if (stashedSessionDrafts.has(sid)) {
+          if (tailPending) tailUnresolved = !removeWrittenTail(written);
           nextDraft = null;
+        } else if (tailPending) {
+          const span = liveTailSpanFor(written);
+          if (span) {
+            nextDraft = replaceWrittenTail(written, trimmed);
+            if (nextDraft && !protectedInput()) nextDraft = draftRef.current;
+            if (nextDraft === null && !actionsRef.current?.insertText && !protectedInput()) {
+              nextDraft = writeFinal(trimmed, written?.tail ?? "");
+            }
+          }
+          if (nextDraft === null) tailUnresolved = true;
+          if (attachmentsChanged) suppressAutoSend = true;
         } else if (attachmentsChanged) {
           suppressAutoSend = true;
-          if (changedToRich) {
-            nextDraft = replaceWrittenTail(written, trimmed);
-            if (nextDraft === null) removeWrittenTail(written);
-          } else {
-            nextDraft = writeFinal(trimmed, composed);
-          }
-        } else if (changedToRich) {
-          nextDraft = replaceWrittenTail(written, trimmed);
+          nextDraft = writeFinal(trimmed);
         } else {
-          nextDraft = writeFinal(trimmed, composed);
+          nextDraft = writeFinal(trimmed);
         }
         if (nextDraft === null) {
-          retainFinal(sid, trimmed);
-          if (!engine.holding && !engine.hasPendingFinals?.() && (holdReleaseExitRef.current || bootNow().mode === "once")) {
-            void exitModeRef.current("manual");
-          }
+          stashSessionDraft(sid, trimmed, true, tailUnresolved ? written : void 0);
+          if (holdReleaseExitRef.current || bootNow().mode === "once") pendingSuppressedExitRef.current = true;
+          maybeExitSuppressed();
           return;
         }
-        if (suppressAutoSend) {
-          if (bootNow().autoSend !== false) bus.setNotice(t("attachmentsChangedDraft"));
-          if (!engine.holding && !engine.hasPendingFinals?.() && (holdReleaseExitRef.current || bootNow().mode === "once")) {
-            void exitModeRef.current("manual");
+        const hadGuard = guardAtEntry || autoSendBlockedFor(sid);
+        if (suppressAutoSend || hadGuard) markAutoSendBlocked(sid);
+        if (suppressAutoSend || hadGuard || autoSendBlockedFor(sid)) {
+          if (suppressAutoSend && bootNow().autoSend !== false && !steerOverlap) {
+            bus.setNotice(t(staleInput && !attachmentsChanged ? "staleInputDraft" : "attachmentsChangedDraft"));
           }
+          if (holdReleaseExitRef.current || bootNow().mode === "once") pendingSuppressedExitRef.current = true;
+          maybeExitSuppressed();
           return;
         }
+        watchCurrentDraftCandidate(sid);
         if (meta?.force && bootNow().mode === "hold" && (engine.holding || engine.hasPendingFinals?.())) {
-          if (bootNow().autoSend !== false) heldDraft = nextDraft;
+          if (bootNow().autoSend !== false) {
+            heldDraft = nextDraft;
+            const liveNow = readLiveInput();
+            heldDraftIdentity = liveNow ? {
+              sid,
+              token: liveNow.token,
+              rev: liveNow.rev,
+              attachments: liveNow.attachments,
+              draft: liveNow.draft
+            } : void 0;
+          }
           return;
         }
         if (holdReleaseExitRef.current && meta?.force) {
@@ -10672,9 +11665,19 @@ function MicButton({
       setUnwritten({ sid, text: saved2.text });
     };
     if (saved) {
+      refreshLiveInput();
       const preview = saved.preview;
       const modified = preview && (protectedInput() || draftRef.current !== preview.draft);
-      if (saved.manual || modified || writeFinal(saved.text, composeDraft(draftRef.current, preview?.tail ?? "", saved.text)) === null) {
+      if (saved.manual || modified) {
+        showPending(sessionId);
+      } else if (preview?.tail) {
+        const span = liveTailSpanFor(preview);
+        if (!span) showPending(sessionId);
+        else if (replaceWrittenTail(preview, saved.text)) stashedSessionDrafts.delete(sessionId);
+        else if (!actionsRef.current?.insertText && !protectedInput() && writeFinal(saved.text, preview.tail) !== null) {
+          stashedSessionDrafts.delete(sessionId);
+        } else showPending(sessionId);
+      } else if (writeFinal(saved.text) === null) {
         showPending(sessionId);
       } else stashedSessionDrafts.delete(sessionId);
     }
@@ -10704,10 +11707,11 @@ function MicButton({
         holdPtrRef.current = null;
         holdCtrlRef.current = manualHoldRef.current = pendingHoldRef.current = pendingHoldReleaseRef.current = false;
         setHolding(false);
-        if (lastPartialRef.current && !protectedInput()) {
-          writeFinal("", composeDraft(draftRef.current, lastPartialRef.current, ""));
-        }
+        const currentPreview = currentPreviewRef.current;
+        const written = currentPreview && currentPreview.sid === sessionId ? currentPreview.preview : void 0;
+        if (written) removeWrittenTail(written);
         lastPartialRef.current = "";
+        if (currentPreviewRef.current?.sid === sessionId) currentPreviewRef.current = null;
         engine.setMode?.(next.mode === "hold" ? "hold" : "toggle");
         bus.setUi({ partial: "" });
       });
@@ -10980,14 +11984,11 @@ function MicButton({
           hiddenFlushRef.current = p;
           void p.then((flushed) => {
             if (!flushed && lastPartialRef.current && sidRef.current === flushSid) {
-              const cleaned = composeDraft(draftRef.current, lastPartialRef.current, "");
+              const currentPreview = currentPreviewRef.current;
+              const written = currentPreview && currentPreview.sid === flushSid ? currentPreview.preview : void 0;
               lastPartialRef.current = "";
-              if (!shouldSkipDraftWriteback(quoteRef.current, attachRef.current)) {
-                try {
-                  actionsRef.current?.setDraft?.(cleaned);
-                } catch {
-                }
-              }
+              if (currentPreviewRef.current?.sid === flushSid) currentPreviewRef.current = null;
+              if (written) removeWrittenTail(written);
             }
             if (pausedForHiddenRef.current) bus.setUi({ partial: "", levels: [] });
           }).finally(() => {
@@ -11034,11 +12035,28 @@ function MicButton({
   const liveDraft = useInputHook((s) => s?.draft ?? "") ?? "";
   const draftRef = (0, import_react3.useRef)("");
   draftRef.current = liveDraft;
+  const liveDraftRev = useInputHook((s) => typeof s?.draftRev === "number" ? s.draftRev : void 0) ?? void 0;
+  if (expectedDraftRevSessionRef.current !== sessionId || expectedDraftRevActionsRef.current !== inputActions) {
+    expectedDraftRevRef.current = liveDraftRev;
+    expectedDraftRevSessionRef.current = sessionId;
+    expectedDraftRevActionsRef.current = inputActions;
+  } else if (liveDraftRev !== void 0) {
+    const known = expectedDraftRevRef.current;
+    expectedDraftRevRef.current = known === void 0 ? liveDraftRev : Math.max(known, liveDraftRev);
+  }
+  if (sessionId && autoSendBlockedRef.current.has(sessionId)) {
+    if (liveDraft.trim() !== "") autoSendBlockedRef.current.set(sessionId, true);
+    else if (autoSendBlockedRef.current.get(sessionId) === true) autoSendBlockedRef.current.delete(sessionId);
+  }
+  if (sessionId) autoSendBlockedFor(sessionId);
   const liveQuoteCount = useInputHook((s) => needsInsert(s) ? 1 : 0) ?? 0;
   const liveOccurrences = useInputHook((s) => Array.isArray(s?.occurrences) ? s.occurrences : EMPTY_OCCURRENCES) ?? EMPTY_OCCURRENCES;
   const occurrencesRef = (0, import_react3.useRef)(liveOccurrences);
   occurrencesRef.current = liveOccurrences;
-  const attachmentIds = useInputHook((s) => JSON.stringify(s?.attachmentIds ?? [])) ?? "[]";
+  const liveClaim = useInputHook((s) => s?.claim !== void 0 && s?.claim !== null) ?? false;
+  const claimRef = (0, import_react3.useRef)(false);
+  claimRef.current = liveClaim;
+  const attachmentIds = useInputHook((s) => JSON.stringify(s?.attachmentIds ?? s?.imageIds ?? [])) ?? "[]";
   const attachmentsRef = (0, import_react3.useRef)(attachmentIds);
   attachmentsRef.current = attachmentIds;
   const quoteRef = (0, import_react3.useRef)(0);
@@ -11374,7 +12392,24 @@ function MicButton({
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("strong", { children: t("draftNotInserted") }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: unwritten.text }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", onClick: () => {
-          if (writeFinal(unwritten.text, composeDraft(draftRef.current, "", unwritten.text)) === null) {
+          const saved = stashedSessionDrafts.get(unwritten.sid);
+          const preview = saved?.preview;
+          let applied = false;
+          if (preview?.tail) {
+            const span = liveTailSpanFor(preview);
+            const replaced = span ? replaceWrittenTail(preview, unwritten.text) : null;
+            if (replaced) {
+              applied = true;
+            } else if (span && !actionsRef.current?.insertText && !protectedInput() && writeFinal(unwritten.text, preview.tail) !== null) {
+              applied = true;
+            } else {
+              bus.setNotice(t("recoveryTailUnresolved"));
+              return;
+            }
+          } else {
+            applied = writeFinal(unwritten.text) !== null;
+          }
+          if (!applied) {
             bus.setNotice(t("draftNotInserted"));
             return;
           }

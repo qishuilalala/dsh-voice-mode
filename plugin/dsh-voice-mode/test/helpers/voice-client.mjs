@@ -5,6 +5,41 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+/**
+ * 为测试台提供宿主公开的同步输入读取路径（ctx.sessions.scope → conversation.input.for(state.getSnapshot)）。
+ * getSnapshot(sessionId) 返回完整 InputState；同一会话的 facade 缓存稳定，token 才有身份意义。
+ */
+export function liveInputCtx(getSnapshot, { allowSession, subscribe } = {}) {
+  const facades = new Map()
+  const scopes = new Map()
+  const facadeFor = (sid) => {
+    if (!facades.has(sid)) {
+      facades.set(sid, {
+        state: {
+          getSnapshot: () => getSnapshot(sid),
+          subscribe: (fn) => subscribe?.(sid, fn) ?? (() => {}),
+        },
+      })
+    }
+    return facades.get(sid)
+  }
+  return {
+    ctx: {
+      sessions: {
+        scope: (sid) => {
+          if (allowSession && !allowSession(sid)) return undefined
+          if (!scopes.has(sid)) scopes.set(sid, { __sid: sid })
+          return scopes.get(sid)
+        },
+      },
+      get: (name) => name === 'conversation'
+        ? { input: { for: (actx) => facadeFor(actx?.__sid ?? 'A') } }
+        : undefined,
+    },
+    facadeFor,
+  }
+}
+
 export function makeFakeAudioContext(beforeDecode) {
   const srcs = []
   class FakeAudioContext {
@@ -51,7 +86,7 @@ export async function voiceClient(stubs = {}, busOpts = {}) {
       b.onLoad({filter:/.*/,namespace:'stub'},a=>({contents:stubs[a.path],loader:'js'}))
       b.onLoad({filter:/\/client\.tsx$/},a=>({contents:readFileSync(a.path,'utf8')+'\nexport { createVoiceBus };',loader:'tsx'}))}}]})
   const {createVoiceBus,MicButton,VoiceOverlay}=await import(pathToFileURL(outfile))
-  const bus=createVoiceBus(undefined, undefined, busOpts)
+  const bus=createVoiceBus(undefined, busOpts.ctx, busOpts)
   // bus.enter 创建 SSE；focus-only 场景不需要激活语音会话，订阅会建立连接。
   bus.subscribe(()=>{})
   return {bus,MicButton,VoiceOverlay,requests,audios,sources,

@@ -141,6 +141,12 @@ export interface SegmentMeta {
 
 export interface AsrEngine {
   readonly state: AsrState
+  /** 当前是否有一段尚未定稿的语音正在录制/唤醒命中后等待收尾（与 UI 状态机解耦）。 */
+  hasActiveSpeech(): boolean
+  /** 一段真实语音开始/恢复录音时通知客户端；fresh=新开口（非按住中的续段）。 */
+  readonly onSpeechStart: (fn: (fresh: boolean) => void) => () => void
+  /** 一段语音识别落定为空（非仅唤醒词）时通知客户端；wakeOnly=true 表示只命中唤醒词。 */
+  readonly onEmptyFinal?: (fn: (wakeOnly: boolean) => void) => () => void
   /** 交互模式实际变化时取消旧段，不把播放预录当作打断语音。 */
   setMode(mode: 'toggle' | 'hold'): void
   start(): Promise<void>
@@ -239,6 +245,18 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
   }
   const transcriptListeners = new Set<(text: string, meta?: SegmentMeta) => void>()
   const partialListeners = new Set<(text: string) => void>()
+  const speechStartListeners = new Set<(fresh: boolean) => void>()
+  const emitSpeechStart = (fresh: boolean): void => {
+    for (const fn of speechStartListeners) {
+      try { fn(fresh) } catch { /* ignore */ }
+    }
+  }
+  const emptyFinalListeners = new Set<(wakeOnly: boolean) => void>()
+  const emitEmptyFinal = (wakeOnly: boolean): void => {
+    for (const fn of emptyFinalListeners) {
+      try { fn(wakeOnly) } catch { /* ignore */ }
+    }
+  }
   // Issue #15 批 7：瞬态提示监听（onNotice）。
   const noticeListeners = new Set<(key: string) => void>()
   const levelListeners = new Set<(level: number) => void>()
@@ -611,8 +629,9 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
         if (res.status !== 202 && ++partialFailStreak >= 3) emit(noticeListeners, 'partialFail')
         return
       }
-      const out = (await res.json()) as { text?: string; model?: 'zh' | 'en'; endpoint?: boolean; isSpeech?: boolean }
+      const out = (await res.json()) as { text?: string; model?: 'zh' | 'en'; endpoint?: boolean; isSpeech?: boolean; dropped?: boolean }
       if (epoch !== segmentEpoch || !active) return
+      if (out.dropped) return
       // 下载或切换期间宿主可能仍使用旧模型，旧宿主未返回 model 时沿用段首设置。
       if (out.model) segmentEnglish = out.model === 'en'
       // 唤醒词门：wake 待机态下 partial 只用于匹配，命中 → 转入聆听（**不丢段**）。
@@ -634,6 +653,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
           // 否则「唤醒词直到用户停口后才被识别」时尾随静音落进 prePad 分支 → 永不定稿
           // → 命令悬挂到下一句才发出（真机台架 LAG=3000ms 实证 0 条定稿）。
           speechActive = true
+          emitSpeechStart(true)
           // 待机期已积累的尾随静音计入 silenceMs：命令在命中前就说完时，端点不必再从 0
           // 等满一个 silenceMs（最多省一个静音窗才把命令发出去）。
           silenceMs = wakeSilenceMs
@@ -1048,12 +1068,17 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
           continue
         }
         // 容错：网关/宿主偶发 5xx 或响应非 JSON 时，不打断状态机也不误报——重试。
-        let out: { text?: string; model?: 'zh' | 'en' }
+        let out: { text?: string; model?: 'zh' | 'en'; dropped?: boolean }
         try {
           out = await res.json()
         } catch {
           if (attempt === MAX_FINAL_ATTEMPTS - 1) console.warn('[dsh-voice-mode] finalize response is not JSON (retries exhausted)')
           continue
+        }
+        if (out.dropped) {
+          if (canSettle()) restoreState()
+          settle(null)
+          return
         }
         const rawText = out.text ?? ''
         const finalText = consumedWake ? stripWakePrefix(rawText, wakeWord) : rawText
@@ -1098,6 +1123,8 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
           settle({ text: finalText, meta })
         } else {
           // 按住说话的松手也有序落定，末句为空时通知客户端收尾。取消、失败和被动收口没有提交意图。
+          const wakeOnly = consumedWake && !wasSalvaged
+          emitEmptyFinal(wakeOnly)
           settle(meta.force && config.mode === 'hold' && !draining ? { text: '', meta } : null)
           if (consumedWake && active && !speechActive && !holdActive) {
             // D5：本段只说了唤醒词（剥完为空）→ **不关命令窗口**，保持聆听等用户补命令。
@@ -1121,6 +1148,12 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       const detail = err instanceof Error ? (err.stack ?? err.message) : String(err)
       console.warn(`[dsh-voice-mode] finalize unexpected error (seq=${mySeq}, settled as no-emit): ${redactSecrets(detail)}`)
       settle(null)
+      // 意外异常同样是一条已落定的定稿：不得把状态永久留在 transcribing，
+      // 否则客户端看不到 listening/空闲事件，附件基线清理与 once 收麦都可能悬空。
+      if (active && discardGen === discardSnapshot) {
+        setState(speechActive || holdActive ? 'speech' : (wakeEnabled ? 'wake' : 'listening'))
+        emitError('recognitionFail')
+      }
     })
   }
 
@@ -1274,6 +1307,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       // hold：按压区间全部保留（绕过 VAD 门控与静音切句），仅段长上限兜底。
       if (!speechActive) {
         speechActive = true
+        emitSpeechStart(false)
         if (state !== 'speech') setState('speech')
       }
       segmentMs += durationMs
@@ -1363,6 +1397,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
         if (!speechActive) {
           beginSegment()
           speechActive = true
+          emitSpeechStart(true)
           // 打断根治：新一轮人声开始，清残留检测帧（上一播放窗口未发送的尾部已无意义）；
           // 代际递增作废跨边界在途响应（防 detectSent 水位毒化）。
           detectChunks = []
@@ -1704,6 +1739,9 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
   }
 
   const engine: AsrEngine = {
+    hasActiveSpeech() {
+      return active && (speechActive || holdActive)
+    },
     get state() {
       return state
     },
@@ -1939,6 +1977,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       detectSent = 0
       detectGeneration++
       speechActive = true
+      emitSpeechStart(true)
       lastPollAt = 0
       setState('speech')
     },
@@ -1994,6 +2033,7 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
           speechMs = seededMs // 抢救音频即真实语音：过 MIN_SPEECH_MS 短噪声门
           silenceMs = 0
           speechActive = true
+          emitSpeechStart(true)
           uploadedSamples = 0 // host 流已清（/cancel asr.reset）：从 0 全量上行，fed 去重兼容
           salvagedSegment = true
           salvaged = true
@@ -2076,6 +2116,18 @@ export function createAsrEngine(settings: AsrConfig, sessionId: string): AsrEngi
       partialListeners.add(fn)
       return () => {
         partialListeners.delete(fn)
+      }
+    },
+    onSpeechStart(fn) {
+      speechStartListeners.add(fn)
+      return () => {
+        speechStartListeners.delete(fn)
+      }
+    },
+    onEmptyFinal(fn) {
+      emptyFinalListeners.add(fn)
+      return () => {
+        emptyFinalListeners.delete(fn)
       }
     },
     onState(fn) {

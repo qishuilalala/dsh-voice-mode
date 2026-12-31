@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "8ffaed3";
+globalThis.__DSHVM_BUILD_TAG__ = "b39d09f";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -1742,6 +1742,7 @@ function createAsrRuntime(options) {
   const segments = /* @__PURE__ */ new Map();
   const finalized = /* @__PURE__ */ new Map();
   const finalizing = /* @__PURE__ */ new Map();
+  const finalizingSegments = /* @__PURE__ */ new Map();
   const cacheFinal = (sessionId, epoch, result) => {
     const fm = finalized.get(sessionId)?.results ?? /* @__PURE__ */ new Map();
     fm.set(epoch, result);
@@ -2044,13 +2045,13 @@ function createAsrRuntime(options) {
     const rec = await getRecognizer();
     if (!rec) return { text: "", loading: true };
     try {
-      if (stale()) return { text: "" };
+      if (stale()) return { text: "", dropped: true };
       if (!final && senseVoice()) {
         void getSenseWorker().catch(() => {
         });
       }
       return await withSegLock(`${sessionId}\0${epoch}`, async () => {
-        if (stale()) return { text: "" };
+        if (stale()) return { text: "", dropped: true };
         const cached2 = finalized.get(sessionId)?.results.get(epoch);
         if (cached2 !== void 0) return cached2;
         const existingInflight = finalizing.get(sessionId)?.get(epoch);
@@ -2064,7 +2065,7 @@ function createAsrRuntime(options) {
         if (!seg) {
           if (samples.length === 0 && final) {
             if (sessSegs.size === 0) segments.delete(sessionId);
-            return { text: "" };
+            return { text: "", dropped: true };
           }
           const segModel = recognizerModel ?? "zh";
           seg = { stream: rec.createStream(), fed: 0, model: segModel, padSec: STREAMING_MODELS[segModel].finalizePadSec, vad: null, silenceMs: segmentSilence, pendingEndpoint: null, lastText: "", allSamples: [], lastActivity: Date.now(), freed: false };
@@ -2077,7 +2078,7 @@ function createAsrRuntime(options) {
         if (offset + samples.length > seg.fed) {
           const skip = Math.max(seg.fed - offset, 0);
           const inc = samples.subarray(skip);
-          if (seg.freed || recognizerDisposed) return { text: "" };
+          if (seg.freed || recognizerDisposed) return { text: "", dropped: true };
           seg.stream.acceptWaveform(rec.config.featConfig.sampleRate, inc);
           seg.fed = offset + samples.length;
           if (seg.fed <= rec.config.featConfig.sampleRate * 60) seg.allSamples.push(inc);
@@ -2088,12 +2089,12 @@ function createAsrRuntime(options) {
               if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop();
             }
           }
-          if (seg.freed || recognizerDisposed) return { text: "" };
+          if (seg.freed || recognizerDisposed) return { text: "", dropped: true };
           text = rec.getResult(seg.stream).text;
           seg.lastText = text;
           if (!final) {
             const vad = await ensureSessionVad(seg);
-            if (seg.freed || recognizerDisposed) return { text: "" };
+            if (seg.freed || recognizerDisposed) return { text: "", dropped: true };
             if (vad) {
               if (seg.pendingEndpoint) {
                 const now = Date.now();
@@ -2125,12 +2126,18 @@ function createAsrRuntime(options) {
           }
         }
         if (!final) return { text, model: seg.model, endpoint, isSpeech };
-        if (seg.freed || recognizerDisposed) return { text: "" };
+        if (seg.freed || recognizerDisposed) return { text: "", dropped: true };
         const inflightMap = finalizing.get(sessionId);
         const inflightP = inflightMap?.get(epoch);
         if (inflightP) return await inflightP;
         sessSegs.delete(epoch);
         if (sessSegs.size === 0) segments.delete(sessionId);
+        let inflightSegs = finalizingSegments.get(sessionId);
+        if (!inflightSegs) {
+          inflightSegs = /* @__PURE__ */ new Map();
+          finalizingSegments.set(sessionId, inflightSegs);
+        }
+        inflightSegs.set(epoch, seg);
         const evictWedgedSenseWorker = () => {
           const wedged = senseWorker;
           if (wedged) {
@@ -2139,7 +2146,20 @@ function createAsrRuntime(options) {
             void wedged.terminate().catch(() => void 0);
           }
         };
-        const finalizeP = (async () => {
+        let finalizeP;
+        const cleanupFinalizing = () => {
+          const ff = finalizing.get(sessionId);
+          if (ff?.get(epoch) === finalizeP) {
+            ff.delete(epoch);
+            if (ff.size === 0) finalizing.delete(sessionId);
+          }
+          const fs = finalizingSegments.get(sessionId);
+          if (fs?.get(epoch) === seg) {
+            fs.delete(epoch);
+            if (fs.size === 0) finalizingSegments.delete(sessionId);
+          }
+        };
+        finalizeP = (async () => {
           const all = seg.allSamples;
           let senseTimer = null;
           const senseP = all.length > 0 ? Promise.race([
@@ -2174,19 +2194,29 @@ function createAsrRuntime(options) {
           return (sense && sense.trim() ? sense : settled) || "";
         })().then((text2) => {
           const finalText = { text: text2, model: seg.model };
-          if ((resetGen.get(sessionId) ?? 0) !== myGen) return finalText;
+          const dropped = () => {
+            cleanupFinalizing();
+            return { ...finalText, dropped: true };
+          };
+          if (recognizerDisposed || seg.epochCancelled) return dropped();
+          if ((resetGen.get(sessionId) ?? 0) !== myGen) {
+            if (!text2.trim()) return dropped();
+            cleanupFinalizing();
+            return finalText;
+          }
+          const cachedNow = finalized.get(sessionId)?.results.get(epoch);
+          if (cachedNow?.dropped) return dropped();
           cacheFinal(sessionId, epoch, finalText);
-          const ff = finalizing.get(sessionId);
-          ff?.delete(epoch);
-          if (ff && ff.size === 0) finalizing.delete(sessionId);
+          cleanupFinalizing();
           return finalText;
         }).catch((e) => {
-          if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: "" };
-          const ff = finalizing.get(sessionId);
-          ff?.delete(epoch);
-          if (ff && ff.size === 0) finalizing.delete(sessionId);
+          if (recognizerDisposed || seg.epochCancelled || (resetGen.get(sessionId) ?? 0) !== myGen || finalized.get(sessionId)?.results.get(epoch)?.dropped) {
+            cleanupFinalizing();
+            return { text: "", dropped: true };
+          }
+          cleanupFinalizing();
           console.warn("[dsh-voice-mode] finalize failed: " + redactSecrets(e));
-          return { text: "" };
+          return { text: "", dropped: true };
         });
         if (!inflightMap) {
           finalizing.set(sessionId, /* @__PURE__ */ new Map());
@@ -2227,6 +2257,7 @@ function createAsrRuntime(options) {
   const sweepTimer = setInterval(sweep, 3e4);
   const feed = async (...args) => {
     const out = await feedRaw(...args);
+    if (out.dropped) return out;
     const isFinal = Boolean(args[2]);
     return options.replaceText && out.text ? { ...out, text: options.replaceText(out.text, isFinal) } : out;
   };
@@ -2246,10 +2277,15 @@ function createAsrRuntime(options) {
       const sessSegs = segments.get(sessionId);
       if (epoch !== void 0) {
         const seg = sessSegs?.get(epoch);
-        if (seg) freeSegment(seg);
+        if (seg) {
+          seg.epochCancelled = true;
+          freeSegment(seg);
+        }
+        const inflight = finalizingSegments.get(sessionId)?.get(epoch);
+        if (inflight) inflight.epochCancelled = true;
         sessSegs?.delete(epoch);
         if (sessSegs?.size === 0) segments.delete(sessionId);
-        cacheFinal(sessionId, epoch, { text: "" });
+        cacheFinal(sessionId, epoch, { text: "", dropped: true });
         return;
       }
       if (sessSegs) {
@@ -2261,6 +2297,7 @@ function createAsrRuntime(options) {
       finalized.delete(sessionId);
       resetGen.set(sessionId, (resetGen.get(sessionId) ?? 0) + 1);
       finalizing.delete(sessionId);
+      finalizingSegments.delete(sessionId);
       const dv = detectVads.get(sessionId);
       if (dv) {
         try {
@@ -2288,6 +2325,7 @@ function createAsrRuntime(options) {
       segments.clear();
       finalized.clear();
       finalizing.clear();
+      finalizingSegments.clear();
       resetGen.clear();
       try {
         recognizer?.free?.();
@@ -2475,7 +2513,7 @@ function handleAsrRequest(asr, activeSessionId, req, res) {
       return;
     }
     if (generation !== asr.generation?.(sessionId)) {
-      respondJson(res, 200, { text: "" });
+      respondJson(res, 200, { text: "", dropped: true });
       return;
     }
     if (reset) {
@@ -2513,6 +2551,7 @@ function handleAsrRequest(asr, activeSessionId, req, res) {
       }
       const body = { text: out.text };
       if (out.model) body.model = out.model;
+      if (out.dropped) body.dropped = true;
       if (out.endpoint) body.endpoint = true;
       if (out.isSpeech !== void 0) body.isSpeech = out.isSpeech;
       respondJson(res, 200, body);
@@ -3608,7 +3647,9 @@ var en = {
   disabled: "Voice mode disabled (plugin enabled=false)",
   sendFailKept: "Send failed; text kept in draft",
   draftNotInserted: "Speech could not be inserted. Nothing was sent. Copy the text below or try again.",
-  attachmentsChangedDraft: "Speech was inserted into the draft, but attachments changed while speaking, so it was not sent automatically.",
+  attachmentsChangedDraft: "Speech was inserted into the draft, but attachments changed while speaking, so it was not sent automatically. Review it and send it manually.",
+  staleInputDraft: "Speech was inserted into the draft, but the input changed during recognition, so it was not sent automatically. Review it and send it manually.",
+  recoveryTailUnresolved: "The interim transcript may still be in the draft and its position could not be verified, so the final was not appended automatically. Clear the interim text first, or copy/discard this final.",
   retryDraft: "Insert into draft",
   copyDraft: "Copy text",
   copyDraftFailed: "Copy failed \u2014 select the text below manually.",

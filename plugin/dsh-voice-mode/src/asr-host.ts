@@ -153,7 +153,7 @@ export interface AsrRuntimeOptions {
   replaceText?: (text: string, isFinal?: boolean) => string
 }
 
-type Transcript = { text: string; model?: StreamingAsrModel }
+type Transcript = { text: string; model?: StreamingAsrModel; dropped?: boolean }
 type AsrResult = Transcript & { loading?: boolean; endpoint?: boolean; isSpeech?: boolean }
 
 export interface AsrRuntime {
@@ -308,6 +308,8 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   interface Segment {
     stream: SherpaStream
     fed: number
+    /** 段级 reset 显式取消：即使之后整会话 reset 清掉 dropped 占位，旧任务也不能再回来。 */
+    epochCancelled?: boolean
     /** 本段创建时的流式模型（决定终段尾垫与英文连词端点提示；切模型后旧段仍沿用旧值）。 */
     model: StreamingAsrModel
     /** 本段创建时所用流式模型的定稿尾垫（秒）；切模型后旧段仍用旧值。 */
@@ -369,6 +371,8 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   /** 定稿进行中：sessionId -> epoch -> Promise<text>。并发 final（客户端重试撞上首发
    *  定稿的 senseP 窗口）共享同一结果，防「首发已删段未缓存、重试重建空段」丢句。 */
   const finalizing = new Map<string, Map<number, Promise<Transcript>>>()
+  /** 已从 segments 摘除、仍在定稿的在途段（按 session/epoch 取消）。 */
+  const finalizingSegments = new Map<string, Map<number, Segment>>()
   const cacheFinal = (sessionId: string, epoch: number, result: Transcript): void => {
     const fm = finalized.get(sessionId)?.results ?? new Map<number, Transcript>()
     fm.set(epoch, result)
@@ -755,7 +759,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     const rec = await getRecognizer()
     if (!rec) return { text: '', loading: true }
     try {
-    if (stale()) return { text: '' }
+    if (stale()) return { text: '', dropped: true }
     // 预热 SenseVoice recognizer：说话早期即并行创建（228MB 加载 2-5s 阻塞事件循环，
     // 若拖到 final 同步等待会阻塞宿主响应 → 浏览器链路上游超时兜底 502）。
     // 预热失败静默（final 时如仍未就绪则走 Promise.race 20s 降级 zipformer）。
@@ -766,7 +770,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       void getSenseWorker().catch(() => {})
     }
     return await withSegLock(`${sessionId}\u0000${epoch}`, async () => {
-      if (stale()) return { text: '' }
+      if (stale()) return { text: '', dropped: true }
       // 幂等守卫：该 epoch 已定稿（客户端对瞬时失败的 final 重试 / 定稿后迟到 partial）→
       // 返回缓存文本、不重建流。
       const cached = finalized.get(sessionId)?.results.get(epoch)
@@ -784,7 +788,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         if (samples.length === 0 && final) {
           // 空 final 不应留下空会话 map：否则 `segments.size > 0` 会阻塞模型切换/回收。
           if (sessSegs.size === 0) segments.delete(sessionId)
-          return { text: '' }
+          return { text: '', dropped: true }
         }
         const segModel = recognizerModel ?? 'zh'
         seg = { stream: rec.createStream(), fed: 0, model: segModel, padSec: STREAMING_MODELS[segModel].finalizePadSec, vad: null, silenceMs: segmentSilence, pendingEndpoint: null, lastText: '', allSamples: [], lastActivity: Date.now(), freed: false }
@@ -800,7 +804,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       if (offset + samples.length > seg.fed) {
         const skip = Math.max(seg.fed - offset, 0)
         const inc = samples.subarray(skip)
-        if (seg.freed || recognizerDisposed) return { text: '' }
+        if (seg.freed || recognizerDisposed) return { text: '', dropped: true }
         seg.stream.acceptWaveform(rec.config.featConfig.sampleRate, inc)
         seg.fed = offset + samples.length
         // P4-1：累积本段全量（SenseVoice 定稿重译输入）；有界防御——异常客户端绕过
@@ -814,7 +818,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
             if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop()
           }
         }
-        if (seg.freed || recognizerDisposed) return { text: '' }
+        if (seg.freed || recognizerDisposed) return { text: '', dropped: true }
         // 取 ASR 结果（确认窗口的无新实词判据用）。
         text = rec.getResult(seg.stream).text
         seg.lastText = text
@@ -823,7 +827,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         // 待确认期间「又开口（RMS 续说）」取消端点；达到 confirmMs 才判完成（不再用 CONFIRM_MIN_MS 短路升档窗口）。
         if (!final) {
           const vad = await ensureSessionVad(seg)
-          if (seg.freed || recognizerDisposed) return { text: '' }
+          if (seg.freed || recognizerDisposed) return { text: '', dropped: true }
           if (vad) {
             // 1) 确认窗口内的次批增量：先判续说/到点。
             if (seg.pendingEndpoint) {
@@ -860,7 +864,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         }
       }
       if (!final) return { text, model: seg.model, endpoint, isSpeech }
-      if (seg.freed || recognizerDisposed) return { text: '' }
+      if (seg.freed || recognizerDisposed) return { text: '', dropped: true }
       // 并发 final 守卫：同 epoch 已在定稿 → 等待并复用其结果。
       const inflightMap = finalizing.get(sessionId)
       const inflightP = inflightMap?.get(epoch)
@@ -869,6 +873,12 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       // 对已 free 的 stream/vad 二次释放（WASM double-free Blocker）。
       sessSegs.delete(epoch)
       if (sessSegs.size === 0) segments.delete(sessionId)
+      let inflightSegs = finalizingSegments.get(sessionId)
+      if (!inflightSegs) {
+        inflightSegs = new Map()
+        finalizingSegments.set(sessionId, inflightSegs)
+      }
+      inflightSegs.set(epoch, seg)
       // B4：20s 超时驱逐卡死的 SenseVoice worker，防止后续全部定稿永久头阻塞超时。
       const evictWedgedSenseWorker = (): void => {
         const wedged = senseWorker
@@ -879,7 +889,20 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         }
       }
       // 定稿工作封装为 promise 并登记，供并发 final 复用。
-      const finalizeP = (async (): Promise<string> => {
+      let finalizeP: Promise<Transcript>
+      const cleanupFinalizing = (): void => {
+        const ff = finalizing.get(sessionId)
+        if (ff?.get(epoch) === finalizeP) {
+          ff.delete(epoch)
+          if (ff.size === 0) finalizing.delete(sessionId)
+        }
+        const fs = finalizingSegments.get(sessionId)
+        if (fs?.get(epoch) === seg) {
+          fs.delete(epoch)
+          if (fs.size === 0) finalizingSegments.delete(sessionId)
+        }
+      }
+      finalizeP = (async (): Promise<string> => {
         const all = seg.allSamples
         let senseTimer: ReturnType<typeof setTimeout> | null = null
         const senseP = all.length > 0
@@ -915,20 +938,32 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         return (sense && sense.trim() ? sense : settled) || ''
       })().then((text): Transcript => {
         const finalText = { text, model: seg.model }
-        if ((resetGen.get(sessionId) ?? 0) !== myGen) return finalText
+        const dropped = (): Transcript => {
+          cleanupFinalizing()
+          return { ...finalText, dropped: true }
+        }
+        if (recognizerDisposed || seg.epochCancelled) return dropped()
+        if ((resetGen.get(sessionId) ?? 0) !== myGen) {
+          // 已算出的有效文本仍交给客户端原会话迟到找回；只有空结果才按丢弃处理。
+          if (!text.trim()) return dropped()
+          cleanupFinalizing()
+          return finalText
+        }
+        const cachedNow = finalized.get(sessionId)?.results.get(epoch)
+        if (cachedNow?.dropped) return dropped()
         cacheFinal(sessionId, epoch, finalText)
-        const ff = finalizing.get(sessionId)
-        ff?.delete(epoch)
-        if (ff && ff.size === 0) finalizing.delete(sessionId)
+        cleanupFinalizing()
         return finalText
       }).catch((e) => {
         // I7 修复：与 .then 同口径校验代际——旧定稿在 reset+新会话 epoch=0 后抛错不得删新登记。
-        if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: '' }
-        const ff = finalizing.get(sessionId)
-        ff?.delete(epoch)
-        if (ff && ff.size === 0) finalizing.delete(sessionId)
+        if (recognizerDisposed || seg.epochCancelled || (resetGen.get(sessionId) ?? 0) !== myGen ||
+            finalized.get(sessionId)?.results.get(epoch)?.dropped) {
+          cleanupFinalizing()
+          return { text: '', dropped: true }
+        }
+        cleanupFinalizing()
         console.warn('[dsh-voice-mode] finalize failed: ' + redactSecrets(e))
-        return { text: '' }
+        return { text: '', dropped: true }
       })
       if (!inflightMap) {
         finalizing.set(sessionId, new Map<number, Promise<Transcript>>())
@@ -980,6 +1015,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   // 仅 final=true 累加命中计数，防 partial 高频刷屏把 onHit 膨胀 10–15 倍。
   const feed: AsrRuntime['feed'] = async (...args) => {
     const out = await feedRaw(...args)
+    if (out.dropped) return out
     const isFinal = Boolean(args[2])
     return options.replaceText && out.text ? { ...out, text: options.replaceText(out.text, isFinal) } : out
   }
@@ -1005,10 +1041,15 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       if (epoch !== undefined) {
         // 只清未定稿的段，迟到的 partial 也不能重建它。
         const seg = sessSegs?.get(epoch)
-        if (seg) freeSegment(seg)
+        if (seg) {
+          seg.epochCancelled = true
+          freeSegment(seg)
+        }
+        const inflight = finalizingSegments.get(sessionId)?.get(epoch)
+        if (inflight) inflight.epochCancelled = true
         sessSegs?.delete(epoch)
         if (sessSegs?.size === 0) segments.delete(sessionId)
-        cacheFinal(sessionId, epoch, { text: '' })
+        cacheFinal(sessionId, epoch, { text: '', dropped: true })
         return
       }
       // 清该会话全部世代的段（嵌套 Map 按 sessionId 整组回收）。
@@ -1021,6 +1062,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       finalized.delete(sessionId) // 会话重置：清定稿缓存（重入后 epoch 从 0 重新起算）
       resetGen.set(sessionId, (resetGen.get(sessionId) ?? 0) + 1) // 递增代际：作废在途定稿的缓存写回
       finalizing.delete(sessionId) // 清在途定稿登记（其 .then 靠代际守卫放弃缓存写回）
+      finalizingSegments.delete(sessionId)
       // 打断根治：释放该会话检测通道 VAD（下次需要时惰性重建）。
       const dv = detectVads.get(sessionId)
       if (dv) {
@@ -1056,6 +1098,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       segments.clear()
       finalized.clear()
       finalizing.clear()
+      finalizingSegments.clear()
       resetGen.clear()
       // 释放 zipformer recognizer（WASM ~150MB+）：热重载/卸载否则每代泄漏一块大内存。
       try {
@@ -1275,7 +1318,7 @@ export function handleAsrRequest(
       return
     }
     if (generation !== asr.generation?.(sessionId)) {
-      respondJson(res, 200, { text: '' })
+      respondJson(res, 200, { text: '', dropped: true })
       return
     }
     // 旧式 reset=1 即使带 epoch 也仍是整场重置，只有显式指定 scope 才按段清理。
@@ -1326,6 +1369,7 @@ export function handleAsrRequest(
         // 打断根治阶段一：透传 VAD 帧级 isSpeech（undefined 不序列化，兼容旧客户端与无 VAD 信息路径）。
         const body: Record<string, unknown> = { text: out.text }
         if (out.model) body.model = out.model
+        if (out.dropped) body.dropped = true
         if (out.endpoint) body.endpoint = true
         if (out.isSpeech !== undefined) body.isSpeech = out.isSpeech
         respondJson(res, 200, body)

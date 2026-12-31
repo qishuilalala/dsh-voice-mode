@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = join(here, '..')
-const { composeDraft, shouldWritePartial, tailSpanFor, insertFinal } = await import(
+const { composeDraft, shouldWritePartial, tailSpanFor } = await import(
   pathToFileURL(join(root, 'src', 'draft-compose.ts')).href
 )
 
@@ -36,22 +36,6 @@ t('尾不匹配（提交后草稿被清）→ 从 addition 新起（自愈）', 
   assert.equal(composeDraft('', '天气', '下一句'), '下一句')
   // 用户改写草稿致尾不匹配 → 以现草稿为基追加（不丢用户内容）
   assert.equal(composeDraft('用户改写的内容', '天气', '定稿'), '用户改写的内容 定稿')
-})
-
-t('insertFinal：宿主瞬时拒写时重新 capture 再试一次，二试成功只插入一次', () => {
-  let calls = 0
-  const spans = []
-  const out = insertFinal({
-    captureInsertion: () => ({ start: 0, end: 0, draftRev: 1 }),
-    insertText: (_text, span) => {
-      spans.push(span)
-      calls += 1
-      return calls === 2
-    },
-  }, '定稿', '[]')
-  assert.ok(out)
-  assert.equal(spans.length, 2)
-  assert.equal(calls, 2)
 })
 
 t('空 addition → 返回 base（防御）', () => {
@@ -87,6 +71,21 @@ t('受保护转换：仅当临时尾未被改写且新增内容为引用/芯片�
   assert.equal(tailSpanFor('before parx> 引用 ', written), null, '先追加普通文本后再加引用，也不得猜测')
   assert.equal(tailSpanFor('other', written), null)
   assert.equal(tailSpanFor('before par', { draft: 'before par', tail: 'nope' }), null)
+  assert.equal(
+    tailSpanFor('before parFILES', written, [{ offset: 0, length: 6, clipboardText: 'before' }]),
+    null,
+    '前缀出现芯片会改变宿主坐标（芯片只占一位），不能再按剪贴板下标替尾',
+  )
+  assert.equal(
+    tailSpanFor('before parFILES', written, [{ offset: 8, length: 3, clipboardText: 'par' }]),
+    null,
+    '临时尾内部出现芯片同样不可按纯文本坐标替换',
+  )
+  assert.equal(
+    tailSpanFor('before par', written, [], true),
+    null,
+    '前缀命令芯片同样改变宿主坐标，必须交找回区',
+  )
 })
 
 // ---- wiring 锁（源码 grep：回填真实存在）----
@@ -95,7 +94,7 @@ const clientSrc = readFileSync(join(root, 'src', 'client.tsx'), 'utf8')
 t('wiring：onPartial 走 composeDraft + wake 门控 + lastPartial 记录', () => {
   const idx = clientSrc.indexOf('engine.onPartial(')
   assert.ok(idx >= 0, '缺 onPartial')
-  const window = clientSrc.slice(idx, idx + 2400)
+  const window = clientSrc.slice(idx, idx + 4000)
   assert.ok(window.includes('composeDraft('), 'onPartial 未走 composeDraft')
   assert.ok(window.includes('shouldWritePartial(') || window.includes("=== 'wake'"), 'onPartial 缺 wake 门控')
   assert.ok(window.includes('lastPartialRef'), 'onPartial 未记录 partial 尾（定稿替换需要）')
@@ -103,7 +102,7 @@ t('wiring：onPartial 走 composeDraft + wake 门控 + lastPartial 记录', () =
 
 t('wiring（审查 I-1）：onPartial 门控放行后必须 cancelAutoSend（wake 续段定时器不取消→半成品外发+命令重复）', () => {
   const idx = clientSrc.indexOf('engine.onPartial(')
-  const win = clientSrc.slice(idx, idx + 2400)
+  const win = clientSrc.slice(idx, idx + 4000)
   const gateIdx = win.indexOf('shouldWritePartial(')
   assert.ok(gateIdx >= 0, '缺 wake 门控')
   const cancelIdx = win.indexOf('cancelAutoSend({ keepPending: true })', gateIdx)
@@ -113,7 +112,7 @@ t('wiring（审查 I-1）：onPartial 门控放行后必须 cancelAutoSend（wak
 
 t('wiring（审查 I-2）：onPartial 起始处必须检 submitInFlightRef（提交在途窗口不回写草稿）', () => {
   const idx = clientSrc.indexOf('engine.onPartial(')
-  const win = clientSrc.slice(idx, idx + 2400)
+  const win = clientSrc.slice(idx, idx + 4000)
   assert.ok(win.includes('submitInFlightRef.current'), 'onPartial 缺提交在途检查——已提交文本会被写回草稿')
   // 复审 Minor-4：不能只查字样（onSegment 的清标记会满足 includes）——放行判据与
   // 跳过分支必须同在窗口内。
@@ -133,7 +132,7 @@ t('wiring（复审 Minor-1）：抢占退出路径同口径清 submitInFlightRef
 
 t('wiring（复审 OQ-2）：空 partial 不剥 live 尾（防输入框闪烁）', () => {
   const idx = clientSrc.indexOf('engine.onPartial(')
-  const win = clientSrc.slice(idx, idx + 2400)
+  const win = clientSrc.slice(idx, idx + 4000)
   const guardIdx = win.indexOf('if (!text) {')
   assert.ok(guardIdx >= 0, '空 partial 未早退——剥尾又补回可见闪烁')
   assert.ok(guardIdx < win.indexOf('composeDraft(', guardIdx), '空 partial 早退必须在 composeDraft 之前')
@@ -152,11 +151,11 @@ t('wiring（审查 I-2 + R2 I-2）：在途标记置位点在 runSubmit（提交
   const entry = clientSrc.slice(submitIdx, runIdx)
   assert.ok(!entry.includes('submitInFlightRef.current = true'), 'submitDraftNow 入口仍置位在途标记——纠错 RTT 内 partial 回填被冻结')
   assert.ok(
-    clientSrc.slice(runIdx, runIdx + 400).includes('submitInFlightRef.current = true'),
+    clientSrc.slice(runIdx, runIdx + 800).includes('submitInFlightRef.current = true'),
     'runSubmit 起始未置位——「提交后宿主清草稿窗」失去回填抑制',
   )
   const segIdx = clientSrc.indexOf('engine.onSegment(')
-  assert.ok(clientSrc.slice(segIdx, segIdx + 600).includes('submitInFlightRef.current = false'), 'onSegment 未清在途标记（新段=新周期）')
+  assert.ok(clientSrc.slice(segIdx, segIdx + 1000).includes('submitInFlightRef.current = false'), 'onSegment 未清在途标记（新段=新周期）')
   const exitIdx = clientSrc.indexOf('const exitMode =')
   // 不锁固定字符窗口：按函数体的大括号范围提取，避免窗口随无关改动放宽（I-2 复核）。
   const bodyStart = clientSrc.indexOf('{', exitIdx)
@@ -173,11 +172,15 @@ t('wiring（审查 I-2 + R2 I-2）：在途标记置位点在 runSubmit（提交
   assert.ok(clientSrc.slice(bodyStart, bodyEnd).includes('submitInFlightRef.current = false'), 'exitMode 未清在途标记')
 })
 
-t('wiring：onSegment 用 composeDraft 替换 partial 尾（double-append 防护）', () => {
+t('wiring：onSegment 经 writeFinal/replaceWrittenTail 替换 partial 尾，且 writeFinal 内部用 composeDraft（double-append 防护）', () => {
   const idx = clientSrc.indexOf('engine.onSegment(')
   assert.ok(idx >= 0, '缺 onSegment')
-  const window = clientSrc.slice(idx, idx + 3000)
-  assert.ok(window.includes('composeDraft('), 'onSegment 未走 composeDraft')
+  const window = clientSrc.slice(idx, idx + 6000)
+  assert.ok(window.includes('writeFinal('), 'onSegment 未走 writeFinal')
+  assert.ok(window.includes('replaceWrittenTail('), 'onSegment 未走临时尾原位替换')
+  const wfIdx = clientSrc.indexOf('const writeFinal =')
+  assert.ok(wfIdx >= 0, '缺 writeFinal')
+  assert.ok(clientSrc.slice(wfIdx, wfIdx + 2200).includes('composeDraft('), 'writeFinal 未在实时快照内用 composeDraft 计算整稿')
   assert.ok(window.includes('lastPartialRef.current = \'\'') || window.includes("lastPartialRef.current = ''"), 'onSegment 未清 partial 尾记录')
 })
 

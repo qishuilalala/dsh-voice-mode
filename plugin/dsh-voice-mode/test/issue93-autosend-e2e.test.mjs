@@ -9,7 +9,7 @@
  * 不变量：真 client.tsx/MicButton + 假引擎事件 + 假时钟；只读 src/。
  */
 import assert from 'node:assert/strict'
-import { voiceClient } from './helpers/voice-client.mjs'
+import { liveInputCtx, voiceClient } from './helpers/voice-client.mjs'
 import { micRenderer, reactStub, asrStub } from './helpers/mic-renderer.mjs'
 
 let passed = 0
@@ -21,10 +21,12 @@ const t = async (name, fn) => {
 
 async function withMic({ fetchOverride, bootConfig } = {}) {
   const r = micRenderer()
-  const c = await voiceClient({ react: reactStub, 'asr.ts': asrStub })
+  let draft = ''
+  const live = { get draft() { return draft }, attachmentIds: [], occurrences: [], draftRev: 1, phase: 'plain' }
+  const { ctx } = liveInputCtx(() => live)
+  const c = await voiceClient({ react: reactStub, 'asr.ts': asrStub }, { ctx })
   const baseFetch = globalThis.fetch
   if (fetchOverride) globalThis.fetch = fetchOverride
-  let draft = ''
   const submitted = []
   const props = {
     bus: c.bus,

@@ -6,7 +6,7 @@
  * session.prompt(text,'steer') 直达。三类安全语义此前只有 steer-submit.test.mjs 的
  * 字符串顺序锁，无行为覆盖：
  *  ① 直达成功必须跳过队列（否则双发——消息发两遍）；
- *  ② 直达失败（resolve false / reject）必须回退队列（不劣于现状，消息不丢）；
+ *  ② 显式失败（resolve false）回退队列；reject 属交付未知，留稿禁发（防双发）；
  *  ③ 成功后清草稿的守卫基线按写回是否落地取（wroteBack ? snapshot : draftSnapshot，
  *     审查 I2），且 RPC 在途用户改写不清草稿（已发消息与用户新文本并存会重复）。
  *
@@ -146,7 +146,8 @@ const block = clientSrc.slice(startIdx, tailIdx + 'submitViaQueue();'.length)
 // 产物层自检：块内必须含四条安全腿（任一被删→红，防提取到残缺块仍绿）
 assert.ok(block.includes('void bus.steerSubmit(sid, snapshot)'), '块缺 steerSubmit 直发腿')
 assert.ok(block.includes('if (delivered)'), '块缺 delivered 判定腿')
-assert.match(block, /\.catch\(\(\) => \{\s*if \(unchanged\(\)\) submitViaQueue\(\);/, '拒绝回退必须复核用户改写')
+assert.match(block, /\.catch\(\(\) => \{[\s\S]*?markAutoSendBlocked\(sid\)/, '交付未知的异常必须留稿禁发，不得自动回退队列')
+assert.match(block, /if \(!unchanged\(\)\) return;\n\s*submitViaQueue\(\)/, '显式失败回退必须经用户改写/开段复核')
 assert.ok(block.includes('wroteBack ? snapshot : draftSnapshot'), '块缺写回基线分流腿')
 
 // 提取出的块在 **隔离沙箱**（vm context）里执行：只暴露下面显式传入的桩依赖，
@@ -180,7 +181,17 @@ function driveSteer({
     counters.queue++
   }
   const shouldSteerSubmit = (_running, _snap) => steerShould
-  runSteerBranch({ sid, sidRef: { current: sid }, correctCycleRef: { current: 1 }, protectedInput: () => false, editingLocked: () => false, shouldSteerSubmit, runningRef, bus, actions, draftRef, snapshot, draftSnapshot, submitViaQueue, wroteBack })
+  runSteerBranch({
+    sid, sidRef: { current: sid }, correctCycleRef: { current: 1 }, protectedInput: () => false, editingLocked: () => false,
+    shouldSteerSubmit, runningRef, bus, actions, draftRef, snapshot, draftSnapshot, submitViaQueue, wroteBack,
+    refreshLiveInput: () => true, autoSendBlockedFor: () => false,
+    speechOpenSeqRef: { current: 0 }, submitEpoch: 0, expectedRev: undefined, submitToken: undefined,
+    liveDraftRevision: () => undefined, pauseSubmissionCandidate: () => {},
+    noteDraftRevision: () => {}, settleDeliveredSteer: () => {},
+    steerPendingRef: { current: undefined }, markAutoSendBlocked: () => {},
+    readLiveInput: () => ({ draft: draftRef.current, token: undefined, rev: undefined }),
+    resumePausedCandidateIfIdle: () => {},
+  })
   return counters
 }
 
@@ -208,12 +219,12 @@ await t('delivered=false → 回退队列 1 次，不清草稿', async () => {
   assert.deepEqual(c.setDraft, [], '失败不清草稿——文字留给用户重发')
 })
 
-await t('steerSubmit reject（RPC 抛错）→ .catch 兜底回退队列 1 次', async () => {
+await t('steerSubmit reject（RPC 抛错）→ 留稿禁发，不回退队列', async () => {
   const c = driveSteer({ reject: true })
   await tick()
   await tick()
   assert.equal(c.steer, 1)
-  assert.equal(c.queue, 1, 'reject 必须经 .catch 回退队列（无兜底=消息静默丢失）')
+  assert.equal(c.queue, 0, '交付未知时回退队列会双发；必须留稿交用户确认')
 })
 
 await t('直发失败或抛错时用户已改稿 → 不回退、不清空', async () => {

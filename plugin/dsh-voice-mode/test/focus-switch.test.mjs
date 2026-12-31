@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { voiceHost, tick, deferred } from './helpers/voice-host.mjs'
-import { voiceClient } from './helpers/voice-client.mjs'
+import { liveInputCtx, voiceClient } from './helpers/voice-client.mjs'
 import { micRenderer, reactStub, asrStub } from './helpers/mic-renderer.mjs'
 
 const h = await voiceHost()
@@ -85,8 +85,10 @@ try {
 // A 仍挂载时切走焦点：走真 host、bus、MicButton，设备和时钟由既有台架替换。
 for (const mode of ['toggle','once']) {
   const host=await voiceHost(), r=micRenderer()
-  const c=await voiceClient({'react':reactStub,'asr.ts':asrStub})
   let running=false,draft='',cursor=0
+  const live={ get draft(){ return draft }, attachmentIds:[], occurrences:[], draftRev:1, phase:'plain' }
+  const { ctx } = liveInputCtx(() => live)
+  const c=await voiceClient({'react':reactStub,'asr.ts':asrStub}, { ctx })
   const relay=()=>{const events=host.events();for(const ev of events.slice(cursor))c.emit(ev.type,ev);cursor=events.length}
   const config={...c.bus.ui.boot,mode,readAloud:'voice',autoResume:false,autoSend:true,llmCorrect:false,idleTimeoutMinutes:10}
   const baseFetch=globalThis.fetch
