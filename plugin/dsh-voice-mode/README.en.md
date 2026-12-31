@@ -50,7 +50,7 @@ pnpm run build
 dsh plugin --profile web add .
 ```
 
-Restart the DSH host process after installing or updating the bundle. On the first recognition after entering voice mode, the plugin lazily downloads the local Chinese streaming model (~160 MB). If you mainly speak English, set **Streaming recognition language** to English under Settings → Advanced → Recognition & speech; the first English recognition then downloads the ~71 MB Kroko model. Optional ~228 MB SenseVoice model; `.part` resume and live progress in the status bar; users in mainland China can set `modelHost` to `https://hf-mirror.com`, or pre-download via `npm run prefetch` (it prefetches both Chinese and English streaming models).
+Restart the DSH host process after installing or updating the bundle. On the first recognition after entering voice mode, the plugin lazily downloads the local Chinese streaming model (~160 MB). If you mainly speak English, set **Streaming recognition language** to English under Settings → Advanced → Recognition & speech; the first English recognition then downloads the ~71 MB Kroko model. Optional ~228 MB SenseVoice model; `.part` resume and live progress in the status bar; users in mainland China can set `modelHost` to `https://hf-mirror.com`, or pre-download via `npm run prefetch` (it prefetches every pinned model; for offline placement, `cacheDir` and default cache paths see [Local model cache and offline reuse](#local-model-cache-and-offline-reuse)).
 
 ---
 
@@ -220,6 +220,66 @@ Editable live in **Settings → Voice Mode → Advanced → Recognition replacem
 ```
 
 Rules starting or ending with ASCII letters/digits match whole words only (`sina` will not alter `Sinatra`), while CJK rules match longest-first substrings in a single pass across partial captions, composer drafts, and wake-word checks.
+
+### Local model cache and offline reuse
+
+Model weights live in the DSH host process's local cache directory. Defaults depend on the host process account and platform:
+
+| Platform | Default cache directory |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\dsh-voice-mode\models` (the `LOCALAPPDATA` of the DSH host process account) |
+| macOS / Linux | `~/.cache/dsh-voice-mode/models` |
+
+**This version only uses the plugin's pinned model list**: it does not accept an arbitrary local model directory (custom encoder / decoder / joiner / tokens). "Offline reuse" here means pre-populating the cache with models from that list.
+
+`cacheDir` is a host-config key (not a Settings-panel field) read by the **DSH host process**. If the host runs remotely or in a container, use a path on that host. Override it under `config` of the `voice-mode` plugin entry (single quotes keep Windows backslashes; forward slashes work too):
+
+```yaml
+- id: voice-mode
+  name: dsh-voice-mode
+  config:
+    cacheDir: 'D:\语音模型\缓存'
+```
+
+Restart the DSH host process after changing host configuration.
+
+Models are stored at `<cacheDir>/<org>/<repo>/<file>`, for example `<cacheDir>\csukuangfj\sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30\encoder.int8.onnx`. Current pinned list (sizes are approximate):
+
+| Purpose | Repo (`<org>/<repo>`) | Files | Size |
+| --- | --- | --- | --- |
+| Chinese streaming (default `zh`) | `csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30` | `encoder.int8.onnx`, `decoder.onnx`, `joiner.int8.onnx`, `tokens.txt` | ~160 MB |
+| English streaming (`en`) | `csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06` | `encoder.onnx`, `decoder.onnx`, `joiner.onnx`, `tokens.txt` | ~71 MB |
+| Silero VAD | `csukuangfj/vad` | `silero_vad.onnx` | ~2 MB |
+| SenseVoice finalization | `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` | `model.int8.onnx`, `tokens.txt` | ~228 MB |
+| Local VITS read-aloud | `csukuangfj/sherpa-onnx-vits-zh-ll` | `model.onnx`, `lexicon.txt`, `tokens.txt`, `G_multisperaker_latest.json`, `date.fst`, `phone.fst`, `number.fst` | ~130 MB |
+| Local Kokoro read-aloud (`int8`) | `csukuangfj/kokoro-int8-multi-lang-v1_1` | `model.int8.onnx`, `voices.bin`, `tokens.txt`, `lexicon-us-en.txt`, `lexicon-zh.txt`, `date-zh.fst`, `number-zh.fst`, `phone-zh.fst` | ~109 MB |
+| Local Kokoro read-aloud (`fp32`) | `csukuangfj/kokoro-multi-lang-v1_1` | `model.onnx`, `voices.bin`, `tokens.txt`, `lexicon-us-en.txt`, `lexicon-zh.txt`, `date-zh.fst`, `number-zh.fst`, `phone-zh.fst` | ~311 MB |
+
+SHA256 of the four Chinese streaming files (for manual verification; all other pinned digests are in the `MODELS` list of [`scripts/prefetch.mjs`](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/scripts/prefetch.mjs)):
+
+| File | SHA256 |
+| --- | --- |
+| `encoder.int8.onnx` | `5ac51e27981bb4dab01bb9be4958453ba50c3b61c063ddda0eab23fd3671aa4f` |
+| `decoder.onnx` | `06522ad63cec0fdf6809f4e1db9bb4f7d710c34582e3b35db62ac60eccafac7e` |
+| `joiner.int8.onnx` | `b34584dc6f561089e1d747fedebb3765f2caa72c927ef54d7ca55e5ae40a814b` |
+| `tokens.txt` | `6193c7ea1c96d0d9a1e9652789b40d13a8a913b434a5451e93158f5a09fd6652` |
+
+**Preparing offline** (either way):
+
+- From the plugin package directory, run `npm run prefetch -- --cache-dir 'D:\语音模型\缓存'` with network access. It currently prefetches **every** model in the pinned list (about 1 GB, including both streaming models, VAD, SenseVoice and local TTS) and verifies each file's SHA256; models you do not need can be deleted afterwards. On Windows `cmd.exe`, single quotes are passed literally; use double quotes instead and keep forward slashes or doubled backslashes.
+- Or copy the same tree from another machine (keep `<cacheDir>/csukuangfj/<repo>/<file>`) and ensure every file's SHA256 matches the pinned list.
+
+**Loading behaviour**: the host verifies each cached file against its pinned SHA256 and uses it directly on a match. A missing file triggers an online download; a digest mismatch deletes the local file and downloads it again (`.part` resume applies only to unfinished downloads). For fully offline use, every needed model must be present and matching before going offline; otherwise that capability is unavailable (the status bar reports a model download failure).
+
+`cacheDir` is the **plugin-managed cache root**: do not point it at a directory holding other important files. The **Delete** button next to a ready local VITS/Kokoro engine in the Settings panel removes the corresponding TTS subdirectories under this root: `csukuangfj/sherpa-onnx-vits-zh-ll` for VITS, and `csukuangfj/kokoro-int8-multi-lang-v1_1` plus `csukuangfj/kokoro-multi-lang-v1_1` for Kokoro.
+
+**What works offline**:
+
+- Streaming ASR in the selected language: Chinese (default) or English Kroko.
+- Silero VAD (`csukuangfj/vad`) for endpointing and barge-in detection; prepare it for full offline behaviour (without it, those hints degrade and the status bar reports an error).
+- SenseVoice when `senseVoice` is enabled (default on); when disabled or unavailable, finalization falls back to the streaming model.
+- Read-aloud: to read aloud offline, also provide the VITS or Kokoro files for the selected local engine (Kokoro uses the directory for the current `kokoroModel` precision).
+- Cloud TTS (`edge` / `openai` / `mimo`), the host chat LLM, and `llmCorrect` when enabled still need their own network and configuration.
 
 ---
 

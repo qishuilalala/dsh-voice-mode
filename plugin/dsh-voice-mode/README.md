@@ -50,7 +50,7 @@ pnpm run build
 dsh plugin --profile web add .
 ```
 
-组合包插件安装或升级后需**重启 DSH 宿主进程**生效。首次进入语音模式并开始识别时会自动按需下载本地中文流式模型（约 160MB）；主要说英语时，请在设置「高级 → 识别与口语」把「流式识别语言」设为 English，首次英文识别会再下载约 71MB 英文模型（Kroko）；可选约 228MB SenseVoice 定稿模型；支持 `.part` 断点续传，状态条实时显示下载进度；中国大陆网络可在设置中将模型镜像填为 `https://hf-mirror.com`，也可提前在包目录执行 `npm run prefetch` 预热缓存（会同时预取中英文流式模型）。
+组合包插件安装或升级后需**重启 DSH 宿主进程**生效。首次进入语音模式并开始识别时会自动按需下载本地中文流式模型（约 160MB）；主要说英语时，请在设置「高级 → 识别与口语」把「流式识别语言」设为 English，首次英文识别会再下载约 71MB 英文模型（Kroko）；可选约 228MB SenseVoice 定稿模型；支持 `.part` 断点续传，状态条实时显示下载进度；中国大陆网络可在设置中将模型镜像填为 `https://hf-mirror.com`，也可提前在包目录执行 `npm run prefetch` 预热缓存（会预取清单内全部模型；离线放置、`cacheDir` 与默认缓存位置见[本地模型缓存与离线复用](#本地模型缓存与离线复用)）。
 
 ---
 
@@ -221,6 +221,66 @@ dsh plugin --profile web add .
 ```
 
 英文或数字开头的规则仅按完整词边界匹配（避免误改长词子串），中文规则按最长子串优先单遍替换，替换结果同时作用于实时字幕、输入框草稿与唤醒词匹配。
+
+### 本地模型缓存与离线复用
+
+模型权重存放在 DSH 宿主进程的本地缓存目录，默认值按宿主进程账户与平台决定：
+
+| 平台 | 默认缓存目录 |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\dsh-voice-mode\models`（以 DSH 宿主进程账户的 `LOCALAPPDATA` 为准） |
+| macOS / Linux | `~/.cache/dsh-voice-mode/models` |
+
+**当前版本只支持插件固定清单内的模型**：不支持指定任意本地模型目录（自定义 encoder / decoder / joiner / tokens）；这里说的离线复用，是把清单内模型提前放到缓存目录。
+
+`cacheDir` 是宿主配置项（不是设置面板字段），由 **DSH 宿主进程**读取。宿主跑在远端或容器里时，必须填写该宿主能访问的路径。可在 `voice-mode` 插件条目的 `config` 下覆盖（Windows 用单引号保留反斜杠，也可写正斜杠）：
+
+```yaml
+- id: voice-mode
+  name: dsh-voice-mode
+  config:
+    cacheDir: 'D:\语音模型\缓存'
+```
+
+修改宿主配置后需**重启 DSH 宿主进程**生效。
+
+模型按 `<cacheDir>/<组织>/<仓库>/<文件>` 存放，例如 `<cacheDir>\csukuangfj\sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30\encoder.int8.onnx`。当前固定清单（规模为约数）：
+
+| 用途 | 仓库（`<组织>/<仓库>`） | 文件 | 规模 |
+| --- | --- | --- | --- |
+| 中文流式识别（默认 `zh`） | `csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30` | `encoder.int8.onnx`、`decoder.onnx`、`joiner.int8.onnx`、`tokens.txt` | 约 160MB |
+| 英文流式识别（`en`） | `csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06` | `encoder.onnx`、`decoder.onnx`、`joiner.onnx`、`tokens.txt` | 约 71MB |
+| Silero VAD | `csukuangfj/vad` | `silero_vad.onnx` | 约 2MB |
+| SenseVoice 定稿 | `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` | `model.int8.onnx`、`tokens.txt` | 约 228MB |
+| 本地 VITS 朗读 | `csukuangfj/sherpa-onnx-vits-zh-ll` | `model.onnx`、`lexicon.txt`、`tokens.txt`、`G_multisperaker_latest.json`、`date.fst`、`phone.fst`、`number.fst` | 约 130MB |
+| 本地 Kokoro 朗读（`int8`） | `csukuangfj/kokoro-int8-multi-lang-v1_1` | `model.int8.onnx`、`voices.bin`、`tokens.txt`、`lexicon-us-en.txt`、`lexicon-zh.txt`、`date-zh.fst`、`number-zh.fst`、`phone-zh.fst` | 约 109MB |
+| 本地 Kokoro 朗读（`fp32`） | `csukuangfj/kokoro-multi-lang-v1_1` | `model.onnx`、`voices.bin`、`tokens.txt`、`lexicon-us-en.txt`、`lexicon-zh.txt`、`date-zh.fst`、`number-zh.fst`、`phone-zh.fst` | 约 311MB |
+
+中文流式模型四件套的 SHA256（可手动核对；其余文件的固定摘要见 [`scripts/prefetch.mjs`](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/scripts/prefetch.mjs) 的 `MODELS` 清单）：
+
+| 文件 | SHA256 |
+| --- | --- |
+| `encoder.int8.onnx` | `5ac51e27981bb4dab01bb9be4958453ba50c3b61c063ddda0eab23fd3671aa4f` |
+| `decoder.onnx` | `06522ad63cec0fdf6809f4e1db9bb4f7d710c34582e3b35db62ac60eccafac7e` |
+| `joiner.int8.onnx` | `b34584dc6f561089e1d747fedebb3765f2caa72c927ef54d7ca55e5ae40a814b` |
+| `tokens.txt` | `6193c7ea1c96d0d9a1e9652789b40d13a8a913b434a5451e93158f5a09fd6652` |
+
+**离线准备**（二选一）：
+
+- 在插件包目录联网运行 `npm run prefetch -- --cache-dir 'D:\语音模型\缓存'`。该命令当前会预取清单内**全部**模型（约 1GB，包含中英文流式、VAD、SenseVoice 与本地 TTS），并逐文件校验 SHA256；不需要的模型可事后从缓存目录删除。Windows `cmd.exe` 会把单引号当普通字符，改用双引号并保留正斜杠或双反斜杠即可。
+- 从另一台机器复制同一目录结构（保留 `<cacheDir>/csukuangfj/<仓库>/<文件>`），并确认每个文件的 SHA256 与固定清单一致。
+
+**加载行为**：宿主按固定 SHA256 校验缓存文件，命中即直接使用；缺失会尝试联网下载，摘要不符会删除本地文件后重下（`.part` 断点续传仅用于未完成的下载）。完全离线使用前必须把所需模型准备齐全且摘要一致，否则对应能力不可用（状态条会提示模型下载失败）。
+
+`cacheDir` 是**插件管理的缓存根目录**，不要指向存放其他重要文件的目录。设置面板本地朗读引擎旁的「删除」按钮会删除该根下对应 TTS 子目录：VITS 为 `csukuangfj/sherpa-onnx-vits-zh-ll`，Kokoro 为 `csukuangfj/kokoro-int8-multi-lang-v1_1` 与 `csukuangfj/kokoro-multi-lang-v1_1`。
+
+**离线范围**：
+
+- 流式识别：所选语言的流式模型（默认中文；主要说英语时还需英文 Kroko）。
+- VAD：`csukuangfj/vad`（端点与打断检测；建议备齐，缺失时该部分能力降级并在状态条提示）。
+- SenseVoice：`senseVoice` 开启时（默认开启）需要；关闭或缺失时由流式模型回退定稿。
+- 朗读：如需离线朗读，另备所选本地引擎的 VITS 或 Kokoro 文件（Kokoro 按 `kokoroModel` 精度准备对应目录）。
+- 云朗读（`edge` / `openai` / `mimo`）、宿主对话大模型，以及启用时的 LLM 纠错仍需各自联网与配置。
 
 ---
 
