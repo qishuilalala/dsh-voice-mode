@@ -13,17 +13,19 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-const tmp = mkdtempSync(join(tmpdir(), 'dshvm-local-model-'))
+// macOS 默认 tmpdir 为 /var -> /private/var；只规范临时根真实路径。中文与空格编进 mkdtemp 前缀。
+const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'dshvm-语音 模型-')))
 const bundle = join(tmp, 'asr-local-model.mjs')
 await build({
   entryPoints: [join(here, '..', 'src', 'asr-local-model.ts')],
@@ -490,23 +492,30 @@ try {
   })
 
   // ---------- 真实模型只读对照（存在才跑） ----------
-  const realDir = '/home/www/.cache/dsh-voice-mode/models/csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30'
-  const realCfg = {
-    dir: realDir,
+  const defaultModelCacheDir = () =>
+    process.platform === 'win32'
+      ? join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'dsh-voice-mode', 'models')
+      : join(homedir(), '.cache', 'dsh-voice-mode', 'models')
+  const realDir = join(
+    process.env.DSHVM_MODEL_CACHE || defaultModelCacheDir(),
+    'csukuangfj',
+    'sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30',
+  )
+  const realFiles = {
     encoder: 'encoder.int8.onnx',
     decoder: 'decoder.onnx',
     joiner: 'joiner.int8.onnx',
     tokens: 'tokens.txt',
   }
-  if (existsSync(join(realDir, 'encoder.int8.onnx')) && existsSync(join(realDir, 'joiner.int8.onnx'))) {
+  if (Object.values(realFiles).every((name) => existsSync(join(realDir, name)))) {
     await t('真实中文模型（只读缓存）：路径 + ONNX 扫描 + encoder model_type=zipformer2 通过', async () => {
       const before = readdirSync(realDir).sort()
-      const r = await validateLocalModelForLoad(realCfg)
+      const r = await validateLocalModelForLoad({ dir: realDir, ...realFiles })
       assert.equal(r.encoderMetadata.model_type, 'zipformer2')
       assert.deepEqual(readdirSync(realDir).sort(), before)
     })
   } else {
-    skip('真实中文模型只读检查', '本机缓存缺失')
+    skip('真实中文模型只读检查', '本机缓存缺失或不完整')
   }
 
   const msDir = '/tmp/issue99-ms/model/onnx'
