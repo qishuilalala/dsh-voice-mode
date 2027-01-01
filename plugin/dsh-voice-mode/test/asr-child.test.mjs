@@ -82,15 +82,20 @@ try {
     external: ['node:*'],
     logLevel: 'silent',
   })
-  await build({
-    entryPoints: [join(here, '..', 'src', 'asr-child.ts')],
-    outfile: childOut,
-    bundle: true,
-    format: 'esm',
-    platform: 'node',
-    external: ['sherpa-onnx', 'node:*'],
-    logLevel: 'silent',
-  })
+  if (process.env.DSHVM_TEST_DESKTOP === '1') {
+    // 桌面验收加载入库的分发入口。默认回归直接编译源码，覆盖尚未重建 lib 的修改。
+    copyFileSync(join(pluginRoot, 'lib', 'asr-child.mjs'), childOut)
+  } else {
+    await build({
+      entryPoints: [join(here, '..', 'src', 'asr-child.ts')],
+      outfile: childOut,
+      bundle: true,
+      format: 'esm',
+      platform: 'node',
+      external: ['sherpa-onnx', 'node:*'],
+      logLevel: 'silent',
+    })
+  }
   const { AsrChildClient, createAsrChildClient } = await import(pathToFileURL(clientOut).href)
 
   // 外部数据拒绝的“零推理调用”探测：把同一 asr-child bundle 放到带 mock sherpa-onnx 的子目录，

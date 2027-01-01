@@ -1,12 +1,15 @@
 name: Windows desktop ASR
 
-# 约 600 MB。仅在修改 Windows 进程限制、验收脚本或手动触发时下载。
+# 约 600 MB。仅在修改自定义识别、预取和验收脚本或手动触发时下载。
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - '.github/workflows/asr-desktop.yml'
+      - 'plugin/dsh-voice-mode/src/asr-child*.ts'
       - 'plugin/dsh-voice-mode/src/asr-win-job.ts'
+      - 'plugin/dsh-voice-mode/scripts/prefetch.mjs'
+      - 'plugin/dsh-voice-mode/test/asr-child.test.mjs'
       - 'plugin/dsh-voice-mode/test/asr-offline.mjs'
 
 permissions:
@@ -53,7 +56,9 @@ jobs:
           ELECTRON_RUN_AS_NODE: '1'
           DSHVM_TEST_DESKTOP: '1'
         run: |
-          & $env:DSH_EXE --expose-internals test/asr-offline.mjs "$env:RUNNER_TEMP/stable/node_modules/dsh-voice-mode" | Tee-Object -Variable cache
-          if ($LASTEXITCODE -ne 0 -or !($cache -match 'ASR 0.7.69 restored passed')) { throw 'Offline cache test failed' }
+          foreach ($mode in 'cold', 'restored') {
+            & $env:DSH_EXE --expose-internals test/asr-offline.mjs "$env:RUNNER_TEMP/stable/node_modules/dsh-voice-mode" $mode | Tee-Object -Variable cache
+            if ($LASTEXITCODE -ne 0 -or !($cache -match "ASR 0.7.69 $mode passed")) { throw "Offline cache test failed ($mode)" }
+          }
           & $env:DSH_EXE --expose-internals test/asr-child.test.mjs | Tee-Object -Variable suite
           if ($LASTEXITCODE -ne 0 -or !($suite -match 'Desktop Electron')) { throw 'Desktop recognizer test failed' }

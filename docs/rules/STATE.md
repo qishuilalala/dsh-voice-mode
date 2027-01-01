@@ -15,7 +15,7 @@
 
 ## 开放风险
 
-- **Issue #99 未发布**。宿主 `customStreamingAsr` 仅覆盖 `zh` 流式 Zipformer2。macOS 与 Linux 已验证宿主强退回收。Linux 预设 cgroup v2 可限制内存并在超限后恢复，未配置时没有额外硬上限。Windows 自定义识别子进程加载模型前须成功应用 2 GiB 提交内存上限。发布前仍需复核目标部署、Windows 官方桌面版离线与退出验收。微软 Speech Pack 不作兼容承诺。见[验证记录](../findings/2026-12-31-issue99-local-model.md)。
+- **Issue #99 未发布**。宿主 `customStreamingAsr` 仅覆盖 `zh` 流式 Zipformer2。macOS、Linux 和 Windows 已验证宿主强退回收。Linux 预设 cgroup v2 可限制内存并在超限后恢复，未配置时没有额外硬上限。Windows 自定义识别子进程加载模型前须成功应用 2 GiB 提交内存上限。发布前仍需复核目标部署、Windows 官方桌面版离线与退出验收。微软 Speech Pack 不作兼容承诺。见[验证记录](../findings/2026-12-31-issue99-local-model.md)。
 - **线上 buildTag 与未发布 main**。本次 lib 为 `7ea5d27`，线上上次实测为 `cfc556b`。本次未重启服务。正式部署时复核宿主与客户端的 buildTag。
 - **真机验收未完成**：尚未在 Windows 11 官方桌面端按 #95/#94 原环境复核选区、图片、中途换图；真实麦克风、多口音、高底噪、外放回声、真人听审与英文口音未复核。英文 Kroko 未缓存，未做真实英文识别。自动化、输入层宿主测试、离线模型与合成 TTS 不能替代。
 - **旧宿主输入层**：0.1.1/0.1.2/0.1.5/0.1.6 没有 `insertText`；保护态只能走 `setDraft` 失败后的找回，本轮新增了复制入口，但体验仍不如现代宿主原位插入。

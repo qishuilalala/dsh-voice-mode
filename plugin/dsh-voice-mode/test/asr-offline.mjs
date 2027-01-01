@@ -10,6 +10,8 @@ const cache = process.env.DSHVM_MODEL_CACHE
 assert.ok(cache && process.argv[2], '需要 DSHVM_MODEL_CACHE 与已安装的插件目录')
 const installed = resolve(process.argv[2])
 const { version } = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+let downloads = 0
+globalThis.fetch = async () => { downloads++; throw new Error('offline') }
 const { Config, apply } = await import(pathToFileURL(join(installed, 'lib/index.js')).href)
 const root = mkdtempSync(join(tmpdir(), '离线 验收-'))
 const repo = 'csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30'
@@ -36,20 +38,19 @@ const retry = () => new Promise(resolve => {
     end(body) { resolve({ status: this.status, body }) },
   })
 })
-let downloads = 0
-globalThis.fetch = async () => { downloads++; throw new Error('offline') }
 try {
   cpSync(join(cache, repo), join(root, repo), { recursive: true })
   const original = readFileSync(tokens)
   apply(ctx, Config({ enabled: true, cacheDir: root, senseVoice: false }))
-  for (const state of ['missing', 'corrupt', 'restored']) {
+  const cold = process.argv[3] === 'cold'
+  for (const state of cold ? ['cold'] : ['missing', 'corrupt', 'restored']) {
     if (state === 'missing') rmSync(tokens)
-    else writeFileSync(tokens, state === 'corrupt' ? 'corrupt' : original)
-    downloads = 0
+    else if (!cold) writeFileSync(tokens, state === 'corrupt' ? 'corrupt' : original)
+    if (!cold) downloads = 0
     const { status, body } = await retry()
     assert.equal(status, 200)
-    assert.equal(JSON.parse(body).ok, state === 'restored')
-    assert.equal(downloads === 0, state === 'restored')
+    assert.equal(JSON.parse(body).ok, cold || state === 'restored')
+    assert.equal(downloads === 0, cold || state === 'restored')
     console.log(`ASR ${version} ${state} passed, blocked fetches ${downloads}`)
   }
 } finally {

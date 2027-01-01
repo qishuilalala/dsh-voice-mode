@@ -128,13 +128,14 @@ B1 真实子进程 + VITS 合成短句结果（Linux、WASM、sherpa-onnx 2.0.4�
 - [Windows Server 2025，Node 22.24.0](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53163561515/job/164629375743) 在 `c12fe7a` 通过 30 项，含中文空格路径、junction 与尾点目录别名、同步阻塞时宿主强退回收。该次没有 VITS 缓存，跳过两项语音测试，当时还没有 Job Object 限制。
 - 现有实现用 Windows Job Object 把每个自定义识别进程的提交内存限制在 2 GiB，在导入识别库前加入并回读限制。仅在 x64、ARM64 的识别子进程使用同架构的 Koffi 3.6.0 平台包。通用包的安装脚本会使 pnpm 11 严格安装失败，平台包没有安装脚本。直接使用平台包依赖其原生接口，升级需在 Windows 复跑。测试在加载时查询实际 Job 并验证小额申请成功、超限申请失败。
 - [Windows 桌面验收](../../.github/workflows/asr-desktop.yml) 安装固定摘要的官方 Windows x64 桌面端，使用 Electron 的 Node 模式和真实中文模型验证子进程。单独用正式包的模型重试接口模拟断网，覆盖缺件、坏摘要和恢复。只在临时目录操作，不改个人缓存。该任务不涉及桌面界面、真实麦克风或用户目录 ACL。
+- 在 `90df7cb` 上，[Windows Node 22](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53166387720/job/164638279486) 通过 32 项，[官方桌面端 0.4.0-rc.2](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53166387916/job/164638279231) 的 Electron 44.11.5 / Node 24.22.3 通过 33 项。两者均实测 4 KiB 申请成功、超额提交被系统拒绝、平台绑定缺失时不加载模型，以及 junction、尾点别名和三种阻塞时强退回收。桌面运行时另外使用模型 1 与 VITS 合成短句，识别出尾词「散步」，重置与新流输出一致。模型 2 未在该运行器上测试。正式包缺词表和摘要错误时各有两次网络请求被拦截，恢复后零请求加载成功。
 
 **未验证 / 发布门槛**：
 
-- Windows Desktop 官方 Electron 正式安装真机：子进程能否正常启动/停止、Unicode 与空格路径、junction/别名、正常退出与宿主强杀、断网识别与恢复；Electron `runAsNode` fuse 对 `fork` 的影响尚未在 Windows 实测。
-- Linux 仅验证了预设 cgroup v2 的部署，未配置时没有额外硬上限。发布时须核对目标环境和 Windows Job Object 的实际验收记录。Windows ARM64 未实测。
+- 官方 Windows x64 安装包在 Windows Server 2025 CI 已验证 `ELECTRON_RUN_AS_NODE`、子进程与识别链路。尚未在用户的 Windows 11 桌面通过实际界面、个人目录权限和麦克风验证，Windows ARM64 也未实测。
+- Linux 仅验证了预设 cgroup v2 的部署，未配置时没有额外硬上限。发布时须核对目标环境。
 - 微软 Speech Pack 1.0.23.0 未取得/未测。
-- A 的 v0.7.69 Windows 正式包离线实测（含中文/空格路径、断网冷启动、缺失与坏摘要）仍待补。
+- A 的 Windows 缺件、摘要错误与恢复采用应用层断网模拟，未切断 Windows 物理网络。
 - B2 已通过 Codex 内部验收并提交（`6e85cf6` + `bbefdbe`），但未发布、未改版本号与 `CHANGELOG.md`；正式发布仍须补齐上述验收。
 
 ## 5. 范围外、延期与恢复点
@@ -144,6 +145,6 @@ B1 真实子进程 + VITS 合成短句结果（Linux、WASM、sherpa-onnx 2.0.4�
 **恢复点（下一步）**：
 
 1. B2 代码（`6e85cf6` + `bbefdbe`）与本文档已提交；不发布、不升版本、不改 `CHANGELOG.md`。
-2. 发布前落实 Linux 部署的内存限制与 Windows Job Object 上限，验收 Windows Desktop 正式安装（Unicode/空格路径、junction/别名、断网、宿主强退与子进程回收）。
-3. A 的 v0.7.69 Windows 正式包离线复验（含中文/空格路径、断网冷启动、缺失与坏摘要）。
+2. 核对实际 Linux 部署的内存限制，复核 Windows Desktop 运行器的内存、路径、离线和宿主退出结果。
+3. 对 Windows 11 真机上仍未覆盖的用户目录、麦克风与交互行为保留单独的验收记录。
 4. 上述门槛全部有证据后，才讨论版本号、CHANGELOG 与发布；复跑命令：`cd plugin/dsh-voice-mode && node test/asr-custom-host.test.mjs && node test/asr-custom-model.test.mjs && node test/asr-child.test.mjs`，以及 `pnpm run build && pnpm run typecheck && pnpm test`、`bash scripts/verify-install.sh`、仓库根 `git diff --check`。
