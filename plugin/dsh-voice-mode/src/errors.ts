@@ -26,6 +26,8 @@ export type HostErrorCode =
   | 'preview_auth'
   | 'preview_unknown'
   | 'sense_degraded'
+  | 'asr_custom_unavailable'
+  | 'asr_custom_segment_lost'
   | 'internal'
 
 /** 错误码 → 词典键（zh/en 均有对应文案）。 */
@@ -47,6 +49,8 @@ export const ERROR_I18N_KEY: Readonly<Record<HostErrorCode, TKey>> = {
   preview_auth: 'previewAuth',
   preview_unknown: 'previewCheck',
   sense_degraded: 'senseDegradedNotice',
+  asr_custom_unavailable: 'asrCustomUnavailable',
+  asr_custom_segment_lost: 'asrCustomSegmentLost',
   internal: 'errInternal',
 }
 

@@ -50,7 +50,7 @@ pnpm run build
 dsh plugin --profile web add .
 ```
 
-组合包插件安装或升级后需**重启 DSH 宿主进程**生效。首次进入语音模式并开始识别时会自动按需下载本地中文流式模型（约 160MB）；主要说英语时，请在设置「高级 → 识别与口语」把「流式识别语言」设为 English，首次英文识别会再下载约 71MB 英文模型（Kroko）；可选约 228MB SenseVoice 定稿模型；支持 `.part` 断点续传，状态条实时显示下载进度；中国大陆网络可在设置中将模型镜像填为 `https://hf-mirror.com`，也可提前在包目录执行 `npm run prefetch` 预热缓存（会同时预取中英文流式模型）。
+组合包插件安装或升级后需**重启 DSH 宿主进程**生效。首次进入语音模式并开始识别时会自动按需下载本地中文流式模型（约 160MB）；主要说英语时，请在设置「高级 → 识别与口语」把「流式识别语言」设为 English，首次英文识别会再下载约 71MB 英文模型（Kroko）；可选约 228MB SenseVoice 定稿模型；支持 `.part` 断点续传，状态条实时显示下载进度；中国大陆网络可在设置中将模型镜像填为 `https://hf-mirror.com`，也可提前在包目录执行 `npm run prefetch` 预热缓存（会预取清单内全部模型；离线放置、`cacheDir` 与默认缓存位置见[本地模型缓存与离线复用](#本地模型缓存与离线复用)）。
 
 ---
 
@@ -221,6 +221,112 @@ dsh plugin --profile web add .
 ```
 
 英文或数字开头的规则仅按完整词边界匹配（避免误改长词子串），中文规则按最长子串优先单遍替换，替换结果同时作用于实时字幕、输入框草稿与唤醒词匹配。
+
+### 本地模型缓存与离线复用
+
+模型来源有两条路径，互不替代：
+
+- **固定清单（`cacheDir`）**：插件内置清单内的模型，按固定 SHA256 校验与下载，可提前放入缓存目录离线复用；见下节。
+- **自定义本地模型目录（`customStreamingAsr`，仅宿主配置）**：仅覆盖中文流式识别（`zh`）槽位，在宿主配置里指定一套本地 sherpa-onnx 流式 Zipformer2 模型目录；适用范围、信任边界与失败行为见「自定义本地流式模型目录」。
+
+固定清单与自定义目录是两条路径；后者的适用范围见下，不代表支持任意模型目录。自定义目录不会进入插件的下载、修复、摘要不符重下或清理流程，也不影响 `en`（始终使用内置 Kroko）。
+
+#### 固定清单与 `cacheDir`
+
+模型权重存放在 DSH 宿主进程的本地缓存目录，默认值按宿主进程账户与平台决定：
+
+| 平台 | 默认缓存目录 |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\dsh-voice-mode\models`（以 DSH 宿主进程账户为准；`LOCALAPPDATA` 未设时回退到 `%USERPROFILE%\AppData\Local\dsh-voice-mode\models`） |
+| macOS / Linux | `~/.cache/dsh-voice-mode/models` |
+
+固定清单路径只使用下列清单内模型；这里说的离线复用，是把清单内模型提前放到缓存目录。
+
+`cacheDir` 是宿主配置项（不是设置面板字段），由 **DSH 宿主进程**读取。宿主跑在远端或容器里时，必须填写该宿主能访问的路径。可在 `voice-mode` 插件条目的 `config` 下覆盖（Windows 用单引号保留反斜杠，也可写正斜杠）：
+
+```yaml
+- id: voice-mode
+  name: dsh-voice-mode
+  config:
+    cacheDir: 'D:\语音模型\缓存'
+```
+
+修改宿主配置后需**重启 DSH 宿主进程**生效。
+
+模型按 `<cacheDir>/<组织>/<仓库>/<文件>` 存放，例如 `<cacheDir>\csukuangfj\sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30\encoder.int8.onnx`。当前固定清单（规模为约数）：
+
+| 用途 | 仓库（`<组织>/<仓库>`） | 文件 | 规模 |
+| --- | --- | --- | --- |
+| 中文流式识别（默认 `zh`） | `csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30` | `encoder.int8.onnx`、`decoder.onnx`、`joiner.int8.onnx`、`tokens.txt` | 约 160MB |
+| 英文流式识别（`en`） | `csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06` | `encoder.onnx`、`decoder.onnx`、`joiner.onnx`、`tokens.txt` | 约 71MB |
+| Silero VAD | `csukuangfj/vad` | `silero_vad.onnx` | 约 2MB |
+| SenseVoice 定稿 | `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` | `model.int8.onnx`、`tokens.txt` | 约 228MB |
+| 本地 VITS 朗读 | `csukuangfj/sherpa-onnx-vits-zh-ll` | `model.onnx`、`lexicon.txt`、`tokens.txt`、`G_multisperaker_latest.json`、`date.fst`、`phone.fst`、`number.fst` | 约 130MB |
+| 本地 Kokoro 朗读（`int8`） | `csukuangfj/kokoro-int8-multi-lang-v1_1` | `model.int8.onnx`、`voices.bin`、`tokens.txt`、`lexicon-us-en.txt`、`lexicon-zh.txt`、`date-zh.fst`、`number-zh.fst`、`phone-zh.fst` | 约 109MB |
+| 本地 Kokoro 朗读（`fp32`） | `csukuangfj/kokoro-multi-lang-v1_1` | `model.onnx`、`voices.bin`、`tokens.txt`、`lexicon-us-en.txt`、`lexicon-zh.txt`、`date-zh.fst`、`number-zh.fst`、`phone-zh.fst` | 约 311MB |
+
+中文流式模型四件套的 SHA256（可手动核对；其余固定摘要以**当前安装版本包内**的 `scripts/prefetch.mjs` 的 `MODELS` 清单为准，[仓库链接](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/scripts/prefetch.mjs) 仅供查阅）：
+
+| 文件 | SHA256 |
+| --- | --- |
+| `encoder.int8.onnx` | `5ac51e27981bb4dab01bb9be4958453ba50c3b61c063ddda0eab23fd3671aa4f` |
+| `decoder.onnx` | `06522ad63cec0fdf6809f4e1db9bb4f7d710c34582e3b35db62ac60eccafac7e` |
+| `joiner.int8.onnx` | `b34584dc6f561089e1d747fedebb3765f2caa72c927ef54d7ca55e5ae40a814b` |
+| `tokens.txt` | `6193c7ea1c96d0d9a1e9652789b40d13a8a913b434a5451e93158f5a09fd6652` |
+
+**离线准备**（二选一）：
+
+- 在插件包目录联网运行 `npm run prefetch -- --cache-dir "D:/语音模型/缓存"`。该命令当前会预取清单内**全部**模型（约 1GB，包含中英文流式、VAD、SenseVoice 与本地 TTS），并逐文件校验 SHA256；不需要的模型可事后从缓存目录删除。macOS/Linux 上把路径换成对应 POSIX 路径即可。
+- 从另一台机器复制同一目录结构（保留 `<cacheDir>/csukuangfj/<仓库>/<文件>`），并确认每个文件的 SHA256 与固定清单一致。
+
+**加载行为**：宿主按固定 SHA256 校验缓存文件，命中即直接使用；缺失会尝试联网下载，摘要不符时会尝试删除本地文件并按需重新下载（`.part` 断点续传仅用于未完成的下载）。若离线或无法补齐，对应能力进入失败/降级：SenseVoice 按现有逻辑回退流式定稿，VAD 缺失影响端点/打断提示，状态条会提示模型下载失败。完全离线使用前必须把所需模型准备齐全且摘要一致。
+
+`cacheDir` 是**插件管理的缓存根目录**：请选择一个独立、可写的专用目录，并保留原始模型副本，不要直接指向需要保留、共享或受保护的原始模型库（它可能被清理或重写）。设置面板本地朗读引擎旁的「删除」按钮会删除该根下对应 TTS 子目录：VITS 为 `csukuangfj/sherpa-onnx-vits-zh-ll`，Kokoro 为 `csukuangfj/kokoro-int8-multi-lang-v1_1` 与 `csukuangfj/kokoro-multi-lang-v1_1`。
+
+**离线范围**：
+
+- 流式识别：所选语言的流式模型（默认中文；主要说英语时还需英文 Kroko）。
+- VAD：`csukuangfj/vad`（端点与打断检测；建议备齐，缺失时该部分能力降级并在状态条提示）。
+- SenseVoice：`senseVoice` 开启时（默认开启）需要；关闭或缺失时由流式模型回退定稿。
+- 朗读：如需离线朗读，另备所选本地引擎的 VITS 或 Kokoro 文件（Kokoro 按 `kokoroModel` 精度准备对应目录）。
+- 云朗读（`edge` / `openai` / `mimo`）、宿主对话大模型，以及启用时的 LLM 纠错仍需各自联网与配置。
+
+#### 自定义本地流式模型目录（host-only，仅 `zh`）
+
+除固定清单外，宿主配置还可用 `customStreamingAsr` 指定一套本地 **sherpa-onnx 流式 Zipformer2** 模型目录，只覆盖中文流式识别（`zh`）槽位；`en` 始终使用内置 Kroko。该配置只在宿主配置中生效，不进入设置面板、`/config`、SSE 或客户端载荷。
+
+在 `voice-mode` 插件条目的 `config` 下配置（Windows 用单引号保留反斜杠，也可写正斜杠）：
+
+```yaml
+- id: voice-mode
+  name: dsh-voice-mode
+  config:
+    customStreamingAsr:
+      dir: 'D:\语音模型\zh-zipformer2'
+      encoder: 'encoder.int8.onnx'
+      decoder: 'decoder.onnx'
+      joiner: 'joiner.int8.onnx'
+      tokens: 'tokens.txt'
+```
+
+- `dir`：本机绝对目录（Windows 需显式盘符，如 `D:\语音模型\zh-zipformer2`；不接受相对路径、UNC/网络路径或设备路径）。
+- `encoder` / `decoder` / `joiner` / `tokens`：`dir` 内的**单层文件名**（不含路径分隔符），四者互不相同；四份文件须来自同一次导出、相互配套。
+- 模型须满足当前流式接口：16 kHz、80 维声学特征、sherpa-onnx 流式 Zipformer2 transducer（encoder / decoder / joiner 三图 + tokens）。
+- 仅 `zh` 槽位生效；`en` 始终为内置 Kroko，不支持多个自定义槽位。
+- 修改宿主配置后需**重启宿主或重新加载插件**才生效；不做运行期热切换，也没有目录选择器或设置 UI。
+
+**信任边界**：模型来源、许可与文件完整性由配置账户负责。`dir` 必须位于本账号受控、运行期不会被其他账户或其他进程改写的本地目录；**不支持共享可写目录、同步盘、网络盘/UNC 或跨账号目录**。目录及文件按只读使用：插件不下载、不修复、不清理、不复制，且不得与 `cacheDir` 或固定缓存仓库相等/互相包含。加载前会做路径与归属检查（绝对本地路径、单层文件名，拒绝符号链接/重定向、设备名、ADS 等）、拒绝 ONNX 外部数据张量、要求 encoder 的 `model_type=zipformer2`，并执行一次短静音解码探针；`model_type=zipformer2` 本身不能区分流式与非流式导出，探针失败同样视为不兼容。这些检查**不保证任意模型可用**。
+
+**失败与重试**：
+
+- 配置无效（显式空值、缺字段、非法路径/文件名）、缺件、模型不兼容、含外部数据或子进程失败时，自定义 `zh` **明确失败**，不会静默回退到内置 `zh`；`en` 仍可正常使用内置 Kroko。设置面板显示不可用与重试按钮，`/asr` 返回稳定错误码（配置/模型不可用为 503，段进程失败为 503、段超时为 504）。
+- 已有可用旧实例时，旧段与在途定稿继续由旧实例服务，直到段结束或空闲；候选实例只有在初始化与探针通过后才接入新段，失败时保留旧实例并显示失败状态。
+- 「重试」只重读同一配置并做本地只读校验、重启子进程，**不联网、不下载、不写盘**；并发重试会合并。
+- HTTP、SSE 与设置面板只返回固定标签与稳定错误码；错误日志同样只记录稳定码，不输出模型目录路径或子进程原始异常。
+
+**明确不支持**：微软 Speech Pack；任意 RNN-T / CTC / Paraformer / NeMo 模型；自定义 SenseVoice 模型；`en` 自定义模型；多模型槽位；目录选择器/路径 UI；运行期热切换；共享可写/同步/网络盘；对自定义目录的下载、修复、清理或复制；以及要求模型目录在运行期可被其他进程改写的部署方式。
+
+**当前验证状态**：该能力已在 Linux 上完成加载、真实中文模型与子进程集成验证，本地打包产物经 pnpm 与 npm 全新安装通过。Windows Desktop（官方 Electron 正式安装）真机、子进程硬内存上限（cgroup v2 / Windows Job Object）与宿主强杀后的子进程回收尚未实现或实测，仍需发布前验收，不能据此宣称已在 Windows 桌面端全面支持。
 
 ---
 

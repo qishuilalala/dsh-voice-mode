@@ -461,7 +461,7 @@ test('上传途中整场重置，旧请求 end 晚到仍不能污染同 sid/epoc
     req.emit('data', Buffer.from(pcm.buffer))
     rt.reset('r')
     req.emit('end')
-    assert.deepEqual(await reply.promise, [200, { text: '' }])
+    assert.deepEqual(await reply.promise, [200, { text: '', dropped: true }])
     mockState.text = '新句'
     assert.equal((await rt.feed('r', pcm, true, 0, 1)).text, '新句')
   } finally {

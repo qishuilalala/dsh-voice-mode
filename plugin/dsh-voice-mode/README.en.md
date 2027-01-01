@@ -50,7 +50,7 @@ pnpm run build
 dsh plugin --profile web add .
 ```
 
-Restart the DSH host process after installing or updating the bundle. On the first recognition after entering voice mode, the plugin lazily downloads the local Chinese streaming model (~160 MB). If you mainly speak English, set **Streaming recognition language** to English under Settings → Advanced → Recognition & speech; the first English recognition then downloads the ~71 MB Kroko model. Optional ~228 MB SenseVoice model; `.part` resume and live progress in the status bar; users in mainland China can set `modelHost` to `https://hf-mirror.com`, or pre-download via `npm run prefetch` (it prefetches both Chinese and English streaming models).
+Restart the DSH host process after installing or updating the bundle. On the first recognition after entering voice mode, the plugin lazily downloads the local Chinese streaming model (~160 MB). If you mainly speak English, set **Streaming recognition language** to English under Settings → Advanced → Recognition & speech; the first English recognition then downloads the ~71 MB Kroko model. Optional ~228 MB SenseVoice model; `.part` resume and live progress in the status bar; users in mainland China can set `modelHost` to `https://hf-mirror.com`, or pre-download via `npm run prefetch` (it prefetches every pinned model; for offline placement, `cacheDir` and default cache paths see [Local model cache and offline reuse](#local-model-cache-and-offline-reuse)).
 
 ---
 
@@ -220,6 +220,112 @@ Editable live in **Settings → Voice Mode → Advanced → Recognition replacem
 ```
 
 Rules starting or ending with ASCII letters/digits match whole words only (`sina` will not alter `Sinatra`), while CJK rules match longest-first substrings in a single pass across partial captions, composer drafts, and wake-word checks.
+
+### Local model cache and offline reuse
+
+There are two separate model sources:
+
+- **Pinned list (`cacheDir`)**: models in the plugin's built-in list, verified and downloaded against pinned SHA256 digests, and reusable offline by pre-populating the cache; see the next subsection.
+- **Custom local model directory (`customStreamingAsr`, host config only)**: covers only the Chinese streaming (`zh`) slot. Specify a local sherpa-onnx streaming Zipformer2 model directory in host configuration; see "Custom local streaming model directory" for scope, trust boundary and failure behaviour.
+
+The pinned list and custom directories are two separate paths; the scope of the latter is described below and does not mean arbitrary model directories are supported. Custom directories never enter the plugin's download, repair, digest-mismatch re-download or cleanup paths, and do not affect `en` (always built-in Kroko).
+
+#### Pinned list and `cacheDir`
+
+Model weights live in the DSH host process's local cache directory. Defaults depend on the host process account and platform:
+
+| Platform | Default cache directory |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\dsh-voice-mode\models` (the `LOCALAPPDATA` of the DSH host process account; falls back to `%USERPROFILE%\AppData\Local\dsh-voice-mode\models` when `LOCALAPPDATA` is unset) |
+| macOS / Linux | `~/.cache/dsh-voice-mode/models` |
+
+The pinned-list path uses only the models listed below. "Offline reuse" here means pre-populating the cache with models from that list.
+
+`cacheDir` is a host-config key (not a Settings-panel field) read by the **DSH host process**. If the host runs remotely or in a container, use a path on that host. Override it under `config` of the `voice-mode` plugin entry (single quotes keep Windows backslashes; forward slashes work too):
+
+```yaml
+- id: voice-mode
+  name: dsh-voice-mode
+  config:
+    cacheDir: 'D:\语音模型\缓存'
+```
+
+Restart the DSH host process after changing host configuration.
+
+Models are stored at `<cacheDir>/<org>/<repo>/<file>`, for example `<cacheDir>\csukuangfj\sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30\encoder.int8.onnx`. Current pinned list (sizes are approximate):
+
+| Purpose | Repo (`<org>/<repo>`) | Files | Size |
+| --- | --- | --- | --- |
+| Chinese streaming (default `zh`) | `csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30` | `encoder.int8.onnx`, `decoder.onnx`, `joiner.int8.onnx`, `tokens.txt` | ~160 MB |
+| English streaming (`en`) | `csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06` | `encoder.onnx`, `decoder.onnx`, `joiner.onnx`, `tokens.txt` | ~71 MB |
+| Silero VAD | `csukuangfj/vad` | `silero_vad.onnx` | ~2 MB |
+| SenseVoice finalization | `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` | `model.int8.onnx`, `tokens.txt` | ~228 MB |
+| Local VITS read-aloud | `csukuangfj/sherpa-onnx-vits-zh-ll` | `model.onnx`, `lexicon.txt`, `tokens.txt`, `G_multisperaker_latest.json`, `date.fst`, `phone.fst`, `number.fst` | ~130 MB |
+| Local Kokoro read-aloud (`int8`) | `csukuangfj/kokoro-int8-multi-lang-v1_1` | `model.int8.onnx`, `voices.bin`, `tokens.txt`, `lexicon-us-en.txt`, `lexicon-zh.txt`, `date-zh.fst`, `number-zh.fst`, `phone-zh.fst` | ~109 MB |
+| Local Kokoro read-aloud (`fp32`) | `csukuangfj/kokoro-multi-lang-v1_1` | `model.onnx`, `voices.bin`, `tokens.txt`, `lexicon-us-en.txt`, `lexicon-zh.txt`, `date-zh.fst`, `number-zh.fst`, `phone-zh.fst` | ~311 MB |
+
+SHA256 of the four Chinese streaming files (for manual verification; for all other pinned digests, the `MODELS` list in `scripts/prefetch.mjs` inside the **currently installed package** is authoritative — the [repository link](https://github.com/qishuilalala/dsh-voice-mode/blob/main/plugin/dsh-voice-mode/scripts/prefetch.mjs) is for reference only):
+
+| File | SHA256 |
+| --- | --- |
+| `encoder.int8.onnx` | `5ac51e27981bb4dab01bb9be4958453ba50c3b61c063ddda0eab23fd3671aa4f` |
+| `decoder.onnx` | `06522ad63cec0fdf6809f4e1db9bb4f7d710c34582e3b35db62ac60eccafac7e` |
+| `joiner.int8.onnx` | `b34584dc6f561089e1d747fedebb3765f2caa72c927ef54d7ca55e5ae40a814b` |
+| `tokens.txt` | `6193c7ea1c96d0d9a1e9652789b40d13a8a913b434a5451e93158f5a09fd6652` |
+
+**Preparing offline** (either way):
+
+- From the plugin package directory, run `npm run prefetch -- --cache-dir "D:/语音模型/缓存"` with network access. It currently prefetches **every** model in the pinned list (about 1 GB, including both streaming models, VAD, SenseVoice and local TTS) and verifies each file's SHA256; models you do not need can be deleted afterwards. On macOS/Linux, substitute a POSIX path.
+- Or copy the same tree from another machine (keep `<cacheDir>/csukuangfj/<repo>/<file>`) and ensure every file's SHA256 matches the pinned list.
+
+**Loading behaviour**: the host verifies each cached file against its pinned SHA256 and uses it directly on a match. A missing file triggers an online download attempt; on a digest mismatch the host attempts to delete the local file and re-download as needed (`.part` resume applies only to unfinished downloads). If the host is offline or cannot obtain the file, the corresponding capability fails or degrades: SenseVoice falls back to streaming finalization as before, a missing VAD affects endpointing/barge-in hints, and the status bar reports a model download failure. For fully offline use, every needed model must be present and matching before going offline.
+
+`cacheDir` is the **plugin-managed cache root**: choose a dedicated, writable directory and keep your original model copies; do not point it directly at an original model library you need to preserve, share or protect (it may be cleaned or rewritten). The **Delete** button next to a ready local VITS/Kokoro engine in the Settings panel removes the corresponding TTS subdirectories under this root: `csukuangfj/sherpa-onnx-vits-zh-ll` for VITS, and `csukuangfj/kokoro-int8-multi-lang-v1_1` plus `csukuangfj/kokoro-multi-lang-v1_1` for Kokoro.
+
+**What works offline**:
+
+- Streaming ASR in the selected language: Chinese (default) or English Kroko.
+- Silero VAD (`csukuangfj/vad`) for endpointing and barge-in detection; prepare it for full offline behaviour (without it, those hints degrade and the status bar reports an error).
+- SenseVoice when `senseVoice` is enabled (default on); when disabled or unavailable, finalization falls back to the streaming model.
+- Read-aloud: to read aloud offline, also provide the VITS or Kokoro files for the selected local engine (Kokoro uses the directory for the current `kokoroModel` precision).
+- Cloud TTS (`edge` / `openai` / `mimo`), the host chat LLM, and `llmCorrect` when enabled still need their own network and configuration.
+
+#### Custom local streaming model directory (host-only, `zh` only)
+
+In addition to the pinned list, host configuration can use `customStreamingAsr` to point at a local **sherpa-onnx streaming Zipformer2** model directory for Chinese streaming recognition (`zh`) only; `en` always uses built-in Kroko. This setting takes effect only in host configuration and is not exposed in the Settings panel, `/config`, SSE or client payloads.
+
+Configure it under `config` of the `voice-mode` plugin entry (single quotes keep Windows backslashes; forward slashes also work):
+
+```yaml
+- id: voice-mode
+  name: dsh-voice-mode
+  config:
+    customStreamingAsr:
+      dir: 'D:\语音模型\zh-zipformer2'
+      encoder: 'encoder.int8.onnx'
+      decoder: 'decoder.onnx'
+      joiner: 'joiner.int8.onnx'
+      tokens: 'tokens.txt'
+```
+
+- `dir`: an absolute local directory (on Windows use an explicit drive letter, e.g. `D:\语音模型\zh-zipformer2`; relative paths, UNC/network paths and device paths are rejected).
+- `encoder` / `decoder` / `joiner` / `tokens`: **single-level file names** inside `dir` (no path separators), all distinct; the four files must come from the same export and match each other.
+- The model must match the current streaming interface: 16 kHz, 80-dim acoustic features, sherpa-onnx streaming Zipformer2 transducer (encoder / decoder / joiner graphs + tokens).
+- Applies to the `zh` slot only; `en` is always built-in Kroko, and multiple custom slots are not supported.
+- After changing host configuration, **restart the host or reload the plugin**; there is no runtime hot switching, directory picker or settings UI.
+
+**Trust boundary**: the configuring account is responsible for model source, licence and file integrity. `dir` must be a local directory controlled by this account and not writable by other accounts or processes at runtime; **shared writable directories, sync drives, network drives/UNC and cross-account directories are not supported**. The directory and its files are used read-only: the plugin does not download, repair, clean or copy them, and the directory must not equal or contain/be contained by `cacheDir` or the pinned cache repositories. Before loading, the plugin checks paths and ownership (absolute local path, single-level file names, rejecting symlinks/redirects, device names, ADS and so on), rejects ONNX external-data tensors, requires the encoder's `model_type=zipformer2`, and runs a short silent decode probe; `model_type=zipformer2` alone cannot distinguish streaming from non-streaming exports, and a failed probe is treated as incompatible. These checks **do not guarantee that an arbitrary model will work**.
+
+**Failure and retry**:
+
+- If configuration is invalid (explicit empty values, missing fields, illegal paths/file names), files are missing, the model is incompatible or contains external data, or the child process fails, custom `zh` **fails explicitly** and never silently falls back to built-in `zh`; `en` remains available with built-in Kroko. The Settings panel shows unavailable plus a retry button, and `/asr` returns stable error codes (503 for configuration/model unavailability, 503 for a segment child-process failure, 504 for a segment timeout).
+- When an older usable instance exists, existing segments and in-flight finalization keep being served by the old instance until the segment ends or goes idle; a candidate instance takes over new segments only after initialization and the probe succeed, and a failed candidate leaves the old instance in place while showing the failure.
+- **Retry** re-reads the same configuration and performs local read-only validation and child-process start only; it **never goes online, downloads or writes to disk**, and concurrent retries are merged.
+- HTTP, SSE and the Settings panel expose only fixed labels and stable error codes; error logs likewise record stable codes only, without model directory paths or raw child-process exceptions.
+
+**Explicitly unsupported**: Microsoft Speech Pack; arbitrary RNN-T / CTC / Paraformer / NeMo models; custom SenseVoice models; custom `en` models; multiple model slots; directory picker/path UI; runtime hot switching; shared/sync/network drives; download, repair, cleanup or copy of custom directories; and deployments where the model directory can be modified by other processes at runtime.
+
+**Current validation status**: this capability has been validated on Linux for loading, two real Chinese models and child-process integration, and the locally packed tarball passes fresh pnpm and npm installs. Windows Desktop (official Electron installation) on real hardware, a hard memory cap for the child process (cgroup v2 / Windows Job Object) and reaping a stuck child after the host is force-killed have not been implemented or measured; they remain pre-release acceptance items, so this does not claim full support on Windows Desktop.
 
 ---
 

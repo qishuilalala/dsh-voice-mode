@@ -10,8 +10,8 @@
  * （一等 API：'queue' appends a turn; 'steer' interrupts the running one——
  * 下一个 step 边界消费，不中断当前工具调用；窗口关闭时 AgentLoop 天然降级为
  * 下一队列项，无硬失败）。**resolve 且未显式 ok:false 即视为已交付**（保守口径防老宿主
- * 双发，见 trySteerSubmit doc）；显式 ok:false/抛错/无 binding/无 prompt 函数返回
- * false，调用方回退现状 submit() 队列路径（自带 3 重试+草稿保留，不劣于现状）。
+ * 双发，见 trySteerSubmit doc）；显式 ok:false/无 binding/无 prompt 函数返回 false，
+ * 调用方回退队列；prompt 抛错向上抛出，由调用方留稿禁发（交付未知，避免双发）。
  */
 
 /** SessionFace 的最小面（本插件只用 prompt；其余不依赖）。 */
@@ -32,8 +32,7 @@ export function shouldSteerSubmit(running: boolean, draft: string): boolean {
 
 /**
  * 尝试 steer 直提交。true=已直达（调用方清草稿、跳过重试与 submit() 防双发）；
- * false=调用方回退队列路径。任何异常都吞掉返回 false（老宿主无 mode 参数/
- * 抛错时安全降级）。
+ * false=调用方回退队列路径；prompt 抛错则向上抛出，调用方按交付未知留稿禁发。
  *
  * 交付判据取**保守口径**：prompt resolve 且未显式 ok:false 即视为已交付。宿主契约
  * 返回 RemoteResult 判别联合（{ok:true,value}|{ok:false,error}，0.1.2-rc.1+ 实证）；
@@ -46,7 +45,8 @@ export async function trySteerSubmit(session: SteerSession | undefined, text: st
   try {
     const r = await session.prompt([{ type: 'text', text }], 'steer')
     return !(r && r.ok === false)
-  } catch {
-    return false
+  } catch (e) {
+    // 传输异常等无法证明未发出的结果交给调用方留稿，不自动回退队列（防双发）。
+    throw e
   }
 }

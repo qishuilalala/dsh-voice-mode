@@ -41,7 +41,7 @@ t('常量 AUTO_SEND_EXTRA_MS=1200 存在（模块级，与 ECHO_DELAY_MS 同区�
 t('解耦：scheduleAutoSend 的 setTimeout 用 AUTO_SEND_EXTRA_MS', () => {
   const idx = clientSrc.indexOf('const scheduleAutoSend =')
   assert.ok(idx >= 0, '缺 scheduleAutoSend')
-  const win = clientSrc.slice(idx, idx + 900)
+  const win = clientSrc.slice(idx, idx + 4200)
   assert.ok(win.includes('}, AUTO_SEND_EXTRA_MS)'), 'setTimeout 未用固定附加窗')
 })
 
@@ -63,13 +63,13 @@ t('解耦负向锁：scheduleAutoSend 窗口内无任何 silenceMs / delay 计�
   // 合并旧三处负向检查（!bootNow().silenceMs / !const delay = / !silenceMs）——
   // !includes('silenceMs') 最强，任意含 silenceMs 的计时形态（旧变量名 or 新写法）都红。
   const idx = clientSrc.indexOf('const scheduleAutoSend =')
-  const win = clientSrc.slice(idx, idx + 900)
+  const win = clientSrc.slice(idx, idx + 2600)
   assert.ok(!win.includes('silenceMs'), 'scheduleAutoSend 窗口内出现 silenceMs——计时仍与断句阈值耦合')
 })
 
 t('Issue #93 门控：到点发射保留 holding/playing/autoSend，但不得因 eng.state=speech 丢弃', () => {
   const idx = clientSrc.indexOf('const scheduleAutoSend =')
-  const win = clientSrc.slice(idx, idx + 900)
+  const win = clientSrc.slice(idx, idx + 2600)
   // Issue #93：定稿已经发生；若噪声/回声让 engine 永久停在 speech，此检查会让
   // 已定稿文本永不发送。新开口由 onState('speech')/onPartial 取消计时处理。
   assert.ok(!win.includes("eng.state === 'speech'"), 'scheduleAutoSend 到点不得再因 eng.state=speech 丢弃')

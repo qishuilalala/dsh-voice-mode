@@ -87,8 +87,12 @@ export function tailSpanFor(
   current: string,
   written: WrittenPartial | undefined,
   occurrences: readonly unknown[] = [],
+  hasCommandChip = false,
 ): TailSpan | null {
   if (!written?.tail || !written.draft.endsWith(written.tail)) return null
+  // 命令芯片同样只占一位却投影为整段 token，且可能不进入 occurrences；
+  // 有任何 claim 时不证明临时尾坐标，交找回区。
+  if (hasCommandChip) return null
   if (!current.startsWith(written.draft)) return null
   const end = written.draft.length
   const start = end - written.tail.length
@@ -99,6 +103,10 @@ export function tailSpanFor(
       o && o.offset === end && typeof o.clipboardText === 'string' && suffix.startsWith(o.clipboardText))
     if (!quote && !chip) return null
   }
+  // 前缀/尾部只要出现引用芯片，剪贴板下标与宿主编辑器坐标就不再一一对应：
+  // 芯片在编辑器里只占一位，在剪贴板投影里占完整文本长度。此时不能用
+  // draft.length 推导替尾/撤尾范围，一律交回找回区，避免删掉芯片或错位覆盖。
+  if (occurrences.some((o: any) => o && typeof o.offset === 'number' && o.offset < end)) return null
   return { start, end }
 }
 
@@ -132,16 +140,9 @@ export function draftRevision(actions?: DraftActions): number | undefined {
 export function insertFinal(actions: DraftActions | undefined, text: string, attachments: string): InsertedDraft | null {
   if (!actions?.captureInsertion || !actions.insertText) return null
   try {
-    // 同步紧邻重抓仍不算异步重试：只拦宿主在同一调用栈内瞬时拒写（false）的情况，
-    // 不会跨用户编辑/发送重试。draftRev 不会因 React 渲染在两次调用之间过期；这里
-    // 也不把宿主冻结误当成可通过重试恢复的状态。
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const span = actions.captureInsertion()
-      if (actions.insertText(text, { ...span, start: span.end })) {
-        return { text, revision: draftRevision(actions), attachments }
-      }
-    }
-    return null
+    const span = actions.captureInsertion()
+    if (!actions.insertText(text, { ...span, start: span.end })) return null
+    return { text, revision: draftRevision(actions), attachments }
   } catch {
     return null
   }

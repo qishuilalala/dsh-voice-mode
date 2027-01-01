@@ -2316,7 +2316,21 @@ function SegGroup({
 
 /** 模型状态载荷（/voice-mode/models/status 返回）。 */
 interface ModelsStatusPayload {
-  asr: { repo: string; lang?: 'zh' | 'en'; ready: boolean; files: Array<{ name: string; exists: boolean; size: number }>; failLatchMs: number }
+  asr: {
+    repo: string
+    lang?: 'zh' | 'en'
+    ready: boolean
+    files: Array<{ name: string; exists: boolean; size: number }>
+    failLatchMs: number
+    /** B2：流式来源与自定义 zh 状态（旧宿主缺省 → 走内置行）。 */
+    source?: 'builtin' | 'custom'
+    custom?: {
+      target?: 'builtin' | 'custom'
+      active?: 'builtin' | 'custom' | 'none'
+      state?: 'off' | 'idle' | 'loading' | 'ready' | 'failed'
+      reason?: string | null
+    }
+  }
   vad: { repo: string; ready: boolean; size: number; failLatchMs: number }
   sense: { repo: string; ready: boolean; size: number; failLatchMs: number; enabled: boolean }
   tts: {
@@ -2540,7 +2554,15 @@ function ModelStatusView(): React.ReactElement {
   }
   const mkRow = (
     label: string,
-    info: { ready: boolean; size: number; failLatchMs?: number; disabledText?: string },
+    info: {
+      ready: boolean
+      size: number
+      failLatchMs?: number
+      disabledText?: string
+      statusText?: string
+      statusError?: boolean
+      retryDisabled?: boolean
+    },
     key: string,
     progressFor: ModelsStatusPayload['progress'],
   ): React.ReactElement => (
@@ -2551,6 +2573,8 @@ function ModelStatusView(): React.ReactElement {
           <span style={{ fontSize: 12, color: t.term }}>{info.disabledText}</span>
         ) : info.ready ? (
           <span style={{ fontSize: 12, color: 'var(--dsw-alias-state-success-primary)', fontWeight: 600 }}>{tr('modelsReady')}</span>
+        ) : info.statusText ? (
+          <span style={{ fontSize: 12, color: info.statusError ? 'var(--dsw-alias-state-error-primary)' : t.term }}>{info.statusText}</span>
         ) : progressFor && progressFor.file ? (
           <span style={{ fontSize: 12, color: t.term }}>
             {tr('modelsDownloading').replace('{file}', progressFor.file).replace('{percent}', String(progressFor.percent))}
@@ -2566,18 +2590,18 @@ function ModelStatusView(): React.ReactElement {
       </span>
       <button
         type="button"
-        disabled={retrying === key || info.ready || !!info.disabledText}
+        disabled={retrying === key || info.ready || !!info.disabledText || !!info.retryDisabled}
         onClick={() => retry(key)}
         style={{
           font: 'inherit',
           fontSize: 12,
-          cursor: info.ready ? 'default' : 'pointer',
-          color: info.ready ? t.term : t.label,
+          cursor: info.ready || info.retryDisabled ? 'default' : 'pointer',
+          color: info.ready || info.retryDisabled ? t.term : t.label,
           background: 'var(--dsw-alias-bg-layer-2)',
           border: `1px solid ${t.border}`,
           borderRadius: 8,
           padding: '3px 10px',
-          opacity: info.ready || info.disabledText ? 0.5 : 1,
+          opacity: info.ready || info.disabledText || info.retryDisabled ? 0.5 : 1,
           flexShrink: 0,
         }}
         title={tr('modelsRetryHint')}
@@ -2603,12 +2627,42 @@ function ModelStatusView(): React.ReactElement {
           <span style={{ fontSize: 12, color: t.term }}>{st.progress.file} {st.progress.percent}%</span>
         )}
       </div>
-      {mkRow(
-        tr('modelStreamingAsr') + (st?.asr?.lang ? ` · ${tr(st.asr.lang === 'en' ? 'streamingAsrEn' : 'streamingAsrZh')}` : ''),
-        { ready: !!st?.asr?.ready, size: st?.asr?.files?.reduce((a, f) => a + f.size, 0) ?? 0, failLatchMs: st?.asr?.failLatchMs ?? 0 },
-        'asr',
-        anyDownloading ? st.progress : null,
-      )}
+      {(() => {
+        const custom = st?.asr?.custom
+        const useCustom = custom?.target === 'custom' || st?.asr?.source === 'custom'
+        if (!useCustom) {
+          return mkRow(
+            tr('modelStreamingAsr') + (st?.asr?.lang ? ` · ${tr(st.asr.lang === 'en' ? 'streamingAsrEn' : 'streamingAsrZh')}` : ''),
+            { ready: !!st?.asr?.ready, size: st?.asr?.files?.reduce((a, f) => a + f.size, 0) ?? 0, failLatchMs: st?.asr?.failLatchMs ?? 0 },
+            'asr',
+            anyDownloading ? st.progress : null,
+          )
+        }
+        const activeLabel =
+          custom?.active === 'custom'
+            ? tr('modelAsrSourceCustom')
+            : custom?.active === 'builtin'
+              ? tr('modelAsrSourceBuiltin')
+              : tr('modelAsrNoSource')
+        const label =
+          tr('modelStreamingAsr') +
+          ' · ' +
+          tr('modelAsrSourceCustom') +
+          (custom?.active !== 'custom' ? ' (' + tr('modelAsrActive') + ': ' + activeLabel + ')' : '')
+        if (custom?.state === 'ready') {
+          return mkRow(label, { ready: true, size: 0 }, 'asr', null)
+        }
+        if (custom?.state === 'loading') {
+          return mkRow(label, { ready: false, size: 0, statusText: tr('modelAsrCustomLoading'), retryDisabled: true }, 'asr', null)
+        }
+        if (custom?.state === 'failed') {
+          return mkRow(label, { ready: false, size: 0, statusText: tr('modelAsrCustomFailed'), statusError: true }, 'asr', null)
+        }
+        if (custom?.state === 'idle') {
+          return mkRow(label, { ready: false, size: 0, statusText: tr('modelAsrCustomIdle'), retryDisabled: true }, 'asr', null)
+        }
+        return mkRow(label, { ready: false, size: 0, statusText: tr('modelAsrNoSource') }, 'asr', null)
+      })()}
       {mkRow(tr('modelVad'), { ready: !!st?.vad?.ready, size: st?.vad?.size ?? 0, failLatchMs: st?.vad?.failLatchMs ?? 0 }, 'vad', anyDownloading ? st.progress : null)}
       {mkRow(
         tr('modelSense'),

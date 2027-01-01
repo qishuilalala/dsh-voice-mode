@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "8ffaed3";
+globalThis.__DSHVM_BUILD_TAG__ = "5ee5356";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -1188,7 +1188,7 @@ var B64_TABLE = (() => {
 
 // src/asr-host.ts
 import { join as join4 } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { Worker } from "node:worker_threads";
 
 // src/sense-worker.ts
@@ -1319,6 +1319,588 @@ function startSenseWorker(data) {
 if (parentPort) {
   startSenseWorker(workerData);
 }
+
+// src/asr-child-client.ts
+import { fork } from "node:child_process";
+import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
+var ASR_CHILD_DEFAULT_TIMEOUTS = {
+  initMs: 3e4,
+  finalMs: 2e4,
+  partialMs: 4e3,
+  resetMs: 1e3,
+  shutdownMs: 1e3
+};
+var ASR_CHILD_MAX_PENDING_REQUESTS = 2;
+var ASR_CHILD_MAX_QUEUED_PCM_BYTES = 8 * 1024 * 1024;
+var ASR_CHILD_MAX_TEXT_BYTES = 64 * 1024;
+var ASR_CHILD_MAX_MESSAGE_BYTES = 12 * 1024 * 1024;
+var ASR_CHILD_MAX_SEGMENT_SAMPLES = 60 * 16e3;
+var AsrChildError = class extends Error {
+  code;
+  exitCode;
+  constructor(code, info) {
+    super(code);
+    this.name = "AsrChildError";
+    this.code = code;
+    if (info?.exitCode !== void 0) this.exitCode = info.exitCode;
+  }
+};
+var CHILD_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "SystemRoot",
+  "SystemDrive",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "LANG",
+  "LC_ALL",
+  "ELECTRON_RUN_AS_NODE"
+];
+var buildChildEnv = (source) => {
+  const lower = /* @__PURE__ */ new Map();
+  for (const [k, v] of Object.entries(source)) {
+    if (typeof v === "string") lower.set(k.toLowerCase(), v);
+  }
+  const out = {};
+  for (const key of CHILD_ENV_KEYS) {
+    const value = lower.get(key.toLowerCase());
+    if (value !== void 0) out[key] = value;
+  }
+  return out;
+};
+var validTimeout = (value, fallback) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+var isErrorCode = (value) => typeof value === "string" && /^[a-z][a-z0-9_]{1,63}$/.test(value);
+var float32ToBase64 = (samples) => {
+  if (samples.length === 0) return "";
+  const buf = Buffer.allocUnsafe(samples.length * 4);
+  for (let i = 0; i < samples.length; i++) buf.writeFloatLE(samples[i], i * 4);
+  return buf.toString("base64");
+};
+var AsrChildClient = class {
+  childPath;
+  execPath;
+  timeouts;
+  maxPendingRequests;
+  maxQueuedPcmBytes;
+  maxTextBytes;
+  maxMessageBytes;
+  maxSegmentSamples;
+  onStderrLine;
+  onPendingChange;
+  child = null;
+  nextId = 1;
+  pending = /* @__PURE__ */ new Map();
+  queuedPcmBytes = 0;
+  /** 每段按代际（SegmentState 对象身份）隔离；旧段边界回执不得清理新段计数。 */
+  segments = /* @__PURE__ */ new Map();
+  nextSegmentId = 1;
+  initialized = false;
+  exitedFlag = false;
+  disposed = false;
+  fatalCode = null;
+  exitCodeValue = null;
+  exitSignalValue = null;
+  initPromise = null;
+  shutdownPromise = null;
+  disposePromise = null;
+  terminationRun = null;
+  stderrTail = "";
+  diagnostics = [];
+  constructor(options = {}) {
+    this.childPath = options.childPath ?? fileURLToPath(new URL("./asr-child.mjs", import.meta.url));
+    this.execPath = options.execPath;
+    const t = options.timeouts ?? {};
+    this.timeouts = {
+      initMs: validTimeout(t.initMs, ASR_CHILD_DEFAULT_TIMEOUTS.initMs),
+      finalMs: validTimeout(t.finalMs, ASR_CHILD_DEFAULT_TIMEOUTS.finalMs),
+      partialMs: validTimeout(t.partialMs, ASR_CHILD_DEFAULT_TIMEOUTS.partialMs),
+      resetMs: validTimeout(t.resetMs, ASR_CHILD_DEFAULT_TIMEOUTS.resetMs),
+      shutdownMs: validTimeout(t.shutdownMs, ASR_CHILD_DEFAULT_TIMEOUTS.shutdownMs)
+    };
+    const maxPending = options.maxPendingRequests;
+    this.maxPendingRequests = typeof maxPending === "number" && Number.isFinite(maxPending) && maxPending >= 1 ? Math.min(ASR_CHILD_MAX_PENDING_REQUESTS, Math.floor(maxPending)) : ASR_CHILD_MAX_PENDING_REQUESTS;
+    const maxBytes = options.maxQueuedPcmBytes;
+    this.maxQueuedPcmBytes = typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes >= 0 ? Math.floor(maxBytes) : ASR_CHILD_MAX_QUEUED_PCM_BYTES;
+    const maxText = options.maxTextBytes;
+    this.maxTextBytes = typeof maxText === "number" && Number.isFinite(maxText) && maxText >= 0 ? Math.floor(maxText) : ASR_CHILD_MAX_TEXT_BYTES;
+    const maxMessage = options.maxMessageBytes;
+    this.maxMessageBytes = typeof maxMessage === "number" && Number.isFinite(maxMessage) && maxMessage >= 1 ? Math.floor(maxMessage) : ASR_CHILD_MAX_MESSAGE_BYTES;
+    const maxSegment = options.maxSegmentSamples;
+    this.maxSegmentSamples = typeof maxSegment === "number" && Number.isFinite(maxSegment) && maxSegment >= 1 ? Math.floor(maxSegment) : ASR_CHILD_MAX_SEGMENT_SAMPLES;
+    this.onStderrLine = options.onStderrLine;
+    this.onPendingChange = options.onPendingChange;
+  }
+  /** 当前子进程 PID；未启动或已退出时为 undefined。 */
+  get childPid() {
+    return this.child?.pid ?? void 0;
+  }
+  get exited() {
+    return this.exitedFlag;
+  }
+  get lastExitCode() {
+    return this.exitCodeValue;
+  }
+  get lastExitSignal() {
+    return this.exitSignalValue;
+  }
+  /** 少量诊断行（最多 20 行，每行截断 500 字符）；不用于错误回传。 */
+  get diagnosticsLines() {
+    return this.diagnostics;
+  }
+  /** 仅供 B1 测试/诊断：当前跟踪的段状态数量（含 closing/failed），成功后应为 0 或无残留。 */
+  get trackedSegmentCount() {
+    return this.segments.size;
+  }
+  /** 可等待的终止流程：致命错误/超时/协议错误/显式 dispose 触发，确认子进程退出后 resolve。 */
+  get termination() {
+    return this.terminationRun ?? Promise.resolve();
+  }
+  spawnChild() {
+    if (this.child) return this.child;
+    const child = fork(this.childPath, [], {
+      stdio: ["ignore", "ignore", "pipe", "ipc"],
+      execArgv: [],
+      env: buildChildEnv(process.env),
+      ...this.execPath ? { execPath: this.execPath } : {}
+    });
+    this.child = child;
+    this.exitedFlag = false;
+    child.on("message", (msg) => this.onChildMessage(child, msg));
+    child.on("error", () => this.onChildError(child));
+    child.on("exit", (code, signal) => this.onChildExit(child, code, signal));
+    child.on("disconnect", () => this.onChildDisconnect(child));
+    child.stderr?.on("data", (chunk) => this.consumeStderr(child, chunk));
+    return child;
+  }
+  consumeStderr(me, chunk) {
+    if (me !== this.child) return;
+    const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    this.stderrTail += text;
+    let idx = this.stderrTail.indexOf("\n");
+    while (idx >= 0) {
+      const line = this.stderrTail.slice(0, idx).replace(/\r$/, "").trim();
+      this.stderrTail = this.stderrTail.slice(idx + 1);
+      if (line) {
+        const clipped = line.slice(0, 500);
+        this.diagnostics.push(clipped);
+        if (this.diagnostics.length > 20) this.diagnostics.shift();
+        this.onStderrLine?.(clipped);
+      }
+      idx = this.stderrTail.indexOf("\n");
+    }
+    if (this.stderrTail.length > 8192) this.stderrTail = this.stderrTail.slice(-8192);
+  }
+  onChildMessage(me, raw) {
+    if (me !== this.child) return;
+    if (!raw || typeof raw !== "object") return;
+    const msg = raw;
+    const id = msg.id;
+    if (typeof id !== "number" || !Number.isSafeInteger(id)) return;
+    const p2 = this.pending.get(id);
+    if (!p2) return;
+    let responseBytes;
+    try {
+      responseBytes = Buffer.byteLength(JSON.stringify(raw), "utf8");
+    } catch {
+      this.failFatal("asr_child_protocol_error");
+      return;
+    }
+    if (responseBytes > this.maxMessageBytes) {
+      this.failFatal("asr_child_protocol_error");
+      return;
+    }
+    const ok = msg.ok;
+    if (typeof ok !== "boolean") {
+      this.failFatal("asr_child_protocol_error");
+      return;
+    }
+    if (ok) {
+      if (p2.op === "feed") {
+        if (typeof msg.text !== "string") {
+          this.failFatal("asr_child_protocol_error");
+          return;
+        }
+        if (Buffer.byteLength(msg.text, "utf8") > this.maxTextBytes) {
+          this.failFatal("asr_child_protocol_error");
+          return;
+        }
+      }
+      this.settlePending(id, p2);
+      p2.onSettledOk?.();
+      if (p2.op === "feed") p2.resolve(msg.text);
+      else p2.resolve(void 0);
+      return;
+    }
+    if (!isErrorCode(msg.error)) {
+      this.failFatal("asr_child_protocol_error");
+      return;
+    }
+    this.settlePending(id, p2);
+    if (p2.op === "feed" && typeof p2.streamId === "string") {
+      this.failStreamAndQueued(p2.streamId);
+    } else {
+      p2.onSettledError?.();
+    }
+    p2.reject(new AsrChildError(msg.error));
+  }
+  failStreamAndQueued(streamId) {
+    const state = this.segments.get(streamId);
+    if (state) {
+      state.failed = true;
+      state.closing = true;
+    } else {
+      this.segments.set(streamId, {
+        id: this.nextSegmentId++,
+        samples: 0,
+        closing: true,
+        failed: true
+      });
+    }
+    for (const [pendingId, other] of [...this.pending]) {
+      if (other.op !== "feed" || other.streamId !== streamId) continue;
+      this.pending.delete(pendingId);
+      clearTimeout(other.timer);
+      this.queuedPcmBytes = Math.max(0, this.queuedPcmBytes - other.rawBytes);
+      other.onSettledError?.();
+      other.reject(new AsrChildError("asr_child_stream_failed"));
+    }
+    this.notifyPending();
+  }
+  settlePending(id, p2) {
+    this.pending.delete(id);
+    clearTimeout(p2.timer);
+    if (p2.op === "feed") this.queuedPcmBytes = Math.max(0, this.queuedPcmBytes - p2.rawBytes);
+    this.notifyPending();
+  }
+  rejectAll(error) {
+    for (const p2 of this.pending.values()) {
+      clearTimeout(p2.timer);
+      p2.onSettledError?.();
+      p2.reject(error);
+    }
+    this.pending.clear();
+    this.queuedPcmBytes = 0;
+    this.notifyPending();
+  }
+  notifyPending() {
+    try {
+      this.onPendingChange?.(this.pending.size);
+    } catch {
+    }
+  }
+  failFatal(code) {
+    if (this.fatalCode === null) this.fatalCode = code;
+    this.rejectAll(new AsrChildError(code));
+    void this.startTermination();
+  }
+  onChildDisconnect(me) {
+    if (me !== this.child || this.exitedFlag) return;
+    this.failFatal("asr_child_exited");
+  }
+  onChildError(me) {
+    if (me !== this.child) return;
+    if (this.fatalCode === null) this.fatalCode = "asr_child_error";
+    this.rejectAll(new AsrChildError("asr_child_error"));
+    if (typeof me.pid === "number") {
+      void this.startTermination();
+      return;
+    }
+    this.child = null;
+    this.exitedFlag = true;
+  }
+  startTermination() {
+    if (this.terminationRun) return this.terminationRun;
+    const run = this.terminateChild();
+    this.terminationRun = run;
+    run.catch(() => {
+    });
+    return run;
+  }
+  /** 有界升级终止：SIGTERM → 等待 → SIGKILL → 等待 → 确认退出。 */
+  async terminateChild() {
+    const child = this.child;
+    if (!child || this.isGone(child)) return;
+    try {
+      child.kill("SIGTERM");
+    } catch {
+    }
+    await this.waitForExit(child, this.timeouts.shutdownMs);
+    if (!this.isGone(child)) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+      }
+      await this.waitForExit(child, Math.max(200, Math.min(this.timeouts.shutdownMs, 1e3)));
+    }
+    if (!this.isGone(child)) throw new AsrChildError("asr_child_kill_failed");
+  }
+  onChildExit(me, code, signal) {
+    this.exitCodeValue = code;
+    this.exitSignalValue = signal;
+    if (me !== this.child) return;
+    this.child = null;
+    this.exitedFlag = true;
+    if (this.fatalCode === null) this.fatalCode = "asr_child_exited";
+    this.rejectAll(new AsrChildError("asr_child_exited", { exitCode: code }));
+  }
+  sendRequest(op, payload, timeoutMs, rawBytes = 0, hooks = {}) {
+    const child = this.child;
+    if (!child || this.exitedFlag || this.fatalCode !== null) {
+      const code = this.fatalCode ?? (this.initialized ? "asr_child_exited" : "asr_child_not_ready");
+      return Promise.reject(new AsrChildError(code));
+    }
+    if (op !== "shutdown" && this.pending.size >= this.maxPendingRequests) {
+      return Promise.reject(new AsrChildError("asr_child_busy"));
+    }
+    const id = this.nextId;
+    const message = { id, op, ...payload };
+    let encodedBytes;
+    try {
+      encodedBytes = Buffer.byteLength(JSON.stringify(message), "utf8");
+    } catch {
+      return Promise.reject(new AsrChildError("asr_child_invalid_request"));
+    }
+    if (encodedBytes > this.maxMessageBytes) {
+      return Promise.reject(new AsrChildError("asr_child_message_limit"));
+    }
+    this.nextId++;
+    hooks.beforeQueue?.();
+    let effectiveTimeout = timeoutMs;
+    const queuedAt = performance.now();
+    if (op === "reset") {
+      for (const pending of this.pending.values()) {
+        const remaining = pending.deadline - queuedAt;
+        if (remaining > 0) effectiveTimeout = Math.max(effectiveTimeout, remaining + timeoutMs);
+      }
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!this.pending.has(id)) return;
+        this.failFatal("asr_child_timeout");
+      }, effectiveTimeout);
+      const p2 = {
+        resolve: (value) => resolve(value),
+        reject,
+        timer,
+        deadline: queuedAt + effectiveTimeout,
+        op,
+        rawBytes,
+        streamId: hooks.streamId,
+        onSettledOk: hooks.onSettledOk,
+        onSettledError: hooks.onSettledError
+      };
+      this.pending.set(id, p2);
+      if (op === "feed") this.queuedPcmBytes += rawBytes;
+      this.notifyPending();
+      try {
+        child.send(message, (err) => {
+          if (err && this.pending.has(id)) this.failFatal("asr_child_send_failed");
+        });
+      } catch {
+        if (this.pending.has(id)) this.failFatal("asr_child_send_failed");
+      }
+    });
+  }
+  /** 启动子进程（若未启动）并执行 init（校验、加载、短解码探针）；成功才 resolve。 */
+  init(config) {
+    if (this.disposed) return Promise.reject(new AsrChildError("asr_child_disposed"));
+    if (this.initialized) return Promise.reject(new AsrChildError("asr_child_already_initialized"));
+    if (this.initPromise) return this.initPromise;
+    if (this.fatalCode !== null || this.exitedFlag) {
+      return Promise.reject(new AsrChildError(this.fatalCode ?? "asr_child_exited"));
+    }
+    const p2 = this.doInit(config);
+    this.initPromise = p2;
+    return p2;
+  }
+  async doInit(config) {
+    if (!config || typeof config !== "object") throw new AsrChildError("asr_child_invalid_request");
+    const payload = {
+      dir: config.dir,
+      encoder: config.encoder,
+      decoder: config.decoder,
+      joiner: config.joiner,
+      tokens: config.tokens
+    };
+    if (typeof config.cacheDir === "string") payload.cacheDir = config.cacheDir;
+    if (Array.isArray(config.managedPaths)) payload.managedPaths = config.managedPaths;
+    if (typeof config.padSec === "number") payload.padSec = config.padSec;
+    if (this.pending.size >= this.maxPendingRequests) throw new AsrChildError("asr_child_busy");
+    this.assertMessageFits("init", payload);
+    try {
+      if (!this.child) this.spawnChild();
+    } catch {
+      throw new AsrChildError("asr_child_error");
+    }
+    await this.sendRequest("init", payload, this.timeouts.initMs);
+    this.initialized = true;
+  }
+  assertMessageFits(op, payload) {
+    const message = { id: this.nextId, op, ...payload };
+    let encodedBytes;
+    try {
+      encodedBytes = Buffer.byteLength(JSON.stringify(message), "utf8");
+    } catch {
+      throw new AsrChildError("asr_child_invalid_request");
+    }
+    if (encodedBytes > this.maxMessageBytes) throw new AsrChildError("asr_child_message_limit");
+  }
+  /**
+   * 增量 PCM（16kHz Float32 单声道）识别。final=true 时子进程补尾、inputFinished、排空并释放流。
+   * 发送前检查 pending 数与排队原始 PCM 总量；超限直接拒绝，不影响已有请求。
+   */
+  feed(streamId, samples, options = {}) {
+    if (!this.initialized) {
+      return Promise.reject(new AsrChildError(this.fatalCode ?? "asr_child_not_ready"));
+    }
+    if (!this.child || this.exitedFlag || this.fatalCode !== null) {
+      return Promise.reject(new AsrChildError(this.fatalCode ?? "asr_child_exited"));
+    }
+    if (typeof streamId !== "string" || streamId.length === 0 || !(samples instanceof Float32Array)) {
+      return Promise.reject(new AsrChildError("asr_child_invalid_request"));
+    }
+    const current = this.segments.get(streamId);
+    if (current?.failed) {
+      return Promise.reject(new AsrChildError("asr_child_stream_failed"));
+    }
+    if (this.pending.size >= this.maxPendingRequests) {
+      return Promise.reject(new AsrChildError("asr_child_busy"));
+    }
+    const rawBytes = samples.byteLength;
+    if (this.queuedPcmBytes + rawBytes > this.maxQueuedPcmBytes) {
+      return Promise.reject(new AsrChildError("asr_child_pcm_limit"));
+    }
+    const baseSamples = current && !current.closing ? current.samples : 0;
+    if (baseSamples + samples.length > this.maxSegmentSamples) {
+      return Promise.reject(new AsrChildError("asr_child_segment_limit"));
+    }
+    const final = options.final === true;
+    const payload = {
+      streamId,
+      samples: float32ToBase64(samples),
+      final
+    };
+    if (typeof options.offset === "number" && Number.isFinite(options.offset)) payload.offset = options.offset;
+    let segment;
+    return this.sendRequest(
+      "feed",
+      payload,
+      final ? this.timeouts.finalMs : this.timeouts.partialMs,
+      rawBytes,
+      {
+        streamId,
+        beforeQueue: () => {
+          let state = this.segments.get(streamId);
+          if (!state || state.closing) {
+            state = { id: this.nextSegmentId++, samples: 0, closing: false, failed: false };
+            this.segments.set(streamId, state);
+          }
+          state.samples += samples.length;
+          if (final) state.closing = true;
+          segment = state;
+        },
+        onSettledOk: () => {
+          if (final && segment && this.segments.get(streamId) === segment) this.segments.delete(streamId);
+        },
+        onSettledError: () => {
+          if (segment && this.segments.get(streamId) === segment) {
+            segment.failed = true;
+            segment.closing = true;
+          }
+        }
+      }
+    );
+  }
+  /** 释放指定流（无 streamId 释放全部）；子进程幂等回 ok。未启动/已退出时直接 resolve。 */
+  reset(streamId) {
+    if (!this.child || this.exitedFlag || this.fatalCode !== null) return Promise.resolve();
+    const payload = {};
+    if (typeof streamId === "string") payload.streamId = streamId;
+    let capturedSingle;
+    let capturedMany = [];
+    const p2 = this.sendRequest("reset", payload, this.timeouts.resetMs, 0, {
+      // 边界请求真正入队时捕获当次要关闭的段；成功回执只删除仍为当前对象的旧段。
+      beforeQueue: () => {
+        if (typeof streamId === "string") {
+          const current = this.segments.get(streamId);
+          if (current) {
+            capturedSingle = current;
+            if (!current.failed) current.closing = true;
+          }
+        } else {
+          capturedMany = [...this.segments.entries()];
+          for (const [, current] of capturedMany) {
+            if (!current.failed) current.closing = true;
+          }
+        }
+      }
+    });
+    return p2.then(() => {
+      if (typeof streamId === "string") {
+        if (capturedSingle && this.segments.get(streamId) === capturedSingle) this.segments.delete(streamId);
+      } else {
+        for (const [sid, state] of capturedMany) {
+          if (this.segments.get(sid) === state) this.segments.delete(sid);
+        }
+      }
+    });
+  }
+  /** 请求子进程释放资源并退出；不负责等待进程真正退出（dispose 负责）。 */
+  shutdown() {
+    if (this.shutdownPromise) return this.shutdownPromise;
+    if (!this.child || this.exitedFlag || this.fatalCode !== null) return Promise.resolve();
+    const p2 = this.sendRequest("shutdown", {}, this.timeouts.shutdownMs).then(() => {
+      this.initialized = false;
+    });
+    this.shutdownPromise = p2;
+    return p2;
+  }
+  /** 优雅 shutdown → 有限等待 → SIGTERM → 有限等待 → SIGKILL → 确认退出；全程有界。 */
+  dispose() {
+    if (this.disposePromise) return this.disposePromise;
+    this.disposed = true;
+    const p2 = (async () => {
+      const child = this.child;
+      if (!child || this.exitedFlag) return;
+      let graceful = false;
+      try {
+        await this.shutdown();
+        graceful = true;
+      } catch {
+      }
+      if (graceful) await this.waitForExit(child, this.timeouts.shutdownMs);
+      if (!this.isGone(child)) {
+        await this.startTermination();
+      } else if (this.terminationRun) {
+        await this.terminationRun;
+      }
+    })();
+    this.disposePromise = p2;
+    return p2;
+  }
+  isGone(child) {
+    return this.exitedFlag || child.exitCode !== null || child.signalCode !== null;
+  }
+  waitForExit(child, ms) {
+    if (this.isGone(child)) return Promise.resolve();
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        child.off("exit", finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      child.once("exit", finish);
+    });
+  }
+};
+var createAsrChildClient = (options = {}) => new AsrChildClient(options);
 
 // src/asr-host.ts
 import sherpa_onnx from "sherpa-onnx";
@@ -1716,9 +2298,19 @@ function createAsrRuntime(options) {
       s.vad?.free?.();
     } catch {
     }
-    try {
-      s.stream.free();
-    } catch {
+    if (s.sourceKind === "custom") {
+      scheduleCustomStreamReset(s.customInstance, s.streamId);
+      s.streamId = null;
+      if (s.customInstance) {
+        const inst = s.customInstance;
+        s.customInstance = null;
+        releaseCustomInstance(inst);
+      }
+    } else if (s.stream) {
+      try {
+        s.stream.free();
+      } catch {
+      }
     }
   };
   const dlAbort = new AbortController();
@@ -1742,6 +2334,7 @@ function createAsrRuntime(options) {
   const segments = /* @__PURE__ */ new Map();
   const finalized = /* @__PURE__ */ new Map();
   const finalizing = /* @__PURE__ */ new Map();
+  const finalizingSegments = /* @__PURE__ */ new Map();
   const cacheFinal = (sessionId, epoch, result) => {
     const fm = finalized.get(sessionId)?.results ?? /* @__PURE__ */ new Map();
     fm.set(epoch, result);
@@ -1756,6 +2349,321 @@ function createAsrRuntime(options) {
     }
   };
   const resetGen = /* @__PURE__ */ new Map();
+  const customSnapshot = options.customStreamingAsr ?? { kind: "unconfigured" };
+  const customInstances = /* @__PURE__ */ new Set();
+  let customCurrent = null;
+  let customCandidate = null;
+  const customWaiters = /* @__PURE__ */ new Map();
+  let customState = customSnapshot.kind === "unconfigured" ? "off" : "idle";
+  let customReason = null;
+  let customAutoRetry = true;
+  let customGeneration = 0;
+  let customDisposed = false;
+  let customStreamSeq = 0;
+  let currentSource = null;
+  const customChildOptions = options.customAsrChildOptions ?? {};
+  const customManagedPaths = () => [
+    join4(cacheDir, MODEL_REPO),
+    join4(cacheDir, EN_MODEL_REPO),
+    join4(cacheDir, VAD_REPO),
+    join4(cacheDir, SENSE_REPO),
+    ...(options.extraManagedPaths ?? []).filter((p2) => typeof p2 === "string" && p2.length > 0)
+  ];
+  const errorCodeOf = (e) => {
+    if (e instanceof AsrChildError) return e.code;
+    if (e && typeof e === "object") {
+      const code = e.code;
+      if (typeof code === "string") return code;
+    }
+    return "asr_child_error";
+  };
+  const CUSTOM_FATAL_CHILD_CODES = /* @__PURE__ */ new Set([
+    "asr_child_exited",
+    "asr_child_error",
+    "asr_child_timeout",
+    "asr_child_protocol_error",
+    "asr_child_send_failed",
+    "asr_child_kill_failed",
+    "asr_child_disposed"
+  ]);
+  const classifyInitFailure = (e) => {
+    const code = errorCodeOf(e);
+    switch (code) {
+      case "local_model_path_invalid":
+        return { reason: "custom_model_path_invalid", transient: false };
+      case "local_model_file_missing":
+        return { reason: "custom_model_missing", transient: false };
+      case "local_model_file_changed":
+        return { reason: "custom_model_changed", transient: false };
+      case "local_model_overlap":
+        return { reason: "custom_model_overlap", transient: false };
+      case "local_model_too_large":
+        return { reason: "custom_model_too_large", transient: false };
+      case "local_model_invalid_onnx":
+        return { reason: "custom_model_invalid_onnx", transient: false };
+      case "local_model_external_data":
+        return { reason: "custom_model_external_data", transient: false };
+      case "local_model_metadata_invalid":
+        return { reason: "custom_model_metadata_invalid", transient: false };
+      case "local_model_unsupported":
+        return { reason: "custom_model_unsupported", transient: false };
+      case "local_model_config_invalid":
+        return { reason: "custom_config_invalid", transient: false };
+      case "local_model_init_failed":
+        return { reason: "custom_model_init_failed", transient: false };
+      case "asr_child_timeout":
+        return { reason: "custom_child_timeout", transient: true };
+      case "asr_child_exited":
+      case "asr_child_disposed":
+        return { reason: "custom_child_exited", transient: true };
+      case "asr_child_protocol_error":
+        return { reason: "custom_child_protocol_error", transient: true };
+      case "asr_child_error":
+        return { reason: "custom_child_start_failed", transient: true };
+      default:
+        return { reason: "custom_model_init_failed", transient: false };
+    }
+  };
+  const classifyFeedFailure = (e) => {
+    const code = errorCodeOf(e);
+    if (code === "asr_child_timeout") {
+      return {
+        failure: { errorCode: "asr_custom_segment_lost", status: 504 },
+        fatal: true,
+        reason: "custom_child_timeout"
+      };
+    }
+    if (CUSTOM_FATAL_CHILD_CODES.has(code)) {
+      return {
+        failure: { errorCode: "asr_custom_segment_lost", status: 503 },
+        fatal: true,
+        reason: code === "asr_child_exited" || code === "asr_child_disposed" ? "custom_child_exited" : "custom_child_lost"
+      };
+    }
+    return {
+      failure: { errorCode: "asr_custom_segment_lost", status: 503 },
+      fatal: false,
+      reason: "custom_segment_lost"
+    };
+  };
+  const maybeDisposeCustomInstance = (inst) => {
+    if (customDisposed) return;
+    if (inst === customCurrent) return;
+    if (inst.refs > 0 || inst.disposing) return;
+    inst.disposing = true;
+    inst.pendingResets.clear();
+    customInstances.delete(inst);
+    void inst.client.dispose().catch(() => void 0);
+  };
+  const retainCustomInstance = (inst) => {
+    inst.refs++;
+  };
+  const releaseCustomInstance = (inst) => {
+    inst.refs = Math.max(0, inst.refs - 1);
+    maybeDisposeCustomInstance(inst);
+  };
+  const markCustomInstanceDead = (inst, reason) => {
+    if (inst.dead) return;
+    inst.dead = true;
+    inst.pendingResets.clear();
+    if (customCurrent === inst) {
+      customCurrent = null;
+      if (!customDisposed) {
+        customState = "failed";
+        customReason = reason;
+        customAutoRetry = true;
+      }
+    }
+    maybeDisposeCustomInstance(inst);
+  };
+  const customInstanceAlive = (inst) => {
+    if (inst.dead || inst.disposing) return false;
+    if (inst.client.exited) {
+      markCustomInstanceDead(inst, "custom_child_exited");
+      return false;
+    }
+    return true;
+  };
+  const drainCustomStreamResets = (inst) => {
+    if (inst.resetDraining) return;
+    if (customDisposed || inst.dead || inst.disposing) {
+      inst.pendingResets.clear();
+      return;
+    }
+    if (inst.pendingResets.size === 0) return;
+    inst.resetDraining = true;
+    inst.resetWake = false;
+    void (async () => {
+      try {
+        while (inst.pendingResets.size > 0 && !customDisposed && !inst.dead && !inst.disposing) {
+          const streamId = inst.pendingResets.values().next().value;
+          if (streamId === void 0) break;
+          try {
+            await inst.client.reset(streamId);
+            inst.pendingResets.delete(streamId);
+          } catch (e) {
+            const code = errorCodeOf(e);
+            if (code === "asr_child_busy") {
+              return;
+            }
+            if (CUSTOM_FATAL_CHILD_CODES.has(code) || inst.client.exited) {
+              inst.pendingResets.clear();
+              return;
+            }
+            inst.pendingResets.delete(streamId);
+          }
+        }
+      } finally {
+        inst.resetDraining = false;
+        if (inst.resetWake) {
+          inst.resetWake = false;
+          if (inst.pendingResets.size > 0 && !customDisposed && !inst.dead && !inst.disposing) {
+            queueMicrotask(() => drainCustomStreamResets(inst));
+          }
+        }
+      }
+    })();
+  };
+  const scheduleCustomStreamReset = (inst, streamId) => {
+    if (!inst || !streamId || customDisposed) return;
+    if (inst.dead || inst.disposing) return;
+    inst.pendingResets.add(streamId);
+    drainCustomStreamResets(inst);
+  };
+  const startCustomCandidate = () => {
+    if (customCandidate) return customCandidate;
+    if (customDisposed) return Promise.resolve(null);
+    if (customSnapshot.kind === "invalid") {
+      customState = "failed";
+      customReason = "custom_config_invalid";
+      customAutoRetry = false;
+      return Promise.resolve(null);
+    }
+    if (customSnapshot.kind !== "configured") return Promise.resolve(null);
+    const config = customSnapshot.config;
+    customState = "loading";
+    customReason = null;
+    const run = (async () => {
+      const gen = ++customGeneration;
+      let inst = null;
+      const client = createAsrChildClient({
+        ...customChildOptions,
+        onPendingChange: (pending) => {
+          customChildOptions.onPendingChange?.(pending);
+          if (inst) {
+            inst.resetWake = true;
+            drainCustomStreamResets(inst);
+          }
+        }
+      });
+      inst = {
+        generation: gen,
+        client,
+        refs: 0,
+        dead: false,
+        disposing: false,
+        pendingResets: /* @__PURE__ */ new Set(),
+        resetDraining: false,
+        resetWake: false
+      };
+      const created = inst;
+      customInstances.add(created);
+      try {
+        await client.init({
+          dir: config.dir,
+          encoder: config.encoder,
+          decoder: config.decoder,
+          joiner: config.joiner,
+          tokens: config.tokens,
+          cacheDir,
+          managedPaths: customManagedPaths(),
+          // 自定义 zh 的尾垫与当前内置 zh 一致（0.5s）。
+          padSec: STREAMING_MODELS.zh.finalizePadSec
+        });
+        if (customDisposed) {
+          created.dead = true;
+          created.pendingResets.clear();
+          void client.dispose().catch(() => void 0);
+          return null;
+        }
+        if (client.exited) throw new AsrChildError("asr_child_exited");
+        const old = customCurrent;
+        customCurrent = created;
+        customState = "ready";
+        customReason = null;
+        customAutoRetry = true;
+        customWaiters.clear();
+        if (old && old !== created) maybeDisposeCustomInstance(old);
+        return created;
+      } catch (e) {
+        created.dead = true;
+        created.pendingResets.clear();
+        const info = classifyInitFailure(e);
+        const demoted = customCurrent;
+        if (demoted) customCurrent = null;
+        if (!customDisposed) {
+          customState = "failed";
+          customReason = info.reason;
+          customAutoRetry = info.transient;
+        }
+        if (demoted) maybeDisposeCustomInstance(demoted);
+        for (const waiter of customWaiters.values()) {
+          if (customDisposed) continue;
+          if ((resetGen.get(waiter.sessionId) ?? 0) !== waiter.gen) continue;
+          if (finalized.get(waiter.sessionId)?.results.get(waiter.epoch) !== void 0) continue;
+          if (finalizing.get(waiter.sessionId)?.has(waiter.epoch)) continue;
+          if (segments.get(waiter.sessionId)?.has(waiter.epoch)) continue;
+          if (finalizingSegments.get(waiter.sessionId)?.has(waiter.epoch)) continue;
+          cacheFinal(waiter.sessionId, waiter.epoch, {
+            text: "",
+            model: "zh",
+            failure: { errorCode: "asr_custom_unavailable", status: 503 }
+          });
+        }
+        customWaiters.clear();
+        customInstances.delete(created);
+        void client.dispose().catch(() => void 0);
+        return null;
+      }
+    })();
+    customCandidate = run;
+    run.finally(() => {
+      if (customCandidate === run) customCandidate = null;
+    }).catch(() => void 0);
+    return run;
+  };
+  const acquireCustomSource = async (finalRequest, waiter) => {
+    if (customCurrent) {
+      if (customInstanceAlive(customCurrent)) {
+        const inst2 = customCurrent;
+        retainCustomInstance(inst2);
+        return { kind: "custom", instance: inst2, release: () => releaseCustomInstance(inst2) };
+      }
+    }
+    if (customDisposed) return { kind: "loading" };
+    if (customSnapshot.kind === "invalid") {
+      customState = "failed";
+      customReason = "custom_config_invalid";
+      customAutoRetry = false;
+      return { kind: "unavailable", reason: "custom_config_invalid" };
+    }
+    if (customSnapshot.kind !== "configured") return { kind: "unavailable", reason: "custom_config_invalid" };
+    if (customState === "failed" && !customAutoRetry) {
+      return { kind: "unavailable", reason: customReason ?? "custom_model_init_failed" };
+    }
+    const candidate = customCandidate ?? startCustomCandidate();
+    if (!finalRequest) {
+      if (waiter) customWaiters.set(`${waiter.sessionId}\0${waiter.epoch}`, waiter);
+      return { kind: "loading" };
+    }
+    const inst = await candidate;
+    if (customDisposed) return { kind: "loading" };
+    if (inst && customInstanceAlive(inst)) {
+      retainCustomInstance(inst);
+      return { kind: "custom", instance: inst, release: () => releaseCustomInstance(inst) };
+    }
+    return { kind: "unavailable", reason: customReason ?? "custom_model_init_failed" };
+  };
   let recognizer = null;
   let recognizerDisposed = false;
   let recognizerModel = null;
@@ -1807,10 +2715,11 @@ function createAsrRuntime(options) {
       }
     });
   };
-  const getRecognizer = () => {
+  const getRecognizer = (target) => {
     const run = recognizerChain.then(async () => {
       if (recognizerDisposed) return null;
-      const wanted = desiredStreamingModel();
+      const wanted = target;
+      if (wanted === "zh" && customSnapshot.kind !== "unconfigured") return null;
       if (recognizer && recognizerModel === wanted) {
         recognizerRefs++;
         return recognizer;
@@ -1868,6 +2777,25 @@ function createAsrRuntime(options) {
   };
   const releaseRecognizer = () => {
     if (recognizerRefs > 0) recognizerRefs--;
+  };
+  const acquireRecognitionSource = async (finalRequest, waiter) => {
+    if (recognizerDisposed) return { kind: "loading" };
+    const wanted = desiredStreamingModel();
+    const customTarget = wanted === "zh" && customSnapshot.kind !== "unconfigured";
+    if (!customTarget) {
+      const rec = await getRecognizer(wanted);
+      if (!rec) {
+        if (recognizerDisposed) return { kind: "loading" };
+        return { kind: "loading" };
+      }
+      currentSource = "builtin";
+      return { kind: "builtin", rec, release: releaseRecognizer };
+    }
+    const acquired = await acquireCustomSource(finalRequest, waiter);
+    if (acquired.kind === "loading") return acquired;
+    if (acquired.kind === "unavailable") return acquired;
+    currentSource = "custom";
+    return acquired;
   };
   let vadModelReady = false;
   let vadLoading = null;
@@ -1977,7 +2905,7 @@ function createAsrRuntime(options) {
       const sensePath = await ensureSenseModel();
       if (!sensePath || senseDisposed || senseWorkerLangKey !== myLangKey) return null;
       try {
-        const workerPath = fileURLToPath(new URL("./sense-worker.mjs", import.meta.url));
+        const workerPath = fileURLToPath2(new URL("./sense-worker.mjs", import.meta.url));
         const w = new Worker(workerPath, {
           workerData: {
             sherpaModule: "sherpa-onnx",
@@ -2041,16 +2969,88 @@ function createAsrRuntime(options) {
     const myGen = resetGen.get(sessionId) ?? 0;
     const segmentSilence = silenceMs();
     const stale = () => recognizerDisposed || (resetGen.get(sessionId) ?? 0) !== myGen;
-    const rec = await getRecognizer();
-    if (!rec) return { text: "", loading: true };
+    if (!recognizerDisposed) {
+      const earlyCached = finalized.get(sessionId)?.results.get(epoch);
+      if (earlyCached !== void 0) {
+        if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: "", dropped: true };
+        return earlyCached;
+      }
+      const earlyInflight = finalizing.get(sessionId)?.get(epoch);
+      if (earlyInflight) {
+        if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: "", dropped: true };
+        return await earlyInflight;
+      }
+    }
+    const sourceForSegment = (seg) => {
+      if (seg.sourceKind === "custom" && seg.customInstance) {
+        const inst = seg.customInstance;
+        retainCustomInstance(inst);
+        return { kind: "custom", instance: inst, release: () => releaseCustomInstance(inst) };
+      }
+      if (seg.sourceKind === "builtin" && seg.rec) {
+        recognizerRefs++;
+        const rec = seg.rec;
+        return { kind: "builtin", rec, release: releaseRecognizer };
+      }
+      return null;
+    };
+    const peekSeg = segments.get(sessionId)?.get(epoch);
+    let acquired = peekSeg ? sourceForSegment(peekSeg) : null;
+    if (!acquired) acquired = await acquireRecognitionSource(final, { sessionId, epoch, gen: myGen });
+    const releaseAcquired = () => {
+      if (acquired && (acquired.kind === "builtin" || acquired.kind === "custom")) acquired.release();
+    };
+    if (recognizerDisposed || (resetGen.get(sessionId) ?? 0) !== myGen) {
+      releaseAcquired();
+      return { text: "", dropped: true };
+    }
+    {
+      const cachedNow = finalized.get(sessionId)?.results.get(epoch);
+      if (cachedNow !== void 0) {
+        releaseAcquired();
+        return cachedNow;
+      }
+      const inflightNow = finalizing.get(sessionId)?.get(epoch);
+      if (inflightNow) {
+        releaseAcquired();
+        return await inflightNow;
+      }
+    }
+    if (acquired.kind === "loading" || acquired.kind === "unavailable") {
+      const segNow = segments.get(sessionId)?.get(epoch);
+      const segSource = segNow ? sourceForSegment(segNow) : null;
+      if (segSource) {
+        releaseAcquired();
+        acquired = segSource;
+      }
+    }
+    if (acquired.kind === "loading") return { text: "", loading: true };
+    if (acquired.kind === "unavailable") {
+      const failureResult = {
+        text: "",
+        model: "zh",
+        failure: { errorCode: "asr_custom_unavailable", status: 503 }
+      };
+      if (!stale() && !recognizerDisposed && finalized.get(sessionId)?.results.get(epoch) === void 0 && !finalizing.get(sessionId)?.has(epoch) && !segments.get(sessionId)?.has(epoch) && !finalizingSegments.get(sessionId)?.has(epoch)) {
+        cacheFinal(sessionId, epoch, failureResult);
+      }
+      return failureResult;
+    }
+    let releaseSource = acquired.release;
+    let builtinRec = acquired.kind === "builtin" ? acquired.rec : null;
+    let customInst = acquired.kind === "custom" ? acquired.instance : null;
+    const dropAcquired = () => {
+      releaseSource?.();
+      releaseSource = null;
+    };
     try {
-      if (stale()) return { text: "" };
+      if (stale()) return { text: "", dropped: true };
       if (!final && senseVoice()) {
         void getSenseWorker().catch(() => {
         });
       }
       return await withSegLock(`${sessionId}\0${epoch}`, async () => {
-        if (stale()) return { text: "" };
+        if (stale()) return { text: "", dropped: true };
         const cached2 = finalized.get(sessionId)?.results.get(epoch);
         if (cached2 !== void 0) return cached2;
         const existingInflight = finalizing.get(sessionId)?.get(epoch);
@@ -2064,36 +3064,123 @@ function createAsrRuntime(options) {
         if (!seg) {
           if (samples.length === 0 && final) {
             if (sessSegs.size === 0) segments.delete(sessionId);
-            return { text: "" };
+            return { text: "", dropped: true };
           }
-          const segModel = recognizerModel ?? "zh";
-          seg = { stream: rec.createStream(), fed: 0, model: segModel, padSec: STREAMING_MODELS[segModel].finalizePadSec, vad: null, silenceMs: segmentSilence, pendingEndpoint: null, lastText: "", allSamples: [], lastActivity: Date.now(), freed: false };
-          sessSegs.set(epoch, seg);
+          if (customInst) {
+            seg = {
+              sourceKind: "custom",
+              stream: null,
+              rec: null,
+              customInstance: customInst,
+              streamId: `c${++customStreamSeq}`,
+              fed: 0,
+              model: "zh",
+              padSec: STREAMING_MODELS.zh.finalizePadSec,
+              vad: null,
+              silenceMs: segmentSilence,
+              pendingEndpoint: null,
+              lastText: "",
+              allSamples: [],
+              lastActivity: Date.now(),
+              freed: false
+            };
+            retainCustomInstance(customInst);
+            sessSegs.set(epoch, seg);
+          } else if (builtinRec) {
+            const segModel = recognizerModel ?? "zh";
+            seg = {
+              sourceKind: "builtin",
+              stream: builtinRec.createStream(),
+              rec: builtinRec,
+              customInstance: null,
+              streamId: null,
+              fed: 0,
+              model: segModel,
+              padSec: STREAMING_MODELS[segModel].finalizePadSec,
+              vad: null,
+              silenceMs: segmentSilence,
+              pendingEndpoint: null,
+              lastText: "",
+              allSamples: [],
+              lastActivity: Date.now(),
+              freed: false
+            };
+            sessSegs.set(epoch, seg);
+          } else {
+            return { text: "", loading: true };
+          }
+        } else {
+          if (seg.sourceKind === "custom" && seg.customInstance) {
+            if (customInst !== seg.customInstance) {
+              dropAcquired();
+              builtinRec = null;
+              const inst = seg.customInstance;
+              retainCustomInstance(inst);
+              customInst = inst;
+              releaseSource = () => releaseCustomInstance(inst);
+            }
+          } else if (seg.sourceKind === "builtin" && seg.rec) {
+            if (builtinRec !== seg.rec) {
+              dropAcquired();
+              customInst = null;
+              recognizerRefs++;
+              builtinRec = seg.rec;
+              releaseSource = releaseRecognizer;
+            }
+          }
         }
         seg.lastActivity = Date.now();
         let endpoint = false;
         let text = "";
         let isSpeech;
+        let customFinalSamples = null;
+        const segRate = seg.sourceKind === "builtin" && builtinRec ? builtinRec.config.featConfig.sampleRate : 16e3;
         if (offset + samples.length > seg.fed) {
           const skip = Math.max(seg.fed - offset, 0);
           const inc = samples.subarray(skip);
-          if (seg.freed || recognizerDisposed) return { text: "" };
-          seg.stream.acceptWaveform(rec.config.featConfig.sampleRate, inc);
-          seg.fed = offset + samples.length;
-          if (seg.fed <= rec.config.featConfig.sampleRate * 60) seg.allSamples.push(inc);
-          {
-            let n = 0;
-            while (!seg.freed && !recognizerDisposed && rec.isReady(seg.stream)) {
-              rec.decode(seg.stream);
-              if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop();
+          if (seg.freed || recognizerDisposed) return { text: "", dropped: true };
+          if (seg.sourceKind === "custom" && customInst && seg.streamId) {
+            seg.fed = offset + samples.length;
+            if (seg.fed <= segRate * 60) seg.allSamples.push(inc);
+            if (final) {
+              customFinalSamples = inc;
+            } else {
+              let childText;
+              try {
+                childText = await customInst.client.feed(seg.streamId, inc, { final: false });
+              } catch (e) {
+                const info = classifyFeedFailure(e);
+                if (info.fatal) markCustomInstanceDead(customInst, info.reason);
+                if (stale() || seg.freed) return { text: "", dropped: true };
+                const failureResult = { text: "", model: seg.model, failure: info.failure };
+                sessSegs.delete(epoch);
+                if (sessSegs.size === 0) segments.delete(sessionId);
+                freeSegment(seg);
+                cacheFinal(sessionId, epoch, failureResult);
+                return failureResult;
+              }
+              if (stale() || seg.freed || seg.epochCancelled) return { text: "", dropped: true };
+              text = childText;
+              seg.lastText = text;
             }
+          } else if (builtinRec && seg.stream) {
+            seg.stream.acceptWaveform(segRate, inc);
+            seg.fed = offset + samples.length;
+            if (seg.fed <= segRate * 60) seg.allSamples.push(inc);
+            {
+              let n = 0;
+              while (!seg.freed && !recognizerDisposed && builtinRec.isReady(seg.stream)) {
+                builtinRec.decode(seg.stream);
+                if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop();
+              }
+            }
+            if (seg.freed || recognizerDisposed) return { text: "", dropped: true };
+            text = builtinRec.getResult(seg.stream).text;
+            seg.lastText = text;
           }
-          if (seg.freed || recognizerDisposed) return { text: "" };
-          text = rec.getResult(seg.stream).text;
-          seg.lastText = text;
           if (!final) {
             const vad = await ensureSessionVad(seg);
-            if (seg.freed || recognizerDisposed) return { text: "" };
+            if (seg.freed || recognizerDisposed) return { text: "", dropped: true };
             if (vad) {
               if (seg.pendingEndpoint) {
                 const now = Date.now();
@@ -2125,12 +3212,18 @@ function createAsrRuntime(options) {
           }
         }
         if (!final) return { text, model: seg.model, endpoint, isSpeech };
-        if (seg.freed || recognizerDisposed) return { text: "" };
+        if (seg.freed || recognizerDisposed) return { text: "", dropped: true };
         const inflightMap = finalizing.get(sessionId);
         const inflightP = inflightMap?.get(epoch);
         if (inflightP) return await inflightP;
         sessSegs.delete(epoch);
         if (sessSegs.size === 0) segments.delete(sessionId);
+        let inflightSegs = finalizingSegments.get(sessionId);
+        if (!inflightSegs) {
+          inflightSegs = /* @__PURE__ */ new Map();
+          finalizingSegments.set(sessionId, inflightSegs);
+        }
+        inflightSegs.set(epoch, seg);
         const evictWedgedSenseWorker = () => {
           const wedged = senseWorker;
           if (wedged) {
@@ -2139,7 +3232,20 @@ function createAsrRuntime(options) {
             void wedged.terminate().catch(() => void 0);
           }
         };
-        const finalizeP = (async () => {
+        let finalizeP;
+        const cleanupFinalizing = () => {
+          const ff = finalizing.get(sessionId);
+          if (ff?.get(epoch) === finalizeP) {
+            ff.delete(epoch);
+            if (ff.size === 0) finalizing.delete(sessionId);
+          }
+          const fs = finalizingSegments.get(sessionId);
+          if (fs?.get(epoch) === seg) {
+            fs.delete(epoch);
+            if (fs.size === 0) finalizingSegments.delete(sessionId);
+          }
+        };
+        finalizeP = (async () => {
           const all = seg.allSamples;
           let senseTimer = null;
           const senseP = all.length > 0 ? Promise.race([
@@ -2154,39 +3260,83 @@ function createAsrRuntime(options) {
             if (senseTimer) clearTimeout(senseTimer);
           }) : Promise.resolve(null);
           let settled = seg.lastText;
+          let failure = null;
           try {
-            if (!seg.freed && !recognizerDisposed) {
-              const pad = new Float32Array(Math.round(rec.config.featConfig.sampleRate * seg.padSec));
-              seg.stream.acceptWaveform(rec.config.featConfig.sampleRate, pad);
-              let n = 0;
-              while (!seg.freed && !recognizerDisposed && rec.isReady(seg.stream)) {
-                rec.decode(seg.stream);
-                if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop();
+            if (seg.sourceKind === "custom" && customInst) {
+              try {
+                if (!seg.freed && !recognizerDisposed && seg.streamId) {
+                  const input = customFinalSamples ?? new Float32Array(0);
+                  settled = await customInst.client.feed(seg.streamId, input, { final: true });
+                  seg.lastText = settled;
+                  seg.streamId = null;
+                }
+              } catch (e) {
+                if (!stale() && !seg.freed && !seg.epochCancelled) {
+                  const info = classifyFeedFailure(e);
+                  if (info.fatal) {
+                    markCustomInstanceDead(customInst, info.reason);
+                    seg.streamId = null;
+                  }
+                  failure = info.failure;
+                }
+              } finally {
+                freeSegment(seg);
               }
-              if (!seg.freed && !recognizerDisposed) {
-                settled = rec.getResult(seg.stream).text;
+            } else if (builtinRec) {
+              try {
+                if (!seg.freed && !recognizerDisposed && seg.stream) {
+                  const pad = new Float32Array(Math.round(builtinRec.config.featConfig.sampleRate * seg.padSec));
+                  seg.stream.acceptWaveform(builtinRec.config.featConfig.sampleRate, pad);
+                  let n = 0;
+                  while (!seg.freed && !recognizerDisposed && builtinRec.isReady(seg.stream)) {
+                    builtinRec.decode(seg.stream);
+                    if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop();
+                  }
+                  if (!seg.freed && !recognizerDisposed) {
+                    settled = builtinRec.getResult(seg.stream).text;
+                  }
+                }
+              } finally {
+                freeSegment(seg);
               }
+            } else {
+              freeSegment(seg);
             }
-          } finally {
+          } catch {
             freeSegment(seg);
           }
+          if (failure) {
+            if (senseTimer) clearTimeout(senseTimer);
+            void senseP.catch(() => void 0);
+            return { text: "", failure };
+          }
           const sense = await senseP;
-          return (sense && sense.trim() ? sense : settled) || "";
-        })().then((text2) => {
-          const finalText = { text: text2, model: seg.model };
-          if ((resetGen.get(sessionId) ?? 0) !== myGen) return finalText;
+          return { text: (sense && sense.trim() ? sense : settled) || "" };
+        })().then((outcome) => {
+          const finalText = outcome.failure ? { text: "", model: seg.model, failure: outcome.failure } : { text: outcome.text, model: seg.model };
+          const dropped = () => {
+            cleanupFinalizing();
+            return { text: "", model: seg.model, dropped: true };
+          };
+          if (recognizerDisposed || seg.epochCancelled) return dropped();
+          if ((resetGen.get(sessionId) ?? 0) !== myGen) {
+            if (outcome.failure || !outcome.text.trim()) return dropped();
+            cleanupFinalizing();
+            return finalText;
+          }
+          const cachedNow = finalized.get(sessionId)?.results.get(epoch);
+          if (cachedNow?.dropped) return dropped();
           cacheFinal(sessionId, epoch, finalText);
-          const ff = finalizing.get(sessionId);
-          ff?.delete(epoch);
-          if (ff && ff.size === 0) finalizing.delete(sessionId);
+          cleanupFinalizing();
           return finalText;
         }).catch((e) => {
-          if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: "" };
-          const ff = finalizing.get(sessionId);
-          ff?.delete(epoch);
-          if (ff && ff.size === 0) finalizing.delete(sessionId);
+          if (recognizerDisposed || seg.epochCancelled || (resetGen.get(sessionId) ?? 0) !== myGen || finalized.get(sessionId)?.results.get(epoch)?.dropped) {
+            cleanupFinalizing();
+            return { text: "", dropped: true };
+          }
+          cleanupFinalizing();
           console.warn("[dsh-voice-mode] finalize failed: " + redactSecrets(e));
-          return { text: "" };
+          return { text: "", dropped: true };
         });
         if (!inflightMap) {
           finalizing.set(sessionId, /* @__PURE__ */ new Map());
@@ -2195,7 +3345,7 @@ function createAsrRuntime(options) {
         return await finalizeP;
       });
     } finally {
-      releaseRecognizer();
+      releaseSource?.();
     }
   };
   const sweep = () => {
@@ -2227,8 +3377,34 @@ function createAsrRuntime(options) {
   const sweepTimer = setInterval(sweep, 3e4);
   const feed = async (...args) => {
     const out = await feedRaw(...args);
+    if (out.dropped || out.failure) return out;
     const isFinal = Boolean(args[2]);
     return options.replaceText && out.text ? { ...out, text: options.replaceText(out.text, isFinal) } : out;
+  };
+  const customTargetActive = () => desiredStreamingModel() === "zh" && customSnapshot.kind !== "unconfigured";
+  const warmupCustomTarget = () => {
+    if (customDisposed) return;
+    if (customSnapshot.kind === "invalid") {
+      customState = "failed";
+      customReason = "custom_config_invalid";
+      customAutoRetry = false;
+      return;
+    }
+    if (customSnapshot.kind !== "configured") return;
+    if (customCurrent && customInstanceAlive(customCurrent)) return;
+    if (customCandidate) return;
+    if (customState === "failed" && !customAutoRetry) return;
+    void startCustomCandidate();
+  };
+  const effectiveSourceLabel = () => {
+    const targetCustom = customTargetActive();
+    if (targetCustom) {
+      return customCurrent && customInstanceAlive(customCurrent) ? "custom" : "none";
+    }
+    if (currentSource === "custom" && !recognizer && [...customInstances].some((inst) => customInstanceAlive(inst) && inst.refs > 0)) {
+      return "custom";
+    }
+    return "builtin";
   };
   return {
     feed,
@@ -2246,10 +3422,20 @@ function createAsrRuntime(options) {
       const sessSegs = segments.get(sessionId);
       if (epoch !== void 0) {
         const seg = sessSegs?.get(epoch);
-        if (seg) freeSegment(seg);
+        if (seg) {
+          seg.epochCancelled = true;
+          freeSegment(seg);
+        }
+        const inflight = finalizingSegments.get(sessionId)?.get(epoch);
+        if (inflight) {
+          inflight.epochCancelled = true;
+          if (inflight.sourceKind === "custom") {
+            scheduleCustomStreamReset(inflight.customInstance, inflight.streamId);
+          }
+        }
         sessSegs?.delete(epoch);
         if (sessSegs?.size === 0) segments.delete(sessionId);
-        cacheFinal(sessionId, epoch, { text: "" });
+        cacheFinal(sessionId, epoch, { text: "", dropped: true });
         return;
       }
       if (sessSegs) {
@@ -2261,6 +3447,7 @@ function createAsrRuntime(options) {
       finalized.delete(sessionId);
       resetGen.set(sessionId, (resetGen.get(sessionId) ?? 0) + 1);
       finalizing.delete(sessionId);
+      finalizingSegments.delete(sessionId);
       const dv = detectVads.get(sessionId);
       if (dv) {
         try {
@@ -2276,6 +3463,22 @@ function createAsrRuntime(options) {
       dlAbort.abort(new Error("asr runtime disposed"));
       senseDisposed = true;
       recognizerDisposed = true;
+      customDisposed = true;
+      const customToDispose = [...customInstances];
+      customInstances.clear();
+      customCurrent = null;
+      customCandidate = null;
+      customWaiters.clear();
+      for (const inst of customToDispose) {
+        inst.dead = true;
+        inst.disposing = true;
+        inst.pendingResets.clear();
+        void inst.client.dispose().catch(() => void 0);
+      }
+      if (customSnapshot.kind !== "unconfigured") {
+        customState = "failed";
+        customReason = "custom_child_exited";
+      }
       let w = senseWorker;
       senseWorker = null;
       senseWorkerSyncing = null;
@@ -2288,6 +3491,7 @@ function createAsrRuntime(options) {
       segments.clear();
       finalized.clear();
       finalizing.clear();
+      finalizingSegments.clear();
       resetGen.clear();
       try {
         recognizer?.free?.();
@@ -2305,7 +3509,12 @@ function createAsrRuntime(options) {
       detectVadLastUse.clear();
     },
     warmup: () => {
-      void getRecognizer().then((rec) => {
+      const wanted = desiredStreamingModel();
+      if (wanted === "zh" && customSnapshot.kind !== "unconfigured") {
+        warmupCustomTarget();
+        return;
+      }
+      void getRecognizer(wanted).then((rec) => {
         if (rec) releaseRecognizer();
       }).catch(() => void 0);
       void ensureVadModel().catch(() => void 0);
@@ -2334,6 +3543,12 @@ function createAsrRuntime(options) {
     },
     modelStatus: () => {
       const lang = desiredStreamingModel();
+      if (customCurrent && !customInstanceAlive(customCurrent)) {
+      }
+      const targetCustom = lang === "zh" && customSnapshot.kind !== "unconfigured";
+      const active = effectiveSourceLabel();
+      const customStateView = customSnapshot.kind === "unconfigured" ? "off" : customSnapshot.kind === "invalid" ? "failed" : customState;
+      const customReasonView = customSnapshot.kind === "invalid" ? "custom_config_invalid" : customReason;
       const spec = STREAMING_MODELS[lang];
       const specDir = modelDir(spec);
       const asrFiles = spec.files.map((n) => ({
@@ -2383,7 +3598,15 @@ function createAsrRuntime(options) {
           lang,
           ready: asrFiles.every((f) => f.exists && f.size > 0),
           files: asrFiles,
-          failLatchMs: Math.max(0, (failUntil.get(lang) ?? 0) - Date.now())
+          failLatchMs: Math.max(0, (failUntil.get(lang) ?? 0) - Date.now()),
+          // B2：source 为当前语言目标来源；custom.active 为实际可用来源（固定标签，无路径）。
+          source: targetCustom ? "custom" : "builtin",
+          custom: {
+            target: targetCustom ? "custom" : "builtin",
+            active,
+            state: customStateView,
+            reason: customReasonView
+          }
         },
         vad: {
           repo: VAD_REPO,
@@ -2411,6 +3634,18 @@ function createAsrRuntime(options) {
         senseFailAt = 0;
         senseWorkerFailAt = 0;
         return !!await ensureSenseModel();
+      }
+      if (customTargetActive()) {
+        if (customDisposed) return false;
+        if (customSnapshot.kind === "invalid") {
+          customState = "failed";
+          customReason = "custom_config_invalid";
+          customAutoRetry = false;
+          return false;
+        }
+        if (customCandidate) return "pending";
+        const inst = await startCustomCandidate();
+        return !!(inst && customInstanceAlive(inst));
       }
       const model = desiredStreamingModel();
       failUntil.delete(model);
@@ -2475,7 +3710,7 @@ function handleAsrRequest(asr, activeSessionId, req, res) {
       return;
     }
     if (generation !== asr.generation?.(sessionId)) {
-      respondJson(res, 200, { text: "" });
+      respondJson(res, 200, { text: "", dropped: true });
       return;
     }
     if (reset) {
@@ -2507,12 +3742,20 @@ function handleAsrRequest(asr, activeSessionId, req, res) {
       return;
     }
     void asr.feed(sessionId, samples, final, offset, epoch, url.searchParams.get("manual") === "1").then((out) => {
+      if (out.failure) {
+        respondJson(res, out.failure.status, {
+          code: out.failure.errorCode === "asr_custom_unavailable" ? "asr_custom_unavailable" : "asr_custom_segment_lost",
+          error: out.failure.errorCode === "asr_custom_unavailable" ? "custom streaming ASR unavailable" : "custom streaming ASR segment lost"
+        });
+        return;
+      }
       if (out.loading) {
         respondJson(res, 202, { loading: true });
         return;
       }
       const body = { text: out.text };
       if (out.model) body.model = out.model;
+      if (out.dropped) body.dropped = true;
       if (out.endpoint) body.endpoint = true;
       if (out.isSpeech !== void 0) body.isSpeech = out.isSpeech;
       respondJson(res, 200, body);
@@ -3096,7 +4339,7 @@ var TtsQueue = class {
 };
 
 // src/tts-local.ts
-import { fork } from "node:child_process";
+import { fork as fork2 } from "node:child_process";
 
 // src/tts-runtime.ts
 import { spawnSync } from "node:child_process";
@@ -3148,7 +4391,7 @@ function resolveNativeRuntime(opts = {}) {
 }
 
 // src/tts-local.ts
-import { fileURLToPath as fileURLToPath2 } from "node:url";
+import { fileURLToPath as fileURLToPath3 } from "node:url";
 import { join as join5 } from "node:path";
 var TTS_MODEL_REPO = "csukuangfj/sherpa-onnx-vits-zh-ll";
 var KOKORO_MODEL_DIR_INT8 = "csukuangfj/kokoro-int8-multi-lang-v1_1";
@@ -3264,7 +4507,7 @@ function createSherpaLocalEngine(options) {
   const spec = options.kind === "kokoro" ? kokoroSpec(kokoroModel) : VITS_SPEC;
   const repoName = options.kind === "kokoro" ? kokoroModelDir(kokoroModel) : TTS_MODEL_REPO;
   const repoDir = join5(cacheDir, repoName);
-  const workerPath = fileURLToPath2(new URL("./tts-vits-worker.cjs", import.meta.url));
+  const workerPath = fileURLToPath3(new URL("./tts-vits-worker.cjs", import.meta.url));
   let child = null;
   let childInit = false;
   let closed = false;
@@ -3350,7 +4593,7 @@ function createSherpaLocalEngine(options) {
             if (!child) {
               const runtime = options.kind === "kokoro" ? resolveNativeRuntime() : { env: process.env };
               if (!runtime) throw new NativeRuntimeUnavailableError();
-              child = fork(workerPath, [], {
+              child = fork2(workerPath, [], {
                 stdio: ["ignore", "ignore", "pipe", "ipc"],
                 ...runtime.execPath ? { execPath: runtime.execPath, env: runtime.env } : {}
               });
@@ -3608,7 +4851,9 @@ var en = {
   disabled: "Voice mode disabled (plugin enabled=false)",
   sendFailKept: "Send failed; text kept in draft",
   draftNotInserted: "Speech could not be inserted. Nothing was sent. Copy the text below or try again.",
-  attachmentsChangedDraft: "Speech was inserted into the draft, but attachments changed while speaking, so it was not sent automatically.",
+  attachmentsChangedDraft: "Speech was inserted into the draft, but attachments changed while speaking, so it was not sent automatically. Review it and send it manually.",
+  staleInputDraft: "Speech was inserted into the draft, but the input changed during recognition, so it was not sent automatically. Review it and send it manually.",
+  recoveryTailUnresolved: "The interim transcript may still be in the draft and its position could not be verified, so the final was not appended automatically. Clear the interim text first, or copy/discard this final.",
   retryDraft: "Insert into draft",
   copyDraft: "Copy text",
   copyDraftFailed: "Copy failed \u2014 select the text below manually.",
@@ -3663,6 +4908,8 @@ var en = {
   senseDegradedNotice: "Final-pass model failed to load; temporarily using the backup recogniser (accuracy may drop slightly)",
   partialFail: "Live captions temporarily unavailable (recognition channel error, retrying)",
   detectFail: "Break-in detection temporarily unavailable (detect channel error, retrying)",
+  asrCustomUnavailable: "Custom local speech model is unavailable \u2014 check its configuration or try again",
+  asrCustomSegmentLost: "Custom local speech recognition was interrupted \u2014 this utterance was not sent; please speak again",
   sseReconnect: "State sync disconnected, reconnecting\u2026",
   diagCopy: "Copy diagnostics",
   diagCopied: "Diagnostics copied",
@@ -3932,6 +5179,13 @@ var en = {
   modelsTitle: "Voice models",
   modelsDisabled: "off (enable in settings)",
   modelStreamingAsr: "Streaming ASR",
+  modelAsrSourceBuiltin: "Built-in model",
+  modelAsrSourceCustom: "Custom local model",
+  modelAsrActive: "Active source",
+  modelAsrCustomIdle: "Idle",
+  modelAsrCustomLoading: "Loading\u2026",
+  modelAsrCustomFailed: "Unavailable \u2014 check the model configuration",
+  modelAsrNoSource: "No available source",
   modelVad: "Endpoint VAD",
   modelSense: "Finalize",
   modelsReady: "Ready",
@@ -5274,6 +6528,10 @@ var Config = z2.object({
   composerShortcut: z2.string().default("Alt+Enter"),
   spokenFormat: z2.boolean().default(true),
   streamingAsrModel: z2.union([z2.const("zh"), z2.const("en")]).default("zh"),
+  // B2：host-only 自定义 zh 流式模型；接受任意值（缺省/非法值都不在 schema 抛错、不回显原值），
+  // 由 apply() 的 parseCustomStreamingAsr 统一归一为 unconfigured/invalid/configured。
+  // 不进入 VoiceSettingsSchema / 设置持久化 / 客户端载荷（路径只留在宿主配置）。
+  customStreamingAsr: z2.any().description("Optional custom zh streaming ASR model (host-only): {dir, encoder, decoder, joiner, tokens}. dir must be an absolute local directory; the other four are single-level file names inside it. Restart/reload the plugin after changing."),
   senseVoice: z2.boolean().default(true),
   wakeWord: z2.string().default(""),
   toolBeep: z2.boolean().default(false),
@@ -5380,7 +6638,30 @@ function voiceSettingsFromConfig(config) {
     mimoApiKey: ""
   };
 }
+var CUSTOM_ASR_FIELDS = ["dir", "encoder", "decoder", "joiner", "tokens"];
+function parseCustomStreamingAsr(raw) {
+  if (raw === void 0) return { kind: "unconfigured" };
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { kind: "invalid" };
+  const obj = raw;
+  const values = {};
+  for (const key of CUSTOM_ASR_FIELDS) {
+    const value = obj[key];
+    if (typeof value !== "string" || value.length === 0) return { kind: "invalid" };
+    values[key] = value;
+  }
+  return {
+    kind: "configured",
+    config: {
+      dir: values.dir,
+      encoder: values.encoder,
+      decoder: values.decoder,
+      joiner: values.joiner,
+      tokens: values.tokens
+    }
+  };
+}
 function apply(ctx, config) {
+  const customStreamingAsr = parseCustomStreamingAsr(config.customStreamingAsr);
   let activeVoiceSession = null;
   let focusedSessionId = null;
   let focusedTabId = null;
@@ -5579,7 +6860,15 @@ function apply(ctx, config) {
     // 待机态 push-to-talk 属产品决策（要改的是客户端手势开放条件），PM 已登记待用户拍板，
     // 此处不加功能；host 侧只保证「manual 时非按压帧不入流」这一既有语义不被悄悄扩大。
     bargeInMode: () => vset.bargeInMode,
-    replaceText: (text, isFinal) => replacerBox.fn(text, isFinal !== false)
+    replaceText: (text, isFinal) => replacerBox.fn(text, isFinal !== false),
+    // B2：自定义 zh 流式模型快照（host-only；不由设置覆盖层修改）。
+    customStreamingAsr,
+    // B2：TTS 受管目录也纳入自定义目录归属校验（防 TTS 校验/修复/递归清理到达自定义目录）。
+    extraManagedPaths: [
+      join7(config.cacheDir, TTS_MODEL_REPO),
+      join7(config.cacheDir, kokoroModelDir("int8")),
+      join7(config.cacheDir, kokoroModelDir("fp32"))
+    ]
   });
   let pluginDisposed = false;
   let toggleGen = 0;
@@ -5592,6 +6881,10 @@ function apply(ctx, config) {
   const warmupAsrIfCached = () => {
     if (!config.enabled) return;
     const st = asr.modelStatus();
+    if (st.asr?.source === "custom") {
+      void asr.warmup();
+      return;
+    }
     if (!st.asr.ready || !st.vad.ready) return;
     if (st.sense.enabled && !st.sense.ready) return;
     void asr.warmup();
@@ -6194,7 +7487,23 @@ function apply(ctx, config) {
             respondJson2(res, 400, { code: "bad_request", error: "invalid json" });
             return;
           }
+          const asrStatus = asr.modelStatus().asr;
+          if (kind === "asr" && asrStatus?.custom?.target === "custom") {
+            if (asrStatus.custom.reason === "custom_config_invalid") {
+              respondJson2(res, 200, { ok: false, kind });
+              return;
+            }
+            void asr.retryModel(kind).catch((e) => {
+              console.warn(`[dsh-voice-mode] model retry failed: ${redactSecrets(e)}`);
+            });
+            respondJson2(res, 202, { loading: true, kind });
+            return;
+          }
           void asr.retryModel(kind).then((done) => {
+            if (done === "pending") {
+              respondJson2(res, 202, { loading: true, kind });
+              return;
+            }
             respondJson2(res, 200, { ok: done, kind });
           }).catch((e) => {
             console.warn(`[dsh-voice-mode] model retry failed: ${redactSecrets(e)}`);

@@ -95,8 +95,8 @@ t('client（Issue #15 接口约定）：onNotice 特判 backchannelDropped——
   const keyIdx = win.indexOf("key === 'backchannelDropped'")
   assert.ok(keyIdx >= 0, '缺 backchannelDropped 特判（asr 弃段键无客户端处理）')
   // 顺序锁：剥尾 → 清 partial → setNotice（清理必须先于提示，否则草稿残留 Ghost 文本）
-  const stripIdx = win.indexOf("composeDraft(draftRef.current, lastPartialRef.current, '')", keyIdx)
-  assert.ok(stripIdx > keyIdx, '未剥草稿 live 尾——被弃段的 partial 会残留进下次草稿')
+  const stripIdx = win.indexOf("removeWrittenTail(written)", keyIdx)
+  assert.ok(stripIdx > keyIdx, '弃段未按证据撤掉草稿 live 尾——被弃段的 partial 会残留进下次草稿')
   assert.ok(win.includes("lastPartialRef.current = ''"), '剥尾未清 lastPartial 记录')
   const clearIdx = win.indexOf("bus.setUi({ partial: '' })", stripIdx)
   assert.ok(clearIdx > stripIdx, '未清状态条 partial')
@@ -192,7 +192,7 @@ t('client（R2 I-1）：纠错周期令牌——旧周期 then 失配即弃，�
   // 锚点取纠错分支条件（令牌取在 .then 之前，从 .then 正向外捞会漏）
   const branchIdx = clientSrc.indexOf("bootNow().llmCorrect === true")
   assert.ok(branchIdx >= 0, '缺纠错分支条件')
-  const win = clientSrc.slice(branchIdx, branchIdx + 1700)
+  const win = clientSrc.slice(branchIdx, branchIdx + 5000)
   assert.ok(win.includes('const myCycle = ++correctCycleRef.current'), '纠错分支未取周期令牌（myCycle）')
   // 失配早退必须在任何 valid 计算/runSubmit 之前（迟到旧周期直接弃）
   const mismatch = win.indexOf('correctCycleRef.current !== myCycle')
@@ -217,7 +217,7 @@ t('client（R2 I-2）：纠错 RTT 内 partial 回填不冻结（在途置位点
   )
   // 置位必须落在 runSubmit 体内（「提交后宿主清草稿窗」语义不变）
   assert.ok(
-    clientSrc.slice(runIdx, runIdx + 400).includes('submitInFlightRef.current = true'),
+    clientSrc.slice(runIdx, runIdx + 800).includes('submitInFlightRef.current = true'),
     'runSubmit 内未置位——提交后宿主清草稿窗失去回填抑制（比原窗口小）',
   )
   // onPartial 回填门仍读 submitInFlightRef（提交窗口语义不变，只是窗口起点后移）

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { makeFakeAudioContext, voiceClient } from './helpers/voice-client.mjs'
+import { liveInputCtx, makeFakeAudioContext, voiceClient } from './helpers/voice-client.mjs'
 import { deferred, voiceHost, tick } from './helpers/voice-host.mjs'
 import { micRenderer, reactStub, asrStub } from './helpers/mic-renderer.mjs'
 
@@ -17,10 +17,12 @@ async function withOnce(run, {beforeDecode, beforeCancel} = {}) {
   const h = await voiceHost()
   await h.post('toggle', {sessionId: 'A', on: true, tabId: 'tab'})
   const r = micRenderer()
-  const c = await voiceClient({react: reactStub, 'asr.ts': asrStub})
+  let running = false, draft = '', submitted = 0
+  const live = { get draft() { return draft }, attachmentIds: [], occurrences: [], draftRev: 1, phase: 'plain' }
+  const { ctx } = liveInputCtx(() => live)
+  const c = await voiceClient({react: reactStub, 'asr.ts': asrStub}, { ctx })
   const {FakeAudioContext, srcs} = makeFakeAudioContext(beforeDecode)
   if (beforeDecode) globalThis.window.AudioContext = FakeAudioContext
-  let running = false, draft = '', submitted = 0
   const setRunning = async value => { running = value; await r.render() }
   const config = {...c.bus.ui.boot, mode: 'once', readAloud: 'voice', autoResume: false, autoSend: true,
     llmCorrect: false, bargeInMode: 'manual', idleTimeoutMinutes: 10}

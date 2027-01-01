@@ -17,6 +17,12 @@ import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createSenseWorkerClient, type SenseWorkerClient } from './sense-worker.ts'
+import {
+  AsrChildError,
+  createAsrChildClient,
+  type AsrChildClient,
+  type AsrChildClientOptions,
+} from './asr-child-client.ts'
 
 // sherpa-onnx 无 TS 声明，定义我们用到的极小面。
 import sherpa_onnx from 'sherpa-onnx'
@@ -151,9 +157,57 @@ export interface AsrRuntimeOptions {
   bargeInMode: () => 'auto' | 'manual' | 'detect'
   /** 转写文本出口改写（中间结果与定稿；isFinal=false 时不累加命中计数防膨胀）；缺省不改。 */
   replaceText?: (text: string, isFinal?: boolean) => string
+  /**
+   * B2：自定义 zh 流式模型快照（由 apply() 解析并固定；缺省 unconfigured）。
+   * 显式空值/缺项/非法值 → invalid（自定义 zh 明确失败，不静默回退内置 zh）。
+   */
+  customStreamingAsr?: CustomStreamingAsrSnapshot
+  /** B2 测试注入：透传给 AsrChildClient 的选项（子入口/超时/限额）；产品路径不传。 */
+  customAsrChildOptions?: AsrChildClientOptions
+  /**
+   * B2：额外受管目录（apply 传入 cacheDir 下 TTS 仓库/目录），与自定义目录互含时拒绝，
+   * 防止 TTS 校验/修复/递归清理到达自定义模型目录。
+   */
+  extraManagedPaths?: string[]
 }
 
-type Transcript = { text: string; model?: StreamingAsrModel }
+/** 宿主 Config.customStreamingAsr 的五个字符串字段（host-only，不下发客户端）。 */
+export interface CustomStreamingAsrConfig {
+  dir: string
+  encoder: string
+  decoder: string
+  joiner: string
+  tokens: string
+}
+
+/** apply() 解析后的自定义目标快照。 */
+export type CustomStreamingAsrSnapshot =
+  | { kind: 'unconfigured' }
+  | { kind: 'invalid' }
+  | { kind: 'configured'; config: CustomStreamingAsrConfig }
+
+export type AsrCustomState = 'off' | 'idle' | 'loading' | 'ready' | 'failed'
+export type AsrSourceLabel = 'builtin' | 'custom' | 'none'
+
+export interface AsrCustomStatus {
+  /** 当前语言目标：zh 且配置了 customStreamingAsr → custom；其余 → builtin。 */
+  target: 'builtin' | 'custom'
+  /** 实际来源：正在服务/下一次可用的来源（off/loading 冷启动时可为 none）。 */
+  active: AsrSourceLabel
+  state: AsrCustomState
+  /** 稳定原因码；不携带路径或子进程原始异常。 */
+  reason: string | null
+}
+
+/** 自定义 zh 子进程的稳定终态错误（只在 /asr 响应体出现）。 */
+export type AsrCustomFailureCode = 'asr_custom_unavailable' | 'asr_custom_segment_lost'
+
+interface AsrFailure {
+  errorCode: AsrCustomFailureCode
+  status: 503 | 504
+}
+
+type Transcript = { text: string; model?: StreamingAsrModel; dropped?: boolean; failure?: AsrFailure }
 type AsrResult = Transcript & { loading?: boolean; endpoint?: boolean; isSpeech?: boolean }
 
 export interface AsrRuntime {
@@ -186,7 +240,8 @@ export interface AsrRuntime {
   /** 模型实时状态（设置面板轮询；含下载进度/就绪/失败退避倒计时）。 */
   modelStatus(): ModelsStatus
   /** 手动重试下载（镜像切换/失败后）：清失败退避并触发对应模型 ensure。 */
-  retryModel(kind: 'asr' | 'vad' | 'sense'): Promise<boolean>
+  /** 自定义 asr 重试只读校验并启动 child；已在进行中时返回 'pending'（路由回 202）。 */
+  retryModel(kind: 'asr' | 'vad' | 'sense'): Promise<boolean | 'pending'>
   /** 预热（非阻塞）：后台加载 zipformer2 recognizer + VAD（+ SenseVoice 若开启），
    *  把「首次开语音 ~5s 模型加载」前移到 host 启动，首次进入语音即时可用。 */
   warmup(): void
@@ -210,7 +265,16 @@ export interface ModelFileStatus {
   size: number
 }
 export interface ModelsStatus {
-  asr: { repo: string; lang: StreamingAsrModel; ready: boolean; files: ModelFileStatus[]; failLatchMs: number }
+  asr: {
+    repo: string
+    lang: StreamingAsrModel
+    ready: boolean
+    files: ModelFileStatus[]
+    failLatchMs: number
+    /** B2：当前生效的流式来源（zh + 自定义配置 → custom；en/未配置 → builtin）。 */
+    source: 'builtin' | 'custom'
+    custom: AsrCustomStatus
+  }
   vad: { repo: string; ready: boolean; size: number; failLatchMs: number }
   sense: { repo: string; ready: boolean; size: number; failLatchMs: number; enabled: boolean }
   /** 正在下载的文件与百分比（最近一次 asr-progress 值）。 */
@@ -306,8 +370,17 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   const modelDir = (spec: StreamingModelSpec): string => join(cacheDir, spec.repo)
   /** 段对象（epoch = 客户端段身份）。 */
   interface Segment {
-    stream: SherpaStream
+    /** B2：本段固定来源与子进程代际（创建后不随热切/新候选改变）。 */
+    sourceKind: 'builtin' | 'custom'
+    stream: SherpaStream | null
+    /** 内置来源：本段固定 recognizer（引用计数由识别器门槛保证）。 */
+    rec: SherpaRecognizer | null
+    /** 自定义来源：本段固定子进程实例与流 ID。 */
+    customInstance: CustomInstance | null
+    streamId: string | null
     fed: number
+    /** 段级 reset 显式取消：即使之后整会话 reset 清掉 dropped 占位，旧任务也不能再回来。 */
+    epochCancelled?: boolean
     /** 本段创建时的流式模型（决定终段尾垫与英文连词端点提示；切模型后旧段仍沿用旧值）。 */
     model: StreamingAsrModel
     /** 本段创建时所用流式模型的定稿尾垫（秒）；切模型后旧段仍用旧值。 */
@@ -333,10 +406,22 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     } catch {
       // ignore
     }
-    try {
-      s.stream.free()
-    } catch {
-      // ignore
+    if (s.sourceKind === 'custom') {
+      // 自定义流经子进程释放（final 成功时子进程已自行释放，streamId 会被清空）。
+      // 只用指定 streamId 清理本段拥有的流；队列满时由宿主串行重试，且不清别的会话。
+      scheduleCustomStreamReset(s.customInstance, s.streamId)
+      s.streamId = null
+      if (s.customInstance) {
+        const inst = s.customInstance
+        s.customInstance = null
+        releaseCustomInstance(inst)
+      }
+    } else if (s.stream) {
+      try {
+        s.stream.free()
+      } catch {
+        // ignore
+      }
     }
   }
   /** 后台模型下载取消控制器：dispose 时中止在途下载（防热重载后台残留）。 */
@@ -369,6 +454,8 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   /** 定稿进行中：sessionId -> epoch -> Promise<text>。并发 final（客户端重试撞上首发
    *  定稿的 senseP 窗口）共享同一结果，防「首发已删段未缓存、重试重建空段」丢句。 */
   const finalizing = new Map<string, Map<number, Promise<Transcript>>>()
+  /** 已从 segments 摘除、仍在定稿的在途段（按 session/epoch 取消）。 */
+  const finalizingSegments = new Map<string, Map<number, Segment>>()
   const cacheFinal = (sessionId: string, epoch: number, result: Transcript): void => {
     const fm = finalized.get(sessionId)?.results ?? new Map<number, Transcript>()
     fm.set(epoch, result)
@@ -385,6 +472,386 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   /** 会话 reset 代际（重入/打断递增）：在途 finalize 完成时据此判定是否还能写缓存，
    *  防「重入后 epoch 归零，撞上旧会话陈旧缓存条目返回错误文本」的重入冲突。 */
   const resetGen = new Map<string, number>()
+
+  // ---------------------------------------------------------------------------
+  // B2：自定义 zh 本地流式模型（B1 子进程客户端）。
+  // 每个段固定来源与子进程代际；宿主主线程绝不创建该模型的内置 recognizer。
+  // ---------------------------------------------------------------------------
+  const customSnapshot: CustomStreamingAsrSnapshot = options.customStreamingAsr ?? { kind: 'unconfigured' }
+  interface CustomInstance {
+    generation: number
+    client: AsrChildClient
+    /** 引用计数：在途 feed（瞬态） + 未完成段（段生命周期）。 */
+    refs: number
+    dead: boolean
+    disposing: boolean
+    /** 待按流清理的 streamId（去重登记；队列释放后继续清理，不设固定放弃时限）。 */
+    pendingResets: Set<string>
+    /** 是否正在串行执行 pendingResets 清理。 */
+    resetDraining: boolean
+    /** 清理期间发生过队列变化：结束后补一次，避免漏唤醒。 */
+    resetWake: boolean
+  }
+  const customInstances = new Set<CustomInstance>()
+  /** 当前已通过 init 探针且仍存活的子进程实例。 */
+  let customCurrent: CustomInstance | null = null
+  /** 在途 init（候选）Promise：合并并发加载/重试。 */
+  let customCandidate: Promise<CustomInstance | null> | null = null
+  /** 冷启动期间等待候选结果的段身份：候选失败时把该段登记为终态失败（同 epoch 不重建）。 */
+  const customWaiters = new Map<string, { sessionId: string; epoch: number; gen: number }>()
+  let customState: AsrCustomState = customSnapshot.kind === 'unconfigured' ? 'off' : 'idle'
+  let customReason: string | null = null
+  /** 失败后是否允许下一次新段受控重建（模型/配置错误需手动重试，不自动重试）。 */
+  let customAutoRetry = true
+  let customGeneration = 0
+  let customDisposed = false
+  let customStreamSeq = 0
+  /** 当前实际在用的来源（builtin/custom）；null = 尚未使用。 */
+  let currentSource: 'builtin' | 'custom' | null = null
+
+  const customChildOptions = options.customAsrChildOptions ?? {}
+  const customManagedPaths = (): string[] => [
+    join(cacheDir, MODEL_REPO),
+    join(cacheDir, EN_MODEL_REPO),
+    join(cacheDir, VAD_REPO),
+    join(cacheDir, SENSE_REPO),
+    ...(options.extraManagedPaths ?? []).filter((p): p is string => typeof p === 'string' && p.length > 0),
+  ]
+
+  const errorCodeOf = (e: unknown): string => {
+    if (e instanceof AsrChildError) return e.code
+    if (e && typeof e === 'object') {
+      const code = (e as { code?: unknown }).code
+      if (typeof code === 'string') return code
+    }
+    return 'asr_child_error'
+  }
+
+  /** 子进程致命错误（进程将退出/已退出/协议不可信）；非致命错误只使当前段失败。 */
+  const CUSTOM_FATAL_CHILD_CODES: ReadonlySet<string> = new Set([
+    'asr_child_exited',
+    'asr_child_error',
+    'asr_child_timeout',
+    'asr_child_protocol_error',
+    'asr_child_send_failed',
+    'asr_child_kill_failed',
+    'asr_child_disposed',
+  ])
+
+  /** init 失败 → 稳定原因码 + 是否允许下一新段自动重建（仅子进程瞬时故障允许）。 */
+  const classifyInitFailure = (e: unknown): { reason: string; transient: boolean } => {
+    const code = errorCodeOf(e)
+    switch (code) {
+      case 'local_model_path_invalid':
+        return { reason: 'custom_model_path_invalid', transient: false }
+      case 'local_model_file_missing':
+        return { reason: 'custom_model_missing', transient: false }
+      case 'local_model_file_changed':
+        return { reason: 'custom_model_changed', transient: false }
+      case 'local_model_overlap':
+        return { reason: 'custom_model_overlap', transient: false }
+      case 'local_model_too_large':
+        return { reason: 'custom_model_too_large', transient: false }
+      case 'local_model_invalid_onnx':
+        return { reason: 'custom_model_invalid_onnx', transient: false }
+      case 'local_model_external_data':
+        return { reason: 'custom_model_external_data', transient: false }
+      case 'local_model_metadata_invalid':
+        return { reason: 'custom_model_metadata_invalid', transient: false }
+      case 'local_model_unsupported':
+        return { reason: 'custom_model_unsupported', transient: false }
+      case 'local_model_config_invalid':
+        return { reason: 'custom_config_invalid', transient: false }
+      case 'local_model_init_failed':
+        return { reason: 'custom_model_init_failed', transient: false }
+      case 'asr_child_timeout':
+        return { reason: 'custom_child_timeout', transient: true }
+      case 'asr_child_exited':
+      case 'asr_child_disposed':
+        return { reason: 'custom_child_exited', transient: true }
+      case 'asr_child_protocol_error':
+        return { reason: 'custom_child_protocol_error', transient: true }
+      case 'asr_child_error':
+        return { reason: 'custom_child_start_failed', transient: true }
+      default:
+        return { reason: 'custom_model_init_failed', transient: false }
+    }
+  }
+
+  /** feed/final 失败 → HTTP 终态码（503/504 segment_lost）。 */
+  const classifyFeedFailure = (e: unknown): { failure: AsrFailure; fatal: boolean; reason: string } => {
+    const code = errorCodeOf(e)
+    if (code === 'asr_child_timeout') {
+      return {
+        failure: { errorCode: 'asr_custom_segment_lost', status: 504 },
+        fatal: true,
+        reason: 'custom_child_timeout',
+      }
+    }
+    if (CUSTOM_FATAL_CHILD_CODES.has(code)) {
+      return {
+        failure: { errorCode: 'asr_custom_segment_lost', status: 503 },
+        fatal: true,
+        reason: code === 'asr_child_exited' || code === 'asr_child_disposed' ? 'custom_child_exited' : 'custom_child_lost',
+      }
+    }
+    return {
+      failure: { errorCode: 'asr_custom_segment_lost', status: 503 },
+      fatal: false,
+      reason: 'custom_segment_lost',
+    }
+  }
+
+  const maybeDisposeCustomInstance = (inst: CustomInstance): void => {
+    if (customDisposed) return
+    if (inst === customCurrent) return
+    if (inst.refs > 0 || inst.disposing) return
+    inst.disposing = true
+    inst.pendingResets.clear()
+    customInstances.delete(inst)
+    void inst.client.dispose().catch(() => undefined)
+  }
+
+  const retainCustomInstance = (inst: CustomInstance): void => {
+    inst.refs++
+  }
+
+  const releaseCustomInstance = (inst: CustomInstance): void => {
+    inst.refs = Math.max(0, inst.refs - 1)
+    maybeDisposeCustomInstance(inst)
+  }
+
+  const markCustomInstanceDead = (inst: CustomInstance, reason: string): void => {
+    if (inst.dead) return
+    inst.dead = true
+    inst.pendingResets.clear()
+    if (customCurrent === inst) {
+      customCurrent = null
+      if (!customDisposed) {
+        customState = 'failed'
+        customReason = reason
+        customAutoRetry = true
+      }
+    }
+    maybeDisposeCustomInstance(inst)
+  }
+
+  const customInstanceAlive = (inst: CustomInstance): boolean => {
+    if (inst.dead || inst.disposing) return false
+    if (inst.client.exited) {
+      markCustomInstanceDead(inst, 'custom_child_exited')
+      return false
+    }
+    return true
+  }
+
+  /**
+   * 串行清理某实例登记的待清理流（只清指定 streamId，绝不无 streamId 清全部）。
+   * B1 客户端 pending 上限为 2：队列满时 reset 被本地拒绝（asr_child_busy）→ 保留登记项，
+   * 等 onPendingChange 回调（队列释放）后继续；不轮询、不设固定放弃时限。
+   * 子进程退出/替换/被 dispose 时清空登记（流随进程回收）。
+   */
+  const drainCustomStreamResets = (inst: CustomInstance): void => {
+    if (inst.resetDraining) return
+    if (customDisposed || inst.dead || inst.disposing) {
+      inst.pendingResets.clear()
+      return
+    }
+    if (inst.pendingResets.size === 0) return
+    inst.resetDraining = true
+    inst.resetWake = false
+    void (async () => {
+      try {
+        while (inst.pendingResets.size > 0 && !customDisposed && !inst.dead && !inst.disposing) {
+          const streamId = inst.pendingResets.values().next().value as string | undefined
+          if (streamId === undefined) break
+          try {
+            await inst.client.reset(streamId)
+            inst.pendingResets.delete(streamId)
+          } catch (e) {
+            const code = errorCodeOf(e)
+            if (code === 'asr_child_busy') {
+              // 队列满：保留登记，等 pending 变化回调再次唤醒；不设放弃时限。
+              return
+            }
+            if (CUSTOM_FATAL_CHILD_CODES.has(code) || inst.client.exited) {
+              // 子进程终止/替换：流随进程回收，剩余待清理项自然作废。
+              inst.pendingResets.clear()
+              return
+            }
+            // 其他应用错误（如 invalid_request）：按流无法清理，丢弃该项避免无限重试。
+            inst.pendingResets.delete(streamId)
+          }
+        }
+      } finally {
+        inst.resetDraining = false
+        if (inst.resetWake) {
+          inst.resetWake = false
+          if (inst.pendingResets.size > 0 && !customDisposed && !inst.dead && !inst.disposing) {
+            queueMicrotask(() => drainCustomStreamResets(inst))
+          }
+        }
+      }
+    })()
+  }
+
+  const scheduleCustomStreamReset = (inst: CustomInstance | null, streamId: string | null): void => {
+    if (!inst || !streamId || customDisposed) return
+    if (inst.dead || inst.disposing) return
+    inst.pendingResets.add(streamId)
+    drainCustomStreamResets(inst)
+  }
+
+  /** 启动一个候选子进程：校验 + 加载 + 探针，全部成功才算 ready；失败保留旧实例。 */
+  const startCustomCandidate = (): Promise<CustomInstance | null> => {
+    if (customCandidate) return customCandidate
+    if (customDisposed) return Promise.resolve(null)
+    if (customSnapshot.kind === 'invalid') {
+      customState = 'failed'
+      customReason = 'custom_config_invalid'
+      customAutoRetry = false
+      return Promise.resolve(null)
+    }
+    if (customSnapshot.kind !== 'configured') return Promise.resolve(null)
+    const config = customSnapshot.config
+    customState = 'loading'
+    customReason = null
+    const run = (async (): Promise<CustomInstance | null> => {
+      const gen = ++customGeneration
+      let inst: CustomInstance | null = null
+      const client = createAsrChildClient({
+        ...customChildOptions,
+        onPendingChange: (pending) => {
+          customChildOptions.onPendingChange?.(pending)
+          if (inst) {
+            inst.resetWake = true
+            drainCustomStreamResets(inst)
+          }
+        },
+      })
+      inst = {
+        generation: gen,
+        client,
+        refs: 0,
+        dead: false,
+        disposing: false,
+        pendingResets: new Set<string>(),
+        resetDraining: false,
+        resetWake: false,
+      }
+      const created = inst
+      customInstances.add(created)
+      try {
+        await client.init({
+          dir: config.dir,
+          encoder: config.encoder,
+          decoder: config.decoder,
+          joiner: config.joiner,
+          tokens: config.tokens,
+          cacheDir,
+          managedPaths: customManagedPaths(),
+          // 自定义 zh 的尾垫与当前内置 zh 一致（0.5s）。
+          padSec: STREAMING_MODELS.zh.finalizePadSec,
+        })
+        if (customDisposed) {
+          created.dead = true
+          created.pendingResets.clear()
+          void client.dispose().catch(() => undefined)
+          return null
+        }
+        if (client.exited) throw new AsrChildError('asr_child_exited')
+        const old = customCurrent
+        customCurrent = created
+        customState = 'ready'
+        customReason = null
+        customAutoRetry = true
+        customWaiters.clear()
+        if (old && old !== created) maybeDisposeCustomInstance(old)
+        return created
+      } catch (e) {
+        created.dead = true
+        created.pendingResets.clear()
+        const info = classifyInitFailure(e)
+        // 候选失败：旧可用实例只继续服务其已有旧段，不再接新段（新段按当前目标选源）。
+        const demoted = customCurrent
+        if (demoted) customCurrent = null
+        if (!customDisposed) {
+          customState = 'failed'
+          customReason = info.reason
+          customAutoRetry = info.transient
+        }
+        if (demoted) maybeDisposeCustomInstance(demoted)
+        // 冷启动失败：等待中的段写入 unavailable 终态，同 epoch 不允许再次触发 init。
+        for (const waiter of customWaiters.values()) {
+          if (customDisposed) continue
+          if ((resetGen.get(waiter.sessionId) ?? 0) !== waiter.gen) continue
+          // 段终态优先：已成功/已作废/在途 final 的段不得被候选失败覆盖。
+          if (finalized.get(waiter.sessionId)?.results.get(waiter.epoch) !== undefined) continue
+          if (finalizing.get(waiter.sessionId)?.has(waiter.epoch)) continue
+          // 同 epoch 已有活跃段（可能是切换后的内置 en 段）：旧候选失败不得覆盖其段终态。
+          if (segments.get(waiter.sessionId)?.has(waiter.epoch)) continue
+          if (finalizingSegments.get(waiter.sessionId)?.has(waiter.epoch)) continue
+          cacheFinal(waiter.sessionId, waiter.epoch, {
+            text: '',
+            model: 'zh',
+            failure: { errorCode: 'asr_custom_unavailable', status: 503 },
+          })
+        }
+        customWaiters.clear()
+        customInstances.delete(created)
+        void client.dispose().catch(() => undefined)
+        return null
+      }
+    })()
+    customCandidate = run
+    run.finally(() => {
+      if (customCandidate === run) customCandidate = null
+    }).catch(() => undefined)
+    return run
+  }
+
+  type CustomAcquire =
+    | { kind: 'loading' }
+    | { kind: 'unavailable'; reason: string }
+    | { kind: 'custom'; instance: CustomInstance; release: () => void }
+
+  /** 获取自定义来源（除非 final 请求否则不等待 init：partial 走 202 loading）。 */
+  const acquireCustomSource = async (
+    finalRequest: boolean,
+    waiter?: { sessionId: string; epoch: number; gen: number },
+  ): Promise<CustomAcquire> => {
+    if (customCurrent) {
+      if (customInstanceAlive(customCurrent)) {
+        const inst = customCurrent
+        retainCustomInstance(inst)
+        return { kind: 'custom', instance: inst, release: () => releaseCustomInstance(inst) }
+      }
+      // customInstanceAlive 已把死亡实例摘除并置 failed。
+    }
+    if (customDisposed) return { kind: 'loading' }
+    if (customSnapshot.kind === 'invalid') {
+      customState = 'failed'
+      customReason = 'custom_config_invalid'
+      customAutoRetry = false
+      return { kind: 'unavailable', reason: 'custom_config_invalid' }
+    }
+    if (customSnapshot.kind !== 'configured') return { kind: 'unavailable', reason: 'custom_config_invalid' }
+    if (customState === 'failed' && !customAutoRetry) {
+      return { kind: 'unavailable', reason: customReason ?? 'custom_model_init_failed' }
+    }
+    const candidate = customCandidate ?? startCustomCandidate()
+    if (!finalRequest) {
+      if (waiter) customWaiters.set(`${waiter.sessionId}\u0000${waiter.epoch}`, waiter)
+      return { kind: 'loading' }
+    }
+    const inst = await candidate
+    if (customDisposed) return { kind: 'loading' }
+    if (inst && customInstanceAlive(inst)) {
+      retainCustomInstance(inst)
+      return { kind: 'custom', instance: inst, release: () => releaseCustomInstance(inst) }
+    }
+    return { kind: 'unavailable', reason: customReason ?? 'custom_model_init_failed' }
+  }
 
   let recognizer: SherpaRecognizer | null = null
   /**
@@ -464,11 +931,14 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
    * 清空 finalizing 登记的窗口）；否则继续用旧模型，待旧段/定稿结束后的下一次调用再切
    * （I1：in-flight finalize 的旧 recognizer 引用不可被 free）。
    */
-  const getRecognizer = (): Promise<SherpaRecognizer | null> => {
+  const getRecognizer = (target: StreamingAsrModel): Promise<SherpaRecognizer | null> => {
     const run = recognizerChain.then(async (): Promise<SherpaRecognizer | null> => {
       // M-2：入口判序——dispose 之后不得再起 recognizer 初始化。
       if (recognizerDisposed) return null
-      const wanted = desiredStreamingModel()
+      // B2：目标必须由调用方在来源选择时一次捕获后传入（队列内不得重读语言设置）。
+      const wanted = target
+      // 自定义 zh 配置存在时绝不创建/下载内置中文 recognizer（新段只能走 child 或明确失败）。
+      if (wanted === 'zh' && customSnapshot.kind !== 'unconfigured') return null
       if (recognizer && recognizerModel === wanted) {
         recognizerRefs++
         return recognizer
@@ -533,6 +1003,45 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
 
   const releaseRecognizer = (): void => {
     if (recognizerRefs > 0) recognizerRefs--
+  }
+
+  type RecognitionAcquire =
+    | { kind: 'loading' }
+    | { kind: 'unavailable'; reason: string }
+    | { kind: 'builtin'; rec: SherpaRecognizer; release: () => void }
+    | { kind: 'custom'; instance: CustomInstance; release: () => void }
+
+  /**
+   * B2：新段的来源选择（旧段由 feedRaw 的固定来源快路径继续服务，不经过这里）。
+   * - en 永远内置 Kroko（不因旧自定义段仍有引用而返回自定义）；
+   * - zh 且配置了自定义 → 只能 child 或明确失败，绝不复用旧内置 en / 内置 zh；
+   * - zh 未配置 → 既有内置 zh/en 切换门槛不变。
+   * 语言目标与内置 recognizer 初始化使用同一次捕获的 wanted（队列内不重读设置）。
+   */
+  const acquireRecognitionSource = async (
+    finalRequest: boolean,
+    waiter: { sessionId: string; epoch: number; gen: number },
+  ): Promise<RecognitionAcquire> => {
+    if (recognizerDisposed) return { kind: 'loading' }
+    const wanted = desiredStreamingModel()
+    const customTarget = wanted === 'zh' && customSnapshot.kind !== 'unconfigured'
+    if (!customTarget) {
+      // 目标为内置（en 或未配置自定义时的 zh）；只使用这次捕获的 wanted。
+      const rec = await getRecognizer(wanted)
+      if (!rec) {
+        if (recognizerDisposed) return { kind: 'loading' }
+        // 内置 en 加载失败按既有语义返回 loading/无识别器（不退回自定义）。
+        return { kind: 'loading' }
+      }
+      currentSource = 'builtin'
+      return { kind: 'builtin', rec, release: releaseRecognizer }
+    }
+    // 目标为自定义 zh：新段必须走 child 或明确失败；不得回退旧内置 en/zh。
+    const acquired = await acquireCustomSource(finalRequest, waiter)
+    if (acquired.kind === 'loading') return acquired
+    if (acquired.kind === 'unavailable') return acquired
+    currentSource = 'custom'
+    return acquired
   }
 
   // --- P2-1 Silero VAD：独立懒下载（失败仅降级端点提示，不阻塞 ASR）。 ---
@@ -752,192 +1261,444 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     const myGen = resetGen.get(sessionId) ?? 0
     const segmentSilence = silenceMs()
     const stale = (): boolean => recognizerDisposed || (resetGen.get(sessionId) ?? 0) !== myGen
-    const rec = await getRecognizer()
-    if (!rec) return { text: '', loading: true }
-    try {
-    if (stale()) return { text: '' }
-    // 预热 SenseVoice recognizer：说话早期即并行创建（228MB 加载 2-5s 阻塞事件循环，
-    // 若拖到 final 同步等待会阻塞宿主响应 → 浏览器链路上游超时兜底 502）。
-    // 预热失败静默（final 时如仍未就绪则走 Promise.race 20s 降级 zipformer）。
-    // 修复：仅在 senseVoice 开启时预热/下载——关闭时不得下载 228MB 大模型
-    // （否则与设置语义「关闭可省模型只走流式识别」矛盾，且冲破总体积预算）。
-    if (!final && senseVoice()) {
-      // 预热 worker（模型下载 + worker 内 create）：阻塞在 worker 线程，主线程只等回执。
-      void getSenseWorker().catch(() => {})
+    // 段终态优先于来源选择：已成功/已作废/失败缓存与在途 final 都在获取来源前返回，
+    // 避免子进程退出/候选失败/语言切换时覆盖已成功 final 或重建半段。
+    if (!recognizerDisposed) {
+      const earlyCached = finalized.get(sessionId)?.results.get(epoch)
+      if (earlyCached !== undefined) {
+        if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: '', dropped: true }
+        return earlyCached
+      }
+      const earlyInflight = finalizing.get(sessionId)?.get(epoch)
+      if (earlyInflight) {
+        if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: '', dropped: true }
+        return await earlyInflight
+      }
     }
-    return await withSegLock(`${sessionId}\u0000${epoch}`, async () => {
-      if (stale()) return { text: '' }
-      // 幂等守卫：该 epoch 已定稿（客户端对瞬时失败的 final 重试 / 定稿后迟到 partial）→
-      // 返回缓存文本、不重建流。
-      const cached = finalized.get(sessionId)?.results.get(epoch)
-      if (cached !== undefined) return cached
-      // 并发 final 守卫前置：同 epoch 已在定稿时立刻复用（避免再重建段或重复解码）。
-      const existingInflight = finalizing.get(sessionId)?.get(epoch)
-      if (final && existingInflight) return await existingInflight
-      let sessSegs = segments.get(sessionId)
-      if (!sessSegs) {
-        sessSegs = new Map<number, Segment>()
-        segments.set(sessionId, sessSegs)
+    // 已有段：来源与子进程代际固定，直接沿用该段的来源（不随新候选/语言切换变化）。
+    const sourceForSegment = (seg: Segment): RecognitionAcquire | null => {
+      if (seg.sourceKind === 'custom' && seg.customInstance) {
+        const inst = seg.customInstance
+        retainCustomInstance(inst)
+        return { kind: 'custom', instance: inst, release: () => releaseCustomInstance(inst) }
       }
-      let seg = sessSegs.get(epoch)
-      if (!seg) {
-        if (samples.length === 0 && final) {
-          // 空 final 不应留下空会话 map：否则 `segments.size > 0` 会阻塞模型切换/回收。
-          if (sessSegs.size === 0) segments.delete(sessionId)
-          return { text: '' }
+      if (seg.sourceKind === 'builtin' && seg.rec) {
+        recognizerRefs++
+        const rec = seg.rec
+        return { kind: 'builtin', rec, release: releaseRecognizer }
+      }
+      return null
+    }
+    const peekSeg = segments.get(sessionId)?.get(epoch)
+    let acquired: RecognitionAcquire | null = peekSeg ? sourceForSegment(peekSeg) : null
+    if (!acquired) acquired = await acquireRecognitionSource(final, { sessionId, epoch, gen: myGen })
+    const releaseAcquired = (): void => {
+      if (acquired && (acquired.kind === 'builtin' || acquired.kind === 'custom')) acquired.release()
+    }
+    // 来源等待结束后先核对代际：整场 reset/重入后旧请求只能明确取消，不得返回新代会话的结果。
+    if (recognizerDisposed || (resetGen.get(sessionId) ?? 0) !== myGen) {
+      releaseAcquired()
+      return { text: '', dropped: true }
+    }
+    // 等待期间该 epoch 可能已成功/失败/作废或进入在途 final：优先返回已有终态，避免先 202/串取新结果。
+    {
+      const cachedNow = finalized.get(sessionId)?.results.get(epoch)
+      if (cachedNow !== undefined) {
+        releaseAcquired()
+        return cachedNow
+      }
+      const inflightNow = finalizing.get(sessionId)?.get(epoch)
+      if (inflightNow) {
+        releaseAcquired()
+        return await inflightNow
+      }
+    }
+    // 来源等待期间同 epoch 可能已被其他来源请求建立为活跃段（如切 en 后同 epoch 已有正常段）：
+    // 按当前段归属继续，不得返回 loading/503 或让旧候选失败覆盖该段。
+    if (acquired.kind === 'loading' || acquired.kind === 'unavailable') {
+      const segNow = segments.get(sessionId)?.get(epoch)
+      const segSource = segNow ? sourceForSegment(segNow) : null
+      if (segSource) {
+        releaseAcquired()
+        acquired = segSource
+      }
+    }
+    if (acquired.kind === 'loading') return { text: '', loading: true }
+    if (acquired.kind === 'unavailable') {
+      const failureResult: Transcript = {
+        text: '',
+        model: 'zh',
+        failure: { errorCode: 'asr_custom_unavailable', status: 503 },
+      }
+      // 终态失败按段缓存：同 epoch 重试不再触发 init/重建（下一新段才允许受控重建）。
+      // 若该 epoch 已有成功/作废/在途 final/活跃段，则绝不覆盖。
+      if (!stale() && !recognizerDisposed &&
+          finalized.get(sessionId)?.results.get(epoch) === undefined &&
+          !finalizing.get(sessionId)?.has(epoch) &&
+          !segments.get(sessionId)?.has(epoch) &&
+          !finalizingSegments.get(sessionId)?.has(epoch)) {
+        cacheFinal(sessionId, epoch, failureResult)
+      }
+      return failureResult
+    }
+    let releaseSource: (() => void) | null = acquired.release
+    let builtinRec: SherpaRecognizer | null = acquired.kind === 'builtin' ? acquired.rec : null
+    let customInst: CustomInstance | null = acquired.kind === 'custom' ? acquired.instance : null
+    const dropAcquired = (): void => {
+      releaseSource?.()
+      releaseSource = null
+    }
+    try {
+      if (stale()) return { text: '', dropped: true }
+      // 预热 SenseVoice recognizer：说话早期即并行创建（228MB 加载 2-5s 阻塞事件循环，
+      // 若拖到 final 同步等待会阻塞宿主响应 → 浏览器链路上游超时兜底 502）。
+      // 预热失败静默（final 时如仍未就绪则走 Promise.race 20s 降级 zipformer）。
+      // 修复：仅在 senseVoice 开启时预热/下载——关闭时不得下载 228MB 大模型
+      // （否则与设置语义「关闭可省模型只走流式识别」矛盾，且冲破总体积预算）。
+      if (!final && senseVoice()) {
+        // 预热 worker（模型下载 + worker 内 create）：阻塞在 worker 线程，主线程只等回执。
+        void getSenseWorker().catch(() => {})
+      }
+      return await withSegLock(`${sessionId}\u0000${epoch}`, async () => {
+        if (stale()) return { text: '', dropped: true }
+        // 幂等守卫：该 epoch 已定稿（客户端对瞬时失败的 final 重试 / 定稿后迟到 partial）→
+        // 返回缓存文本、不重建流。
+        const cached = finalized.get(sessionId)?.results.get(epoch)
+        if (cached !== undefined) return cached
+        // 并发 final 守卫前置：同 epoch 已在定稿时立刻复用（避免再重建段或重复解码）。
+        const existingInflight = finalizing.get(sessionId)?.get(epoch)
+        if (final && existingInflight) return await existingInflight
+        let sessSegs = segments.get(sessionId)
+        if (!sessSegs) {
+          sessSegs = new Map<number, Segment>()
+          segments.set(sessionId, sessSegs)
         }
-        const segModel = recognizerModel ?? 'zh'
-        seg = { stream: rec.createStream(), fed: 0, model: segModel, padSec: STREAMING_MODELS[segModel].finalizePadSec, vad: null, silenceMs: segmentSilence, pendingEndpoint: null, lastText: '', allSamples: [], lastActivity: Date.now(), freed: false }
-        sessSegs.set(epoch, seg)
-      }
-      seg.lastActivity = Date.now()
-      // P1-4 增量上行：samples 为从 offset 开始的段内切片；只喂尚未喂过的部分
-      // （兼容旧客户端 offset=0 全量上传；若 final 且无新数据，仅补尾垫）。
-      let endpoint = false
-      let text = ''
-      // 打断根治阶段一：Silero VAD 帧级检测结果（仅非 final 时有意义，VAD 缺失时为 undefined）。
-      let isSpeech: boolean | undefined
-      if (offset + samples.length > seg.fed) {
-        const skip = Math.max(seg.fed - offset, 0)
-        const inc = samples.subarray(skip)
-        if (seg.freed || recognizerDisposed) return { text: '' }
-        seg.stream.acceptWaveform(rec.config.featConfig.sampleRate, inc)
-        seg.fed = offset + samples.length
-        // P4-1：累积本段全量（SenseVoice 定稿重译输入）；有界防御——异常客户端绕过
-        // 前端 30s 段上限时，超 60s 不再累积（防无界内存；zipformer 流不受影响）。
-        if (seg.fed <= rec.config.featConfig.sampleRate * 60) seg.allSamples.push(inc)
-        {
-          let n = 0
-          while (!seg.freed && !recognizerDisposed && rec.isReady(seg.stream)) {
-            rec.decode(seg.stream)
-            // 分块让出：大包（全量重发/长段）不再整段霸占事件循环；恢复后必复检 freed/disposed。
-            if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop()
+        let seg = sessSegs.get(epoch)
+        if (!seg) {
+          if (samples.length === 0 && final) {
+            // 空 final 不应留下空会话 map：否则 `segments.size > 0` 会阻塞模型切换/回收。
+            if (sessSegs.size === 0) segments.delete(sessionId)
+            return { text: '', dropped: true }
+          }
+          if (customInst) {
+            // 自定义段：不创建宿主 WASM 流；固定子进程实例与流 ID（子进程惰性建流）。
+            seg = {
+              sourceKind: 'custom',
+              stream: null,
+              rec: null,
+              customInstance: customInst,
+              streamId: `c${++customStreamSeq}`,
+              fed: 0,
+              model: 'zh',
+              padSec: STREAMING_MODELS.zh.finalizePadSec,
+              vad: null,
+              silenceMs: segmentSilence,
+              pendingEndpoint: null,
+              lastText: '',
+              allSamples: [],
+              lastActivity: Date.now(),
+              freed: false,
+            }
+            retainCustomInstance(customInst) // 段生命周期固定引用，旧段完成前不释放该代实例
+            sessSegs.set(epoch, seg)
+          } else if (builtinRec) {
+            const segModel = recognizerModel ?? 'zh'
+            seg = {
+              sourceKind: 'builtin',
+              stream: builtinRec.createStream(),
+              rec: builtinRec,
+              customInstance: null,
+              streamId: null,
+              fed: 0,
+              model: segModel,
+              padSec: STREAMING_MODELS[segModel].finalizePadSec,
+              vad: null,
+              silenceMs: segmentSilence,
+              pendingEndpoint: null,
+              lastText: '',
+              allSamples: [],
+              lastActivity: Date.now(),
+              freed: false,
+            }
+            sessSegs.set(epoch, seg)
+          } else {
+            return { text: '', loading: true }
+          }
+        } else {
+          // 段固定来源：本次外层拿到的来源若与旧段不一致，切回旧段自身的来源引用
+          // （旧段/在途 final 不被新候选或语言切换影响）。
+          if (seg.sourceKind === 'custom' && seg.customInstance) {
+            if (customInst !== seg.customInstance) {
+              dropAcquired()
+              builtinRec = null
+              const inst = seg.customInstance
+              retainCustomInstance(inst)
+              customInst = inst
+              releaseSource = () => releaseCustomInstance(inst)
+            }
+          } else if (seg.sourceKind === 'builtin' && seg.rec) {
+            if (builtinRec !== seg.rec) {
+              dropAcquired()
+              customInst = null
+              recognizerRefs++
+              builtinRec = seg.rec
+              releaseSource = releaseRecognizer
+            }
           }
         }
-        if (seg.freed || recognizerDisposed) return { text: '' }
-        // 取 ASR 结果（确认窗口的无新实词判据用）。
-        text = rec.getResult(seg.stream).text
-        seg.lastText = text
-        // P2-1/P2-2：同一增量喂 Silero VAD；完整说话段（静音 ≥ 0.5s）完成 → 端点判定。
-        // P2-2/P2-3 语义确认窗口：短句保底 CONFIRM_MIN_MS（200ms）；长句 350ms；列举连词结尾升档 800ms。
-        // 待确认期间「又开口（RMS 续说）」取消端点；达到 confirmMs 才判完成（不再用 CONFIRM_MIN_MS 短路升档窗口）。
-        if (!final) {
-          const vad = await ensureSessionVad(seg)
-          if (seg.freed || recognizerDisposed) return { text: '' }
-          if (vad) {
-            // 1) 确认窗口内的次批增量：先判续说/到点。
-            if (seg.pendingEndpoint) {
-              const now = Date.now()
-              const rms = rmsOf(inc)
-              if (rms > VAD_CONTINUE_RMS) {
-                seg.pendingEndpoint = null // 又开口/续说：取消端点
-              } else if (now - seg.pendingEndpoint.at >= seg.pendingEndpoint.confirmMs) {
-                seg.pendingEndpoint = null
-                endpoint = true
+        seg.lastActivity = Date.now()
+        // P1-4 增量上行：samples 为从 offset 开始的段内切片；只喂尚未喂过的部分
+        // （兼容旧客户端 offset=0 全量上传；若 final 且无新数据，仅补尾垫）。
+        let endpoint = false
+        let text = ''
+        // 打断根治阶段一：Silero VAD 帧级检测结果（仅非 final 时有意义，VAD 缺失时为 undefined）。
+        let isSpeech: boolean | undefined
+        let customFinalSamples: Float32Array | null = null
+        const segRate = seg.sourceKind === 'builtin' && builtinRec ? builtinRec.config.featConfig.sampleRate : 16000
+        if (offset + samples.length > seg.fed) {
+          const skip = Math.max(seg.fed - offset, 0)
+          const inc = samples.subarray(skip)
+          if (seg.freed || recognizerDisposed) return { text: '', dropped: true }
+          if (seg.sourceKind === 'custom' && customInst && seg.streamId) {
+            // 自定义：增量经子进程解码；final 与最后一段增量合并为一次 final feed
+            //（子进程负责补尾垫、inputFinished、排空并释放流）。
+            seg.fed = offset + samples.length
+            // P4-1：累积本段全量（SenseVoice 定稿重译输入）；有界防御同内置（60s 上限）。
+            if (seg.fed <= segRate * 60) seg.allSamples.push(inc)
+            if (final) {
+              customFinalSamples = inc
+            } else {
+              let childText: string
+              try {
+                childText = await customInst.client.feed(seg.streamId, inc, { final: false })
+              } catch (e) {
+                const info = classifyFeedFailure(e)
+                if (info.fatal) markCustomInstanceDead(customInst, info.reason)
+                if (stale() || seg.freed) return { text: '', dropped: true }
+                const failureResult: Transcript = { text: '', model: seg.model, failure: info.failure }
+                // 段失败终态：摘除段并记录失败缓存，同 epoch 不再重建/补喂。
+                sessSegs.delete(epoch)
+                if (sessSegs.size === 0) segments.delete(sessionId)
+                freeSegment(seg)
+                cacheFinal(sessionId, epoch, failureResult)
+                return failureResult
+              }
+              if (stale() || seg.freed || seg.epochCancelled) return { text: '', dropped: true }
+              text = childText
+              seg.lastText = text
+            }
+          } else if (builtinRec && seg.stream) {
+            seg.stream.acceptWaveform(segRate, inc)
+            seg.fed = offset + samples.length
+            // P4-1：累积本段全量（SenseVoice 定稿重译输入）；有界防御——异常客户端绕过
+            // 前端 30s 段上限时，超 60s 不再累积（防无界内存；zipformer 流不受影响）。
+            if (seg.fed <= segRate * 60) seg.allSamples.push(inc)
+            {
+              let n = 0
+              while (!seg.freed && !recognizerDisposed && builtinRec.isReady(seg.stream)) {
+                builtinRec.decode(seg.stream)
+                // 分块让出：大包（全量重发/长段）不再整段霸占事件循环；恢复后必复检 freed/disposed。
+                if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop()
               }
             }
-            // 2) 喂 VAD，检测新完整段。
-            vad.acceptWaveform(inc)
-            // 打断根治：isDetected() 为帧级实时「当前是否正在检测到语音」，
-            // 随 partial 响应下行，客户端据此驱动打断（已取代 RMS 能量快路径）。
-            isSpeech = vad.isDetected()
-            if (!vad.isEmpty()) {
-              // 取最后一段的语音时长（确认窗口伸缩依据）。
-              let spokenMs = 0
-              while (!vad.isEmpty()) {
-                const sp = vad.front()
-                spokenMs = (sp.samples.length / 16000) * 1000
-                vad.pop()
+            if (seg.freed || recognizerDisposed) return { text: '', dropped: true }
+            // 取 ASR 结果（确认窗口的无新实词判据用）。
+            text = builtinRec.getResult(seg.stream).text
+            seg.lastText = text
+          }
+          // P2-1/P2-2：同一增量喂 Silero VAD；完整说话段（静音 ≥ 0.5s）完成 → 端点判定。
+          // P2-2/P2-3 语义确认窗口：短句保底 CONFIRM_MIN_MS（200ms）；长句 350ms；列举连词结尾升档 800ms。
+          // 待确认期间「又开口（RMS 续说）」取消端点；达到 confirmMs 才判完成（不再用 CONFIRM_MIN_MS 短路升档窗口）。
+          if (!final) {
+            const vad = await ensureSessionVad(seg)
+            if (seg.freed || recognizerDisposed) return { text: '', dropped: true }
+            if (vad) {
+              // 1) 确认窗口内的次批增量：先判续说/到点。
+              if (seg.pendingEndpoint) {
+                const now = Date.now()
+                const rms = rmsOf(inc)
+                if (rms > VAD_CONTINUE_RMS) {
+                  seg.pendingEndpoint = null // 又开口/续说：取消端点
+                } else if (now - seg.pendingEndpoint.at >= seg.pendingEndpoint.confirmMs) {
+                  seg.pendingEndpoint = null
+                  endpoint = true
+                }
               }
-              const confirmMs = endpointConfirmMs(seg.lastText, spokenMs, seg.model === 'en')
-              if (confirmMs <= 0) {
-                endpoint = true
-              } else {
-                seg.pendingEndpoint = { at: Date.now(), confirmMs, textAtPending: seg.lastText }
+              // 2) 喂 VAD，检测新完整段。
+              vad.acceptWaveform(inc)
+              // 打断根治：isDetected() 为帧级实时「当前是否正在检测到语音」，
+              // 随 partial 响应下行，客户端据此驱动打断（已取代 RMS 能量快路径）。
+              isSpeech = vad.isDetected()
+              if (!vad.isEmpty()) {
+                // 取最后一段的语音时长（确认窗口伸缩依据）。
+                let spokenMs = 0
+                while (!vad.isEmpty()) {
+                  const sp = vad.front()
+                  spokenMs = (sp.samples.length / 16000) * 1000
+                  vad.pop()
+                }
+                const confirmMs = endpointConfirmMs(seg.lastText, spokenMs, seg.model === 'en')
+                if (confirmMs <= 0) {
+                  endpoint = true
+                } else {
+                  seg.pendingEndpoint = { at: Date.now(), confirmMs, textAtPending: seg.lastText }
+                }
               }
             }
           }
         }
-      }
-      if (!final) return { text, model: seg.model, endpoint, isSpeech }
-      if (seg.freed || recognizerDisposed) return { text: '' }
-      // 并发 final 守卫：同 epoch 已在定稿 → 等待并复用其结果。
-      const inflightMap = finalizing.get(sessionId)
-      const inflightP = inflightMap?.get(epoch)
-      if (inflightP) return await inflightP
-      // 同步摘除本段（先于 free）：否则 senseP 窗口内 reset()/dispose() 会遍历 segments
-      // 对已 free 的 stream/vad 二次释放（WASM double-free Blocker）。
-      sessSegs.delete(epoch)
-      if (sessSegs.size === 0) segments.delete(sessionId)
-      // B4：20s 超时驱逐卡死的 SenseVoice worker，防止后续全部定稿永久头阻塞超时。
-      const evictWedgedSenseWorker = (): void => {
-        const wedged = senseWorker
-        if (wedged) {
-          senseWorker = null
-          senseWorkerSyncing = null
-          void wedged.terminate().catch(() => undefined)
+        if (!final) return { text, model: seg.model, endpoint, isSpeech }
+        if (seg.freed || recognizerDisposed) return { text: '', dropped: true }
+        // 并发 final 守卫：同 epoch 已在定稿 → 等待并复用其结果。
+        const inflightMap = finalizing.get(sessionId)
+        const inflightP = inflightMap?.get(epoch)
+        if (inflightP) return await inflightP
+        // 同步摘除本段（先于 free）：否则 senseP 窗口内 reset()/dispose() 会遍历 segments
+        // 对已 free 的 stream/vad 二次释放（WASM double-free Blocker）。
+        sessSegs.delete(epoch)
+        if (sessSegs.size === 0) segments.delete(sessionId)
+        let inflightSegs = finalizingSegments.get(sessionId)
+        if (!inflightSegs) {
+          inflightSegs = new Map()
+          finalizingSegments.set(sessionId, inflightSegs)
         }
-      }
-      // 定稿工作封装为 promise 并登记，供并发 final 复用。
-      const finalizeP = (async (): Promise<string> => {
-        const all = seg.allSamples
-        let senseTimer: ReturnType<typeof setTimeout> | null = null
-        const senseP = all.length > 0
-          ? Promise.race([
-              senseTranscribe(all),
-              new Promise<null>((resolve) => {
-                senseTimer = setTimeout(() => { evictWedgedSenseWorker(); resolve(null) }, 20000)
-              }),
-            ]).finally(() => {
-              if (senseTimer) clearTimeout(senseTimer)
-            })
-          : Promise.resolve(null)
-        let settled = seg.lastText
-        try {
-          if (!seg.freed && !recognizerDisposed) {
-            // 定稿：尾垫静音让尾部字 flush 出来（中文 0.5s；Kroko 1.5s，按本段模型固化）。
-            const pad = new Float32Array(Math.round(rec.config.featConfig.sampleRate * seg.padSec))
-            seg.stream.acceptWaveform(rec.config.featConfig.sampleRate, pad)
-            let n = 0
-            while (!seg.freed && !recognizerDisposed && rec.isReady(seg.stream)) {
-              rec.decode(seg.stream)
-              if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop()
-            }
-            if (!seg.freed && !recognizerDisposed) {
-              settled = rec.getResult(seg.stream).text
-            }
+        inflightSegs.set(epoch, seg)
+        // B4：20s 超时驱逐卡死的 SenseVoice worker，防止后续全部定稿永久头阻塞超时。
+        const evictWedgedSenseWorker = (): void => {
+          const wedged = senseWorker
+          if (wedged) {
+            senseWorker = null
+            senseWorkerSyncing = null
+            void wedged.terminate().catch(() => undefined)
           }
-        } finally {
-          freeSegment(seg)
         }
-        const sense = await senseP
-        // 空串掩蔽修复：SenseVoice 返回空/空白视同未产出，回退 zipformer 定稿。
-        return (sense && sense.trim() ? sense : settled) || ''
-      })().then((text): Transcript => {
-        const finalText = { text, model: seg.model }
-        if ((resetGen.get(sessionId) ?? 0) !== myGen) return finalText
-        cacheFinal(sessionId, epoch, finalText)
-        const ff = finalizing.get(sessionId)
-        ff?.delete(epoch)
-        if (ff && ff.size === 0) finalizing.delete(sessionId)
-        return finalText
-      }).catch((e) => {
-        // I7 修复：与 .then 同口径校验代际——旧定稿在 reset+新会话 epoch=0 后抛错不得删新登记。
-        if ((resetGen.get(sessionId) ?? 0) !== myGen) return { text: '' }
-        const ff = finalizing.get(sessionId)
-        ff?.delete(epoch)
-        if (ff && ff.size === 0) finalizing.delete(sessionId)
-        console.warn('[dsh-voice-mode] finalize failed: ' + redactSecrets(e))
-        return { text: '' }
+        // 定稿工作封装为 promise 并登记，供并发 final 复用。
+        let finalizeP: Promise<Transcript>
+        const cleanupFinalizing = (): void => {
+          const ff = finalizing.get(sessionId)
+          if (ff?.get(epoch) === finalizeP) {
+            ff.delete(epoch)
+            if (ff.size === 0) finalizing.delete(sessionId)
+          }
+          const fs = finalizingSegments.get(sessionId)
+          if (fs?.get(epoch) === seg) {
+            fs.delete(epoch)
+            if (fs.size === 0) finalizingSegments.delete(sessionId)
+          }
+        }
+        finalizeP = (async (): Promise<{ text: string; failure?: AsrFailure }> => {
+          const all = seg.allSamples
+          let senseTimer: ReturnType<typeof setTimeout> | null = null
+          const senseP = all.length > 0
+            ? Promise.race([
+                senseTranscribe(all),
+                new Promise<null>((resolve) => {
+                  senseTimer = setTimeout(() => { evictWedgedSenseWorker(); resolve(null) }, 20000)
+                }),
+              ]).finally(() => {
+                if (senseTimer) clearTimeout(senseTimer)
+              })
+            : Promise.resolve(null)
+          let settled = seg.lastText
+          let failure: AsrFailure | null = null
+          try {
+            if (seg.sourceKind === 'custom' && customInst) {
+              try {
+                if (!seg.freed && !recognizerDisposed && seg.streamId) {
+                  // 自定义定稿：子进程补 0.5s 尾垫、inputFinished、排空并释放流；空增量仍补尾。
+                  const input = customFinalSamples ?? new Float32Array(0)
+                  settled = await customInst.client.feed(seg.streamId, input, { final: true })
+                  seg.lastText = settled
+                  // 成功：子进程已释放该流，无需再按流 reset。
+                  seg.streamId = null
+                }
+              } catch (e) {
+                if (!stale() && !seg.freed && !seg.epochCancelled) {
+                  const info = classifyFeedFailure(e)
+                  if (info.fatal) {
+                    // 致命：子进程将退出/已回收，流随进程释放。
+                    markCustomInstanceDead(customInst, info.reason)
+                    seg.streamId = null
+                  }
+                  // 非致命（含 final 被 B1 队列入队前拒绝）：保留 streamId，由 freeSegment 按流 reset，
+                  // 清理子进程/父端遗留的半流状态。
+                  failure = info.failure
+                }
+              } finally {
+                freeSegment(seg)
+              }
+            } else if (builtinRec) {
+              try {
+                if (!seg.freed && !recognizerDisposed && seg.stream) {
+                  // 定稿：尾垫静音让尾部字 flush 出来（中文 0.5s；Kroko 1.5s，按本段模型固化）。
+                  const pad = new Float32Array(Math.round(builtinRec.config.featConfig.sampleRate * seg.padSec))
+                  seg.stream.acceptWaveform(builtinRec.config.featConfig.sampleRate, pad)
+                  let n = 0
+                  while (!seg.freed && !recognizerDisposed && builtinRec.isReady(seg.stream)) {
+                    builtinRec.decode(seg.stream)
+                    if (++n % DECODE_YIELD_EVERY === 0) await yieldToLoop()
+                  }
+                  if (!seg.freed && !recognizerDisposed) {
+                    settled = builtinRec.getResult(seg.stream).text
+                  }
+                }
+              } finally {
+                freeSegment(seg)
+              }
+            } else {
+              freeSegment(seg)
+            }
+          } catch {
+            freeSegment(seg)
+          }
+          if (failure) {
+            // 流式定稿失败即段失败终态：不等待/不采用 SenseVoice 结果，避免掩盖外部失败。
+            if (senseTimer) clearTimeout(senseTimer)
+            void senseP.catch(() => undefined)
+            return { text: '', failure }
+          }
+          const sense = await senseP
+          // 空串掩蔽修复：SenseVoice 返回空/空白视同未产出，回退已成功的流式定稿。
+          return { text: (sense && sense.trim() ? sense : settled) || '' }
+        })().then((outcome): Transcript => {
+          const finalText: Transcript = outcome.failure
+            ? { text: '', model: seg.model, failure: outcome.failure }
+            : { text: outcome.text, model: seg.model }
+          const dropped = (): Transcript => {
+            cleanupFinalizing()
+            return { text: '', model: seg.model, dropped: true }
+          }
+          if (recognizerDisposed || seg.epochCancelled) return dropped()
+          if ((resetGen.get(sessionId) ?? 0) !== myGen) {
+            // 已算出的有效文本仍交给客户端原会话迟到找回；失败/空结果按丢弃处理。
+            if (outcome.failure || !outcome.text.trim()) return dropped()
+            cleanupFinalizing()
+            return finalText
+          }
+          const cachedNow = finalized.get(sessionId)?.results.get(epoch)
+          if (cachedNow?.dropped) return dropped()
+          cacheFinal(sessionId, epoch, finalText)
+          cleanupFinalizing()
+          return finalText
+        }).catch((e) => {
+          // I7 修复：与 .then 同口径校验代际——旧定稿在 reset+新会话 epoch=0 后抛错不得删新登记。
+          if (recognizerDisposed || seg.epochCancelled || (resetGen.get(sessionId) ?? 0) !== myGen ||
+              finalized.get(sessionId)?.results.get(epoch)?.dropped) {
+            cleanupFinalizing()
+            return { text: '', dropped: true }
+          }
+          cleanupFinalizing()
+          console.warn('[dsh-voice-mode] finalize failed: ' + redactSecrets(e))
+          return { text: '', dropped: true }
+        })
+        if (!inflightMap) {
+          finalizing.set(sessionId, new Map<number, Promise<Transcript>>())
+        }
+        finalizing.get(sessionId)!.set(epoch, finalizeP)
+        return await finalizeP
       })
-      if (!inflightMap) {
-        finalizing.set(sessionId, new Map<number, Promise<Transcript>>())
-      }
-      finalizing.get(sessionId)!.set(epoch, finalizeP)
-      return await finalizeP
-    })
     } finally {
-      releaseRecognizer()
+      releaseSource?.()
     }
   }
 
@@ -980,8 +1741,44 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
   // 仅 final=true 累加命中计数，防 partial 高频刷屏把 onHit 膨胀 10–15 倍。
   const feed: AsrRuntime['feed'] = async (...args) => {
     const out = await feedRaw(...args)
+    if (out.dropped || out.failure) return out
     const isFinal = Boolean(args[2])
     return options.replaceText && out.text ? { ...out, text: options.replaceText(out.text, isFinal) } : out
+  }
+
+  /** 当前语言目标是否为自定义 zh（en/未配置 → false）。 */
+  const customTargetActive = (): boolean =>
+    desiredStreamingModel() === 'zh' && customSnapshot.kind !== 'unconfigured'
+
+  /** 自定义预热：只读校验/启动 child，绝不触发内置 zh/en/VAD/SenseVoice 下载循环。 */
+  const warmupCustomTarget = (): void => {
+    if (customDisposed) return
+    if (customSnapshot.kind === 'invalid') {
+      customState = 'failed'
+      customReason = 'custom_config_invalid'
+      customAutoRetry = false
+      return
+    }
+    if (customSnapshot.kind !== 'configured') return
+    if (customCurrent && customInstanceAlive(customCurrent)) return
+    if (customCandidate) return
+    if (customState === 'failed' && !customAutoRetry) return
+    void startCustomCandidate()
+  }
+
+  /** 实际来源标签（固定标签，不含路径/异常）：目标 custom 失败冷启动时可为 none。 */
+  const effectiveSourceLabel = (): AsrSourceLabel => {
+    const targetCustom = customTargetActive()
+    if (targetCustom) {
+      // 新 zh 段只能用当前已通过探针的自定义实例；失败/加载中没有可用来源（不回退旧内置）。
+      return customCurrent && customInstanceAlive(customCurrent) ? 'custom' : 'none'
+    }
+    // 目标为内置（en 或未配置 zh）：旧自定义段仍存活时如实显示其来源，待其结束即内置。
+    if (currentSource === 'custom' && !recognizer &&
+        [...customInstances].some((inst) => customInstanceAlive(inst) && inst.refs > 0)) {
+      return 'custom'
+    }
+    return 'builtin'
   }
 
   return {
@@ -1005,10 +1802,21 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       if (epoch !== undefined) {
         // 只清未定稿的段，迟到的 partial 也不能重建它。
         const seg = sessSegs?.get(epoch)
-        if (seg) freeSegment(seg)
+        if (seg) {
+          seg.epochCancelled = true
+          freeSegment(seg)
+        }
+        const inflight = finalizingSegments.get(sessionId)?.get(epoch)
+        if (inflight) {
+          inflight.epochCancelled = true
+          // 自定义在途定稿：清理指定流（子进程串行处理，final 回执后再释放）。
+          if (inflight.sourceKind === 'custom') {
+            scheduleCustomStreamReset(inflight.customInstance, inflight.streamId)
+          }
+        }
         sessSegs?.delete(epoch)
         if (sessSegs?.size === 0) segments.delete(sessionId)
-        cacheFinal(sessionId, epoch, { text: '' })
+        cacheFinal(sessionId, epoch, { text: '', dropped: true })
         return
       }
       // 清该会话全部世代的段（嵌套 Map 按 sessionId 整组回收）。
@@ -1018,9 +1826,13 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         }
         segments.delete(sessionId)
       }
+      // 自定义子进程：整场 reset 只清理本会话各段拥有的流（上面的 freeSegment 已按 streamId
+      // 清理）；空会话不向 child 发任何清场，绝不调用无 streamId 的 reset（会清掉别的会话音频，
+      // 且短超时排队在 init/final 后会误杀子进程）。
       finalized.delete(sessionId) // 会话重置：清定稿缓存（重入后 epoch 从 0 重新起算）
       resetGen.set(sessionId, (resetGen.get(sessionId) ?? 0) + 1) // 递增代际：作废在途定稿的缓存写回
       finalizing.delete(sessionId) // 清在途定稿登记（其 .then 靠代际守卫放弃缓存写回）
+      finalizingSegments.delete(sessionId)
       // 打断根治：释放该会话检测通道 VAD（下次需要时惰性重建）。
       const dv = detectVads.get(sessionId)
       if (dv) {
@@ -1043,6 +1855,23 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       // （否则它会新建一个 dispose 不知道的 ~150MB WASM recognizer 并赋值回闭包，
       //  该块再无人 free，热重载每代泄漏一块）。
       recognizerDisposed = true
+      // B2：先置位再回收自定义子进程（在途 init/feed 完成后不得再赋值回闭包）。
+      customDisposed = true
+      const customToDispose = [...customInstances]
+      customInstances.clear()
+      customCurrent = null
+      customCandidate = null
+      customWaiters.clear()
+      for (const inst of customToDispose) {
+        inst.dead = true
+        inst.disposing = true
+        inst.pendingResets.clear()
+        void inst.client.dispose().catch(() => undefined)
+      }
+      if (customSnapshot.kind !== 'unconfigured') {
+        customState = 'failed'
+        customReason = 'custom_child_exited'
+      }
       // 释放 SenseVoice worker（terminate 常驻线程，防热重载后线程泄漏）。
       let w = senseWorker
       senseWorker = null
@@ -1056,6 +1885,7 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       segments.clear()
       finalized.clear()
       finalizing.clear()
+      finalizingSegments.clear()
       resetGen.clear()
       // 释放 zipformer recognizer（WASM ~150MB+）：热重载/卸载否则每代泄漏一块大内存。
       try {
@@ -1076,9 +1906,15 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       detectVadLastUse.clear()
     },
     warmup: () => {
+      // B2：自定义 zh 目标只读/启动 child（不触发内置 zh/en/VAD/SenseVoice 下载循环）。
+      const wanted = desiredStreamingModel()
+      if (wanted === 'zh' && customSnapshot.kind !== 'unconfigured') {
+        warmupCustomTarget()
+        return
+      }
       // 非阻塞预热：host 启动即后台加载，把 ~5s 模型加载前移。
       // 逐项 fire-and-forget，任一项失败不影响其它；下载失败会走既有 60s 退避。
-      void getRecognizer()
+      void getRecognizer(wanted)
         .then((rec) => {
           if (rec) releaseRecognizer()
         })
@@ -1117,6 +1953,16 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
       // 同步快照（大小 stat 用已缓存信息：asr 文件逐个 stat 是异步——模型状态为诊断用途，损失精度可接受：
       // 改为同步收集已存在文件大小并异步顺带）。为接口简单，直接返回收集结果：
       const lang = desiredStreamingModel()
+      // 子进程空闲期死亡：状态如实显示失败（不自动切内置 zh；下一新段才受控重建）。
+      if (customCurrent && !customInstanceAlive(customCurrent)) {
+        // customInstanceAlive 已摘除并置 failed。
+      }
+      const targetCustom = lang === 'zh' && customSnapshot.kind !== 'unconfigured'
+      const active = effectiveSourceLabel()
+      // 配置快照非法（显式空值/缺项/非对象）是确定失败：未触发加载也如实报告 failed。
+      const customStateView: AsrCustomState =
+        customSnapshot.kind === 'unconfigured' ? 'off' : customSnapshot.kind === 'invalid' ? 'failed' : customState
+      const customReasonView = customSnapshot.kind === 'invalid' ? 'custom_config_invalid' : customReason
       const spec = STREAMING_MODELS[lang]
       const specDir = modelDir(spec)
       const asrFiles: ModelFileStatus[] = spec.files.map((n) => ({
@@ -1167,6 +2013,14 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
           ready: asrFiles.every((f) => f.exists && f.size > 0),
           files: asrFiles,
           failLatchMs: Math.max(0, (failUntil.get(lang) ?? 0) - Date.now()),
+          // B2：source 为当前语言目标来源；custom.active 为实际可用来源（固定标签，无路径）。
+          source: targetCustom ? 'custom' : 'builtin',
+          custom: {
+            target: targetCustom ? 'custom' : 'builtin',
+            active,
+            state: customStateView,
+            reason: customReasonView,
+          },
         },
         vad: {
           repo: VAD_REPO,
@@ -1194,6 +2048,20 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         senseFailAt = 0
         senseWorkerFailAt = 0
         return !!(await ensureSenseModel())
+      }
+      // B2：自定义 zh 目标——只重新只读校验并启动 child（不下载/不写盘），合并并发重试。
+      if (customTargetActive()) {
+        if (customDisposed) return false
+        if (customSnapshot.kind === 'invalid') {
+          customState = 'failed'
+          customReason = 'custom_config_invalid'
+          customAutoRetry = false
+          return false
+        }
+        if (customCandidate) return 'pending'
+        // 重试总是启动候选（即使旧实例可用）：探针通过才接新段，失败保留旧实例。
+        const inst = await startCustomCandidate()
+        return !!(inst && customInstanceAlive(inst))
       }
       // asr：已就绪则无需动作；未就绪则触发下载（模型下载失败时点重试补下）。
       const model = desiredStreamingModel()
@@ -1275,7 +2143,7 @@ export function handleAsrRequest(
       return
     }
     if (generation !== asr.generation?.(sessionId)) {
-      respondJson(res, 200, { text: '' })
+      respondJson(res, 200, { text: '', dropped: true })
       return
     }
     // 旧式 reset=1 即使带 epoch 也仍是整场重置，只有显式指定 scope 才按段清理。
@@ -1318,6 +2186,16 @@ export function handleAsrRequest(
     void asr
       .feed(sessionId, samples, final, offset, epoch, url.searchParams.get('manual') === '1')
       .then((out) => {
+        if (out.failure) {
+          // B2：自定义 zh 段终态失败（稳定码 + 固定错误消息，不透传路径/子进程原始异常）。
+          respondJson(res, out.failure.status, {
+            code: out.failure.errorCode === 'asr_custom_unavailable' ? 'asr_custom_unavailable' : 'asr_custom_segment_lost',
+            error: out.failure.errorCode === 'asr_custom_unavailable'
+              ? 'custom streaming ASR unavailable'
+              : 'custom streaming ASR segment lost',
+          })
+          return
+        }
         if (out.loading) {
           respondJson(res, 202, { loading: true })
           return
@@ -1326,6 +2204,7 @@ export function handleAsrRequest(
         // 打断根治阶段一：透传 VAD 帧级 isSpeech（undefined 不序列化，兼容旧客户端与无 VAD 信息路径）。
         const body: Record<string, unknown> = { text: out.text }
         if (out.model) body.model = out.model
+        if (out.dropped) body.dropped = true
         if (out.endpoint) body.endpoint = true
         if (out.isSpeech !== undefined) body.isSpeech = out.isSpeech
         respondJson(res, 200, body)

@@ -549,7 +549,7 @@ await t('wiring：submitDraftNow 纠错预步（默认关才走+命令不纠错+
 await t('wiring 顺序（审查 I4）：纠错分支 correctDraft.then 后必须 return（删 return=双发）', () => {
   const idx = clientSrc.indexOf('correctDraft(draftSnapshot).then')
   assert.ok(idx >= 0, '缺纠错调用')
-  const win = clientSrc.slice(idx, idx + 1400)
+  const win = clientSrc.slice(idx, idx + 5000)
   const runIdx = win.indexOf('runSubmit(finalText)')
   assert.ok(runIdx >= 0, 'then 内未调 runSubmit')
   const returnIdx = win.indexOf('return', runIdx)
@@ -560,7 +560,7 @@ await t('wiring 顺序（审查 I4）：纠错分支 correctDraft.then 后必须
 
 await t('wiring（审查 I1）：纠错 then 内必须有效性复核（RTT 内退出/改写 → 放弃发送）', () => {
   const idx = clientSrc.indexOf('correctDraft(draftSnapshot).then')
-  const win = clientSrc.slice(idx, idx + 1400)
+  const win = clientSrc.slice(idx, idx + 3500)
   assert.ok(win.includes('submitInFlightRef.current'), '缺在途标记复核——退出/打字/抢占后幽灵提交')
   // 草稿未变复核：早年为 !== 写法，Issue #15 UX-I2 起收敛为 valid 表达式里的
   // === 判断（语义等价：任一条件不成立即放弃发送）。两种写法都接受。

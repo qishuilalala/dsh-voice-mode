@@ -13,6 +13,14 @@ export interface AsrReplacement {
   to: string
 }
 
+export interface CustomStreamingAsrConfig {
+  dir: string
+  encoder: string
+  decoder: string
+  joiner: string
+  tokens: string
+}
+
 export interface OpenAiTtsConfig {
   baseUrl: string
   apiKey: string
@@ -131,6 +139,7 @@ export interface Config {
   llmCorrectReasoningEffort: string
   noiseSuppression: boolean
   yieldMs: number
+  customStreamingAsr?: CustomStreamingAsrConfig
 }
 
 export declare const Config: z<Config>

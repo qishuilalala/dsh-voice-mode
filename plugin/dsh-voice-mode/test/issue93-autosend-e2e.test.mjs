@@ -9,7 +9,7 @@
  * 不变量：真 client.tsx/MicButton + 假引擎事件 + 假时钟；只读 src/。
  */
 import assert from 'node:assert/strict'
-import { voiceClient } from './helpers/voice-client.mjs'
+import { liveInputCtx, voiceClient } from './helpers/voice-client.mjs'
 import { micRenderer, reactStub, asrStub } from './helpers/mic-renderer.mjs'
 
 let passed = 0
@@ -21,10 +21,12 @@ const t = async (name, fn) => {
 
 async function withMic({ fetchOverride, bootConfig } = {}) {
   const r = micRenderer()
-  const c = await voiceClient({ react: reactStub, 'asr.ts': asrStub })
+  let draft = ''
+  const live = { get draft() { return draft }, attachmentIds: [], occurrences: [], draftRev: 1, phase: 'plain' }
+  const { ctx } = liveInputCtx(() => live)
+  const c = await voiceClient({ react: reactStub, 'asr.ts': asrStub }, { ctx })
   const baseFetch = globalThis.fetch
   if (fetchOverride) globalThis.fetch = fetchOverride
-  let draft = ''
   const submitted = []
   const props = {
     bus: c.bus,
@@ -448,6 +450,110 @@ await t('抢话末字迟到，短噪声在发送前后开段又弃段，整句�
     assert.deepEqual(x.submitted, ['等一下'], '弃段不得让已发出的整句再次入队')
   } finally {
     x.close()
+  }
+})
+
+await t('B2：上一句待发 → 新句开口 → 自定义终态失败：onError 不得恢复上一句自动发送', async () => {
+  const x = await withMic({ fetchOverride: basicFetch })
+  try {
+    await x.enter('上一句')
+    assert.equal(x.draft, '上一句')
+    await x.r.advance(500)
+    assert.equal(x.submitted.length, 0, '上一句仍在自动发送等待窗口')
+    // 新句开口：暂停上一句的自动发送计时（保留 pending 供空段恢复）
+    x.mic.speechStartFn(true)
+    await x.r.flush()
+    // 自定义 ASR 终态失败（新句失败）
+    assert.equal(typeof x.mic.errorFn, 'function', 'onError 应已注册')
+    x.mic.errorFn('asrCustomUnavailable')
+    await x.r.flush()
+    // 失败段收尾进入 listening：旧实现会在此恢复上一句 pending 并自动发送
+    x.mic.state = 'listening'
+    x.mic.stateFn('listening')
+    await x.r.flush()
+    await x.r.advance(3000)
+    assert.deepEqual(x.submitted, [], '自定义终态失败后不得恢复上一句暂停的自动发送')
+    assert.equal(x.draft, '上一句', '上一句文本应留在草稿中待用户确认')
+  } finally {
+    x.close()
+  }
+})
+
+await t('B2：终态失败作废在途 /correct（llmCorrect 开启）：旧纠错回包不得重建候选/提交，草稿保留', async () => {
+  for (const code of ['asrCustomUnavailable', 'asrCustomSegmentLost']) {
+    let correctCalls = 0
+    const gate = Promise.withResolvers()
+    const x = await withMic({
+      fetchOverride: async (url) => {
+        const s = String(url)
+        if (s.endsWith('/voice-mode/config')) return { ok: true, json: async () => ({ autoSend: true, mode: 'toggle', llmCorrect: true }) }
+        if (s.endsWith('/voice-mode/toggle')) return { ok: true, json: async () => ({ active: 'A' }) }
+        if (s.endsWith('/voice-mode/correct')) {
+          correctCalls++
+          return { ok: true, json: async () => ({ text: await gate.promise }) }
+        }
+        return new Response(JSON.stringify({}), { status: 200 })
+      },
+    })
+    try {
+      await x.enter('第一句')
+      assert.equal(x.draft, '第一句')
+      await x.r.advance(1200)
+      for (let i = 0; i < 6; i++) await Promise.resolve()
+      await x.r.flush()
+      assert.equal(correctCalls, 1, `${code}: 到点应发起首次 /correct`)
+      // 新句开口（旧 /correct 仍悬挂），随后新句收到自定义终态失败
+      x.mic.speechStartFn(true)
+      await x.r.flush()
+      x.mic.errorFn(code)
+      await x.r.flush()
+      x.mic.state = 'listening'
+      x.mic.stateFn('listening')
+      await x.r.flush()
+      // 放行旧 /correct 回包：不得重建候选、不得触发第二次 /correct、不得提交
+      gate.resolve('第一句')
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+      await x.r.flush()
+      await x.r.advance(3000)
+      assert.equal(correctCalls, 1, `${code}: 旧纠错回包后不得再触发 /correct`)
+      assert.deepEqual(x.submitted, [], `${code}: 不得提交上一句`)
+      assert.equal(x.draft, '第一句', `${code}: 原草稿应保留`)
+    } finally {
+      x.close()
+    }
+  }
+})
+
+await t('B2：终态失败（两个错误码）后旧段 meta.noAutoSend 落稿但零提交/不留计时；后续新段仍正常自动发送', async () => {
+  for (const code of ['asrCustomUnavailable', 'asrCustomSegmentLost']) {
+    const x = await withMic({ fetchOverride: basicFetch })
+    try {
+      // 新段 B 先收到自定义终态失败（触发 onError 清理当前候选）
+      assert.equal(typeof x.mic.errorFn, 'function', 'onError 应已注册')
+      x.mic.errorFn(code)
+      await x.r.flush()
+      // 随后仍在途的旧段 A 成功返回：文本落稿，但不得自动发送
+      x.mic.state = 'speech'
+      x.mic.segmentFn('第一句', { noAutoSend: true })
+      await x.r.flush()
+      await x.r.render()
+      await x.r.flush()
+      assert.equal(x.draft, '第一句', `${code}: 旧段成功文本应落稿`)
+      await x.r.advance(3000)
+      assert.deepEqual(x.submitted, [], `${code}: noAutoSend 旧段不得自动提交`)
+      assert.equal(x.draft, '第一句', `${code}: 草稿应保留`)
+      // 后续新段不受影响，仍可自动发送
+      x.mic.state = 'speech'
+      x.mic.segmentFn('第二句', {})
+      await x.r.flush()
+      await x.r.render()
+      await x.r.flush()
+      await x.r.advance(1200)
+      assert.equal(x.submitted.length, 1, `${code}: 后续新段应正常自动发送（actual=${JSON.stringify(x.submitted)}）`)
+      assert.ok(x.submitted[0].includes('第二句'), `${code}: 提交应包含新段文本（actual=${JSON.stringify(x.submitted)}）`)
+    } finally {
+      x.close()
+    }
   }
 })
 

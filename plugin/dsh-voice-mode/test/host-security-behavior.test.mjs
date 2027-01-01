@@ -50,17 +50,21 @@ const stub = (name, body) => {
 }
 // asr-host 富桩：modelStatus ready=false → warmupAsrIfCached 门控跳过（不加载/下载模型）。
 const asrHostStub = stub('asr-host.mjs', `
-export function createAsrRuntime() {
+export function createAsrRuntime(options) {
+  globalThis.__asrRuntimeOptions = options
   return {
     warmup: () => {},
     warmupSense: async () => {},
     markStale: () => {},
-    modelStatus: () => ({ asr: { ready: false }, vad: { ready: false }, sense: { enabled: false, ready: false } }),
+    modelStatus: () => globalThis.__asrStatus ?? ({ asr: { ready: false }, vad: { ready: false }, sense: { enabled: false, ready: false } }),
     dispose: () => {},
     feed: async () => ({ text: '' }),
     detect: async () => ({ isSpeech: false }),
     reset: () => {},
-    retryModel: async () => false,
+    retryModel: async (kind) => {
+      globalThis.__retryCalls = (globalThis.__retryCalls || 0) + 1
+      return globalThis.__retryPending && kind === 'asr' ? 'pending' : false
+    },
   }
 }
 export async function handleAsrRequest() { return {} }
@@ -99,8 +103,8 @@ export class MsEdgeTTS {
 const ttsLocalStub = stub('tts-local.mjs', absorbBody + `
 export function createSherpaVitsEngine() { return absorb() }
 export function createSherpaKokoroEngine() { return absorb() }
-export const TTS_MODEL_REPO = ''
-export function kokoroModelDir() { return '' }
+export const TTS_MODEL_REPO = 'csukuangfj/sherpa-onnx-vits-zh-ll'
+export function kokoroModelDir(m) { return m === 'fp32' ? 'csukuangfj/kokoro-multi-lang-v1_1' : 'csukuangfj/kokoro-int8-multi-lang-v1_1' }
 `)
 // 分句器最小可用实现（⑧ 段需 host 真切句入队）：按句末标点切；flush 吐出残留半句
 // （与真 segmenter 同口径——⑧ 的「停止朗读」用例要覆盖 tap finally 里那条 flush 入队路径）。
@@ -168,7 +172,7 @@ await build({
   ],
   logLevel: 'silent',
 })
-const { apply } = await import(pathToFileURL(indexBundle).href)
+const { apply, Config } = await import(pathToFileURL(indexBundle).href)
 
 // ---------------------------------------------------------------- 假 Context（integration-fork 同款）
 const routes = new Map()
@@ -1404,5 +1408,108 @@ await t('路径 A（设置归 dsh 托管）下 POST 被拒 409——写入必须
   assert.equal(bodyCode(res), 'settings_managed')
 })
 
+
+// ---------------------------------------------------------------- ⑪a B2：真实 Config/apply 入口与 TTS 受管路径
+console.log('⑪a B2：真实 Config 接受任意 customStreamingAsr 值；apply 归一 invalid；TTS 受管路径')
+
+await t('Config 对非法 customStreamingAsr（空串/false/数组/数字/对象/路径串）不抛错、不回显异常', () => {
+  for (const bad of ['', false, [], 123, { dir: 123 }, '/secret/custom/config/path']) {
+    let parsed
+    assert.doesNotThrow(() => {
+      parsed = Config({ customStreamingAsr: bad })
+    }, `Config 不应因 customStreamingAsr=${JSON.stringify(bad)} 抛错`)
+    assert.deepEqual(parsed.customStreamingAsr, bad, '原值应原样交给 apply 归一，不因类型错误提前中断')
+  }
+  assert.equal('customStreamingAsr' in Config({}), false, '缺省不得产生 customStreamingAsr 键')
+})
+
+await t('apply 通过真实 Config 解析：非法值归一 invalid、无路径泄露；TTS 受管目录传入 runtime', () => {
+  const disposers = []
+  const secondRoutes = new Map()
+  const secondCtx = {
+    ...fakeCtx,
+    effect(fn) {
+      const d = fn()
+      if (typeof d === 'function') disposers.push(d)
+      return () => {}
+    },
+    webServer: {
+      register(route) {
+        secondRoutes.set(route.path, route.handler)
+        return () => secondRoutes.delete(route.path)
+      },
+    },
+  }
+  const parsed = Config({
+    enabled: true,
+    cacheDir: tmp,
+    modelHost: 'https://huggingface.co',
+    ttsEngine: 'edge',
+    allowLan: false,
+    allowCustomModelHost: false,
+    voice: 'xiaoxiao',
+    rate: 1.0,
+    interruptLevel: 0,
+    silenceMs: 2000,
+    idleTimeoutMinutes: 10,
+    customStreamingAsr: '/secret/custom/config/path',
+  })
+  apply(secondCtx, parsed)
+  const opts = globalThis.__asrRuntimeOptions
+  assert.deepEqual(opts.customStreamingAsr, { kind: 'invalid' })
+  assert.ok(!JSON.stringify(opts.customStreamingAsr).includes('/secret/custom/config/path'), '解析快照不得保留原路径')
+  for (const tts of ['sherpa-onnx-vits-zh-ll', 'kokoro-int8-multi-lang-v1_1', 'kokoro-multi-lang-v1_1']) {
+    assert.ok(
+      Array.isArray(opts.extraManagedPaths) && opts.extraManagedPaths.some((p) => String(p).endsWith(tts)),
+      `extraManagedPaths 缺 TTS 受管目录 ${tts}`,
+    )
+  }
+  for (const d of disposers) d()
+})
+
+// ---------------------------------------------------------------- ⑪ B2：自定义 ASR 状态与重试路由
+console.log('⑪ B2：/models/retry 自定义进行中回 202；/models/status 无路径字段')
+
+await t('POST /models/retry（自定义 asr 进行中）→ 202 loading', async () => {
+  globalThis.__retryPending = true
+  const res = await awaitRes(get('/voice-mode/models/retry', makeReq({ body: JSON.stringify({ kind: 'asr' }) })))
+  globalThis.__retryPending = false
+  assert.equal(res.statusCode, 202, `期望 202，实际 ${res.statusCode}`)
+  const body = JSON.parse(res.body)
+  assert.equal(body.loading, true)
+  assert.equal(body.kind, 'asr')
+})
+
+await t('POST /models/retry（自定义 asr 目标，状态 failed/模型缺失）→ 202 并真正触发 retry', async () => {
+  globalThis.__asrStatus = {
+    asr: { ready: false, source: 'custom', custom: { target: 'custom', state: 'failed', reason: 'custom_model_missing' } },
+    vad: { ready: false },
+    sense: { enabled: false, ready: false },
+  }
+  globalThis.__retryCalls = 0
+  const res = await awaitRes(get('/voice-mode/models/retry', makeReq({ body: JSON.stringify({ kind: 'asr' }) })))
+  await Promise.resolve()
+  delete globalThis.__asrStatus
+  assert.equal(res.statusCode, 202, `期望 202，实际 ${res.statusCode}`)
+  assert.equal(JSON.parse(res.body).loading, true)
+  assert.equal(globalThis.__retryCalls, 1, '自定义重试应触发一次 retryModel')
+})
+
+await t('POST /models/retry（确定无效配置 custom_config_invalid）→ 明确失败 200 ok:false，不假 loading', async () => {
+  globalThis.__asrStatus = {
+    asr: { ready: false, source: 'custom', custom: { target: 'custom', state: 'failed', reason: 'custom_config_invalid' } },
+    vad: { ready: false },
+    sense: { enabled: false, ready: false },
+  }
+  globalThis.__retryCalls = 0
+  const res = await awaitRes(get('/voice-mode/models/retry', makeReq({ body: JSON.stringify({ kind: 'asr' }) })))
+  delete globalThis.__asrStatus
+  assert.equal(res.statusCode, 200, `期望 200 明确失败，实际 ${res.statusCode}`)
+  const body = JSON.parse(res.body)
+  assert.equal(body.ok, false)
+  assert.equal(body.kind, 'asr')
+  assert.notEqual(body.loading, true)
+  assert.equal(globalThis.__retryCalls, 0, '确定无效配置不得启动 retry/child')
+})
 console.log(`\nhost-security-behavior：${passed} 项通过`)
 process.exit(0)

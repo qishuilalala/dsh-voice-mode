@@ -14,7 +14,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { makeFakeAudioContext, voiceClient } from './helpers/voice-client.mjs'
+import { liveInputCtx, makeFakeAudioContext, voiceClient } from './helpers/voice-client.mjs'
 import { micRenderer, reactStub } from './helpers/mic-renderer.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -283,10 +283,13 @@ await t('带底噪抢话：真实 MicButton 打断一次，预录句首和最后
   let pos = start + 8, seed = 93
   const rms = samples => Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length)
   const r = micRenderer()
-  const c = await voiceClient({ react: reactStub })
+  let draft = ''
+  const live = { get draft() { return draft }, attachmentIds: [], occurrences: [], draftRev: 1, phase: 'plain' }
+  const { ctx } = liveInputCtx(() => live)
+  const c = await voiceClient({ react: reactStub }, { ctx })
   window.AudioContext = FakeAudioContext
   capturedNode = null
-  let draft = '', finals = 0, vadChecks = 0
+  let finals = 0, vadChecks = 0
   const submitted = [], interrupts = [], syllables = []
   const inputActions = { setDraft(v) { draft = v }, submit() { submitted.push(draft); draft = '' } }
   const baseFetch = globalThis.fetch
