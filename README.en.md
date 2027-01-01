@@ -164,7 +164,7 @@ For bug reports, enter voice mode and click **Copy diagnostics** in the status b
 | --- | --- |
 | [Chinese user guide](plugin/dsh-voice-mode/README.md) | Full 37-key settings table, online presets & local model config, API routes, permissions, security, development |
 | [English user guide](plugin/dsh-voice-mode/README.en.md) | Full user, configuration, privacy and developer guide |
-| [Local model cache and offline reuse](plugin/dsh-voice-mode/README.en.md#local-model-cache-and-offline-reuse) | Host `cacheDir` pinned-list offline reuse and default cache paths; host-only `customStreamingAsr` local `zh` streaming Zipformer2 model directory, trust boundary and limits |
+| [Local model cache and offline reuse](plugin/dsh-voice-mode/README.en.md#local-model-cache-and-offline-reuse) | `cacheDir` pinned-list offline reuse works in `v0.7.69`; `customStreamingAsr` applies only to the unpublished `main` branch |
 | [Compatibility contract](docs/compat-contract.md) | Verified `dsh` version matrix, OS/architecture/browser support and known boundaries |
 | [Documentation index](docs/README.md) | ADRs (0001–0018), compatibility, QA, maintenance state and discovery-entry audit |
 | [CHANGELOG.md](CHANGELOG.md) | Release history |

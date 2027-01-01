@@ -2,7 +2,7 @@
 
 > 状态：**B2 未发布**。A 文档已提交（`3c4ffda`，后续 `0d2ae5f` 修正）；B1 已由 Codex ACCEPT 并提交 `5f63b93`；B2 产品接入已由 Codex 内部验收 ACCEPT，初始提交 `6e85cf6`，修订提交 `bbefdbe`（本文档随后同步）。版本仍为 `v0.7.69`，未发布、未改 `CHANGELOG.md`。本文只陈述当前实现与已验证事实，不构成发布验收。
 >
-> 日期：2026-12-31。代码基线：`bbefdbe`；B1 提交 `5f63b93`；A 的 Windows 离线实测与 B 的发布门槛见第 4 节。
+> 2026-12-31 的 B2 基线为 `bbefdbe`。2027-01-01 在 `43d6531` 上补充宿主强退回收、Linux 内存限制和离线验证，发布门槛见第 4 节。
 
 ## 1. 诉求与范围
 
@@ -53,7 +53,7 @@ B1 真实子进程 + VITS 合成短句结果（Linux、WASM、sherpa-onnx 2.0.4�
 
 **`model_type=zipformer2` 不能区分流式/非流式导出**：它只说明图类型；因此子进程 init 除了要求 encoder metadata 含 `model_type=zipformer2`，还必须实际建流、喂 0.5s 静音、执行至少一次 `decode` 并 `getResult` 作为短解码探针；探针失败即拒绝。真实语音、尾词和段边界另行验证，不能用静音探针替代。
 
-**坏模型的宿主风险**：直接在主线程加载不兼容模型会让 sherpa WASM 以 `exit(-1)` 终止宿主（`/tmp/issue99-c-load.log:8-10`，最终退出码 255），主线程 `try/catch` 无法恢复。B1 因此把自定义模型移入独立 fork 子进程（最小环境变量、清空 `execArgv`、仅 JSON IPC），子进程退出后宿主同 PID 仍可响应；但硬内存上限与宿主强杀回收尚不在本批实现内（见第 4 节）。
+**坏模型的宿主风险**：直接在主线程加载不兼容模型会让 sherpa WASM 以 `exit(-1)` 终止宿主（`/tmp/issue99-c-load.log:8-10`，最终退出码 255），主线程 `try/catch` 无法恢复。B1 因此把自定义模型移入独立 fork 子进程（最小环境变量、清空 `execArgv`、仅 JSON IPC），子进程退出后宿主同 PID 仍可响应。宿主强退时的回收验证与内存限制见第 4 节。
 
 ## 3. 实现摘要
 
@@ -108,23 +108,37 @@ B1 真实子进程 + VITS 合成短句结果（Linux、WASM、sherpa-onnx 2.0.4�
 - 打包安装：`/tmp/b2-r5-verify-install.log` 显示打包产物在 pnpm 严格安装策略与 npm 全新安装下均通过，入口与 `lib/asr-child.mjs` 加载成功；`/tmp/b2r5-build.log` 生成 `lib/asr-child.mjs` 等产物；`/tmp/b2r5-drift.log` 记录 7 个入库产物一致；`/tmp/b2r5-verify-client.log` 42 项通过；`/tmp/b2r5-lead-typecheck.log` host + client `tsc --noEmit` 通过。
 - 两套真实模型 VITS 短句尾词「散步」与 reset/新流逐字对照在最终全量中通过（`/tmp/b2r5b-lead-full.log`）；固定断言不依赖随机句末语气词。
 
+**macOS arm64，Node 22.24.0（2027-01-01）**
+
+- 从 npm 取回 `dsh-voice-mode@0.7.69`，核对包摘要与 [STATE](../rules/STATE.md) 一致。该包支持 `cacheDir`，不含 `customStreamingAsr`。在中文带空格的缓存目录中，用包内 `verifyCachedModel` 分别核对中文流式模型四个文件，缺件、错误内容均返回 false，匹配清单时返回 true。这只验证缓存判定，不覆盖 Windows 断网冷启动。
+- 用模拟的宿主注册接口分别加载 npm 正式包与本地构建，关闭 SenseVoice，拦截并拒绝 `fetch`。正式包中，`tokens.txt` 缺失或摘要错误时，模型重试均尝试联网并返回 `ok: false`，恢复文件后无需联网即成功。候选构建的自定义模型从 `loading` 进入 `ready`，未调用 `fetch`。自定义目录缺少 encoder 时，运行时返回 503，未回退到内置中文。
+- 宿主为自定义识别子进程保留独立管道。子进程在导入 sherpa 前启动工作线程监听管道断开，即使识别占住主线程也能结束自身进程。分别让模拟库在导入、创建识别器和解码时同步阻塞，确认进入阻塞后再强制结束临时宿主。对照 `43d6531` 在导入和解码两种情形下 900 ms 后子进程仍存活，修复版均已退出。
+- 在 Node 18.20.8、22.24.0、24.21.0 各用一次真实中文模型，在加载期间强制结束临时宿主，三次均确认子进程退出。正常关闭对照的退出码均为 0。
+- 用 macOS 官方 DeepSeek Harness 0.4.0-rc.2 的 Electron 运行时以 `ELECTRON_RUN_AS_NODE=1` 执行 `test/asr-child.test.mjs`，31 项通过，包含两套真实模型和 VITS 合成短句。覆盖进程通信、尾词和流重置，未操作桌面界面，也未测真人识别准确率。
+- 在独立 Node 进程中以 `--max-old-space-size=64` 加载上述模型并完成 0.5 秒静音解码。V8 报告堆上限 112 MiB，进程常驻内存仍从 86 MiB 升到 366 MiB。这是单次观测，不能据此为不同模型选定额度。仅限制 JS 堆无法满足加载前的进程内存上限。
+
+**Linux arm64，隔离虚拟机，内核 6.12.123，Node 22.24.0（2027-01-01）**
+
+- 宿主与识别子进程使用普通用户 UID 1000。管理员事先准备同一委托树中的宿主组和专用子组，仅授予迁移权限。设置 `DSHVM_ASR_CGROUP` 时，子进程在导入 sherpa 前自行加入目标组。未设置时沿用原行为。限制适用于整个目标组，不覆盖迁移前的 Node 启动开销，也不代表所有安装默认受限。
+- 用同一套真实中文模型，在 `memory.max` 为 1 GiB 的组完成加载、静音解码和正常退出。切到 64 MiB 组，内核记录 `oom_kill` 增加 1，识别子进程收到 `SIGKILL`。同一宿主进程仍存活，切回 1 GiB 组后可再次加载和解码。两档额度用于对照实验，不是生产推荐值。
+- 上限为 `max`、无迁移权限、目标为宿主组、含 `..`、目录缺失或变量为空时均拒绝启动。强制结束正在加载真实模型的临时宿主后，专用组在 3 秒内清空。回归测试另覆盖同步导入、创建和解码阻塞。
+
 **未验证 / 发布门槛**：
 
 - Windows Desktop 官方 Electron 正式安装真机：子进程能否正常启动/停止、Unicode 与空格路径、junction/别名、正常退出与宿主强杀、断网识别与恢复；Electron `runAsNode` fuse 对 `fork` 的影响尚未在 Windows 实测。
-- Linux cgroup v2 / Windows Job Object 的子进程**硬内存上限**尚未实现与实测；当前只有超时、kill、队列与文本上限，不能替代“模型加载前即受限”的保证。
-- 宿主被强杀时卡在同步 WASM 的子进程回收尚未实测（现有 `disconnect` 自退仅在进程仍能处理事件时有效）。
-- 真实 Windows 路径/权限语义（ACL、junction、大小写折叠等）只按代码路径覆盖，未在 Windows 实机运行。
+- Linux 仅验证了预设 cgroup v2 的部署，未配置时没有额外硬上限。Windows Job Object 尚未实现与实测。正式分发前仍需保证目标环境在模型加载前受限。
+- CI 的 `asr-child-windows` 使用 Windows Node 22，覆盖中文空格路径、junction、尾点别名与宿主强退。无模型缓存时跳过真实语音用例。该任务无法验证官方桌面安装或用户目录 ACL。
 - 微软 Speech Pack 1.0.23.0 未取得/未测。
 - A 的 v0.7.69 Windows 正式包离线实测（含中文/空格路径、断网冷启动、缺失与坏摘要）仍待补。
 - B2 已通过 Codex 内部验收并提交（`6e85cf6` + `bbefdbe`），但未发布、未改版本号与 `CHANGELOG.md`；正式发布仍须补齐上述验收。
 
 ## 5. 范围外、延期与恢复点
 
-**延期 / 范围外**：C（Speech Pack）仅作解释不承诺；任意第三方 RNN-T/CTC/Paraformer/NeMo、SenseVoice 自定义、`en` 自定义、多模型槽位、目录选择器、热切换、共享/同步/网络盘、自定义目录的下载/修复/清理/复制、用户自填 SHA、全量 ONNX 算子/metadata/词表 ID 校验、磁盘快照与 fd 传递、硬内存隔离与强杀回收（发布前必须补）、Windows 真机验收。
+**范围外**包括微软 Speech Pack、任意第三方 RNN-T/CTC/Paraformer/NeMo、SenseVoice 自定义、`en` 自定义、多模型槽位、目录选择器、热切换、共享/同步/网络盘、自定义目录的下载/修复/清理/复制、用户自填 SHA、全量 ONNX 算子/metadata/词表 ID 校验、磁盘快照与模型文件描述符传递。
 
 **恢复点（下一步）**：
 
 1. B2 代码（`6e85cf6` + `bbefdbe`）与本文档已提交；不发布、不升版本、不改 `CHANGELOG.md`。
-2. 发布前补 Linux cgroup v2 / Windows Job Object 硬内存上限、宿主强杀后同步 WASM 子进程回收、Windows Desktop 正式安装真机（Unicode/空格路径、junction/别名、断网、宿主退出）。
+2. 发布前落实 Linux 部署的内存限制与 Windows Job Object 上限，验收 Windows Desktop 正式安装（Unicode/空格路径、junction/别名、断网、宿主强退与子进程回收）。
 3. A 的 v0.7.69 Windows 正式包离线复验（含中文/空格路径、断网冷启动、缺失与坏摘要）。
 4. 上述门槛全部有证据后，才讨论版本号、CHANGELOG 与发布；复跑命令：`cd plugin/dsh-voice-mode && node test/asr-custom-host.test.mjs && node test/asr-custom-model.test.mjs && node test/asr-child.test.mjs`，以及 `pnpm run build && pnpm run typecheck && pnpm test`、`bash scripts/verify-install.sh`、仓库根 `git diff --check`。

@@ -164,7 +164,7 @@ flowchart LR
 | --- | --- |
 | [插件完整文档（中文）](plugin/dsh-voice-mode/README.md) | 全量 37 项设置表、在线预设与本地模型配置、API 路由、权限与数据流声明、开发说明 |
 | [English Documentation](plugin/dsh-voice-mode/README.en.md) | Full user, configuration, privacy, and developer guide in English |
-| [本地模型缓存与离线复用](plugin/dsh-voice-mode/README.md#本地模型缓存与离线复用) | 宿主 `cacheDir` 固定清单离线复用与默认缓存目录；host-only 的 `customStreamingAsr` 自定义本地 `zh` 流式 Zipformer2 模型目录、信任边界与限制 |
+| [本地模型缓存与离线复用](plugin/dsh-voice-mode/README.md#本地模型缓存与离线复用) | `v0.7.69` 可用宿主 `cacheDir` 做固定清单离线复用；`customStreamingAsr` 仅适用于尚未发布的 `main` 分支 |
 | [兼容契约](docs/compat-contract.md) | 已验证 `dsh` 版本矩阵、操作系统/架构/浏览器支持情况与未覆盖说明 |
 | [文档总索引](docs/README.md) | 架构决策（ADR 0001–0018）、兼容契约、QA、维护状态与分发入口审查 |
 | [CHANGELOG.md](CHANGELOG.md) | 各版本变更记录 |

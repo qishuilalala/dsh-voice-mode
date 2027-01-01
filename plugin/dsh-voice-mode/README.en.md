@@ -225,8 +225,8 @@ Rules starting or ending with ASCII letters/digits match whole words only (`sina
 
 There are two separate model sources:
 
-- **Pinned list (`cacheDir`)**: models in the plugin's built-in list, verified and downloaded against pinned SHA256 digests, and reusable offline by pre-populating the cache; see the next subsection.
-- **Custom local model directory (`customStreamingAsr`, host config only)**: covers only the Chinese streaming (`zh`) slot. Specify a local sherpa-onnx streaming Zipformer2 model directory in host configuration; see "Custom local streaming model directory" for scope, trust boundary and failure behaviour.
+- **Pinned list (`cacheDir`)**: available in `v0.7.69`. Models in the plugin's built-in list, verified and downloaded against pinned SHA256 digests, and reusable offline by pre-populating the cache; see the next subsection.
+- **Custom local model directory (`customStreamingAsr`, host config only)**: applies only to the unpublished `main` branch. Covers only the Chinese streaming (`zh`) slot. Specify a local sherpa-onnx streaming Zipformer2 model directory in host configuration; see "Custom local streaming model directory" for scope, trust boundary and failure behaviour.
 
 The pinned list and custom directories are two separate paths; the scope of the latter is described below and does not mean arbitrary model directories are supported. Custom directories never enter the plugin's download, repair, digest-mismatch re-download or cleanup paths, and do not affect `en` (always built-in Kroko).
 
@@ -294,6 +294,8 @@ SHA256 of the four Chinese streaming files (for manual verification; for all oth
 
 In addition to the pinned list, host configuration can use `customStreamingAsr` to point at a local **sherpa-onnx streaming Zipformer2** model directory for Chinese streaming recognition (`zh`) only; `en` always uses built-in Kroko. This setting takes effect only in host configuration and is not exposed in the Settings panel, `/config`, SSE or client payloads.
 
+On `v0.7.69`, use `cacheDir` above. The following configuration applies only to the `main` branch and has not been released.
+
 Configure it under `config` of the `voice-mode` plugin entry (single quotes keep Windows backslashes; forward slashes also work):
 
 ```yaml
@@ -325,7 +327,9 @@ Configure it under `config` of the `voice-mode` plugin entry (single quotes keep
 
 **Explicitly unsupported**: Microsoft Speech Pack; arbitrary RNN-T / CTC / Paraformer / NeMo models; custom SenseVoice models; custom `en` models; multiple model slots; directory picker/path UI; runtime hot switching; shared/sync/network drives; download, repair, cleanup or copy of custom directories; and deployments where the model directory can be modified by other processes at runtime.
 
-**Current validation status**: this capability has been validated on Linux for loading, two real Chinese models and child-process integration, and the locally packed tarball passes fresh pnpm and npm installs. Windows Desktop (official Electron installation) on real hardware, a hard memory cap for the child process (cgroup v2 / Windows Job Object) and reaping a stuck child after the host is force-killed have not been implemented or measured; they remain pre-release acceptance items, so this does not claim full support on Windows Desktop.
+**Optional memory limit on Linux.** Administrators can set `DSHVM_ASR_CGROUP` in the host environment to the absolute path of a dedicated cgroup v2 directory under `/sys/fs/cgroup/`. Keep the host outside this group, allow the child to join it, and set a finite positive `memory.max` shared by all processes in the group. The child joins before importing the recognizer. The plugin never creates groups or changes limits. Invalid settings prevent the custom model from starting. With this variable unset, the plugin imposes no additional hard memory limit.
+
+**Pre-release testing** on Linux and macOS confirmed that the recognition process exits when the host is forcibly stopped during loading or a synchronous operation. Memory limits and shutdown in the official Windows desktop app still need testing.
 
 ---
 

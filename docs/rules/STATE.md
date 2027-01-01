@@ -1,4 +1,4 @@
-# 当前恢复点（2026-12-31）
+# 当前恢复点（2027-01-01）
 
 > 只记录现在有效的事实和下一步；历史、过程与证据留在 Git 历史。任务完成后重写本文件，不追加流水账。
 
@@ -11,12 +11,12 @@
 - **回滚锚点**：上一正式版本 `v0.7.67`，当前正式版本 `v0.7.69`。`v0.7.68` tag 来自 THIRD_PARTY_NOTICES 门禁失败的尝试（未生成 npm 版本与 GitHub Release），不作回滚锚点。
 - **分发**：npm 0.7.69 已从官方 registry 下载核验：tarball 含 24 个文件，`lib/index.js` 与 `lib/client.js` 的 BUILD_TAG 均为 `39817a2`（发布工作流在 tag 重建口径；线上本地装载为 release 提交 `cfc556b`）；tarball integrity `sha512-dP97MevpivAC5bCofC9a836qHMnQaeSPxTBx8kMbNZKdXyE+Dy9g4NsBPRhKAfk7t7mm1nNaZ1V2c1Wnye1c/Q==`，shasum `a9db1abd61436220746a00a14f0fc7153f710784`；全新目录 `npm install dsh-voice-mode@0.7.69 --ignore-scripts` 后 import 通过。DSH Store 当前仍为 `blocked`（检查版本 0.7.55，7 条既有 supply-chain/权限审查项），不阻塞 npm/GitHub 发布但商店分发未完成。
 - **发布流程**：`release.yml` 已增加 tag 提交必须包含在 `origin/main` 的硬校验（2026-12-28，配 `test/release-workflow-gate.test.mjs`）；`dsh upstream version check` 已忽略 `stage` 等非发布通道 dist-tag（#96，2026-12-28）；当前版本仍按源码 → CI → lib 提交 → tag 发布。v0.7.68 曾因 `THIRD_PARTY_NOTICES.md` 未随 `ws@8.23.4` 更新在 CI 失败，修复并顺延为 v0.7.69。
-- **main 维护态（2027-01-01）**：代码基线 `288340d`（Dependabot #97 ai-plugin-scanner-action 1.2.831 与 #98 schemastery 3.21.0、cordis 4.3.0 + lib 重建合并；巡检状态提交叠加，HEAD 以 `git log` 为准），工作树干净；`pnpm install --frozen-lockfile`、`check-lib-drift`（7 产物）、`check-build-tag`（`b0a361e`）、anchors/notices/engines/root-manifest/release-sync、默认测试 131/131 通过；当前 main CI/Scan 通过。线上仍运行 v0.7.69（2026-12-31 14:22 重启，`cfc556b`），未为含未发布 Issue #99 B2 的 main 重启。
+- **main 维护态（2027-01-01）**。在 `43d6531` 基础上补齐 #99 子进程回收、可选 Linux 内存限制与跨平台测试。源码 `75a411a`，产物 `81fa87b`。本地核对 7 个入库产物、构建标签、宿主与客户端类型、42 项客户端检查及版本声明，均通过。
 
 ## 开放风险
 
-- **Issue #99 未发布**：B 的自定义本地 ASR 模型已通过 Codex 内部验收并提交（`6e85cf6`，修订 `bbefdbe`；宿主 `customStreamingAsr` 仅覆盖 `zh` 流式 Zipformer2），待 Windows Desktop 真机、子进程硬内存上限（cgroup v2 / Job Object）与宿主强杀后卡死子进程回收验收后才能发布；A 的固定缓存离线文档已补，但 v0.7.69 正式包在 Windows 的离线实测仍待补；C 的微软 Speech Pack 不作兼容承诺。证据与范围见 [findings](../findings/2026-12-31-issue99-local-model.md)。
-- **线上 buildTag 与未发布 main**：main 的 lib `b0a361e` 与线上 `cfc556b` 不一致；当前 main 含未发布 Issue #99 B2，按用户“暂不发布”要求未执行重启。正式发布或获得部署授权后再统一执行安全重启、宿主/客户端 buildTag 验收。
+- **Issue #99 未发布**。宿主 `customStreamingAsr` 仅覆盖 `zh` 流式 Zipformer2。macOS 与 Linux 已验证宿主强退回收。Linux 预设 cgroup v2 可限制内存并在超限后恢复，未配置时没有额外硬上限。发布前仍需落实部署限制、Windows Job Object 和 Windows 官方桌面版的离线、路径、退出验收。微软 Speech Pack 不作兼容承诺。见[验证记录](../findings/2026-12-31-issue99-local-model.md)。
+- **线上 buildTag 与未发布 main**。main 的 lib 为 `75a411a`，线上上次实测为 `cfc556b`。本次未重启服务。正式部署时复核宿主与客户端的 buildTag。
 - **真机验收未完成**：尚未在 Windows 11 官方桌面端按 #95/#94 原环境复核选区、图片、中途换图；真实麦克风、多口音、高底噪、外放回声、真人听审与英文口音未复核。英文 Kroko 未缓存，未做真实英文识别。自动化、输入层宿主测试、离线模型与合成 TTS 不能替代。
 - **旧宿主输入层**：0.1.1/0.1.2/0.1.5/0.1.6 没有 `insertText`；保护态只能走 `setDraft` 失败后的找回，本轮新增了复制入口，但体验仍不如现代宿主原位插入。
 - **找回区与保守取舍**：迟到的同会话定稿会进入内存找回区并暂停后续口述的自动发送，新口述可能并入找回内容；找回区仅当前页面内存、最多 16 个会话，刷新/关页清空。普通文本里出现 `> ` 也会触发保护路径，跳过实时整稿回填、纠错和纯文字转发。
