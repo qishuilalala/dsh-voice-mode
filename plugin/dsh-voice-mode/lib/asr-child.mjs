@@ -449,6 +449,38 @@ async function validateLocalModelForLoad(config, options = {}) {
   return { files, encoderMetadata: metadata.encoder };
 }
 
+// src/asr-win-job.ts
+import { createRequire } from "node:module";
+var EXTENDED_LIMITS = 9;
+var PROCESS_MEMORY = 256;
+var COMMIT_LIMIT = 2n ** 31n;
+function applyWindowsAsrCommitLimit() {
+  try {
+    const require2 = createRequire(import.meta.url);
+    if (process.arch !== "x64" && process.arch !== "arm64") process.exit(1);
+    const ffi = process.arch === "x64" ? require2("@koromix/koffi-win32-x64") : require2("@koromix/koffi-win32-arm64");
+    const kernel = ffi.load("kernel32.dll");
+    const create = kernel.func("void *CreateJobObjectW(void *, void *)");
+    const set = kernel.func("int SetInformationJobObject(void *, int, void *, uint32_t)");
+    const assign = kernel.func("int AssignProcessToJobObject(void *, void *)");
+    const current = kernel.func("void *GetCurrentProcess()");
+    const query = kernel.func("int QueryInformationJobObject(void *, int, void *, uint32_t, void *)");
+    const close = kernel.func("int CloseHandle(void *)");
+    const job = create(null, null);
+    if (!job) process.exit(1);
+    const info = Buffer.alloc(144);
+    info.writeUInt32LE(PROCESS_MEMORY, 16);
+    info.writeBigUInt64LE(COMMIT_LIMIT, 112);
+    if (!set(job, EXTENDED_LIMITS, info, info.length) || !assign(job, current())) process.exit(1);
+    if (!close(job)) process.exit(1);
+    info.fill(0);
+    if (!query(null, EXTENDED_LIMITS, info, info.length, null)) process.exit(1);
+    if (!(info.readUInt32LE(16) & PROCESS_MEMORY) || info.readBigUInt64LE(112) !== COMMIT_LIMIT) process.exit(1);
+  } catch {
+    process.exit(1);
+  }
+}
+
 // src/asr-child.ts
 if (process.send && process.argv[2] === "--dsh-asr-parent-watch") {
   const watch = new Worker(`
@@ -480,6 +512,7 @@ if (group !== void 0) {
     process.exit(1);
   }
 }
+if (process.platform === "win32" && process.send) applyWindowsAsrCommitLimit();
 var { createOnlineRecognizer } = (await import("sherpa-onnx")).default;
 var SAMPLE_RATE = 16e3;
 var DEFAULT_PAD_SEC = 0.5;
