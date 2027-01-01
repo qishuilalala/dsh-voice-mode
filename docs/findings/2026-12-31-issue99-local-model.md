@@ -1,6 +1,6 @@
 # Issue #99 本地模型：固定缓存离线说明、自定义流式 Zipformer2 与微软 Speech Pack 边界
 
-> 固定模型缓存与自定义中文流式 Zipformer2 已纳入 `v0.7.70` 发布范围。分发进度见 [STATE](../rules/STATE.md)。自定义模型从 `5f63b93` 的隔离实验接入宿主（`6e85cf6`、`bbefdbe`），后续补充宿主强退回收、Linux 内存限制和 [Windows 桌面运行时验收](https://github.com/qishuilalala/dsh-voice-mode/pull/100)。第 4 节区分运行时实测与尚未覆盖的真机环境。
+> 固定模型缓存与自定义中文流式 Zipformer2 已随 [v0.7.70](https://github.com/qishuilalala/dsh-voice-mode/releases/tag/v0.7.70) 发布。分发核验见 [STATE](../rules/STATE.md)。自定义模型从 `5f63b93` 的隔离实验接入宿主（`6e85cf6`、`bbefdbe`），后续补充宿主强退回收、Linux 内存限制和 [Windows 桌面运行时验收](https://github.com/qishuilalala/dsh-voice-mode/pull/100)。第 4 节区分运行时实测与尚未覆盖的真机环境。
 
 ## 1. 诉求与范围
 
@@ -128,6 +128,12 @@ B1 真实子进程 + VITS 合成短句结果（Linux、WASM、sherpa-onnx 2.0.4�
 - [Windows 桌面验收](../../.github/workflows/asr-desktop.yml) 安装固定摘要的官方 Windows x64 桌面端，使用 Electron 的 Node 模式和真实中文模型验证子进程。单独用正式包的模型重试接口模拟断网，覆盖缺件、坏摘要和恢复。只在临时目录操作，不改个人缓存。该任务不涉及桌面界面、真实麦克风或用户目录 ACL。
 - [Windows Node 22](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53167008767/job/164640227062) 在 `feab704` 上通过 32 项。[官方桌面端 0.4.0-rc.2](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53167008727/job/164640226268) 的 Electron 44.11.5 / Node 24.22.3 通过 33 项，使用分发入口 `lib/asr-child.mjs`。两者均实测 4 KiB 申请成功、超额提交被系统拒绝、平台绑定缺失时不加载模型，以及 junction、尾点别名和三种阻塞时强退回收。
 - 桌面运行时以模型 1 识别 VITS 合成短句，识别出「散步」，重置与新流输出一致。模型 2 未在该运行器上测试。`v0.7.69` 正式包在独立进程冷启动时无下载请求。缺词表和摘要错误时各有两次网络请求被拦截，恢复后零请求加载成功。
+
+**npm 正式包 v0.7.70（2027-01-02）**
+
+- 从官方 registry 下载，包摘要与发布日志及 registry 元数据一致。25 个文件逐一核验，7 个构建产物与标签提交 `3555b1f` 的本地重建结果相同。
+- macOS 官方 Electron 44.11.5 与仅启用回环网卡的 Linux arm64 虚拟机均通过模拟宿主调用正式包的模型接口。固定缓存冷启动、恢复后重试均为零下载。缺词表和摘要错误均加载失败。macOS 另测自定义目录缺词表时返回 `custom_model_missing`，补回文件后同一宿主重试进入 `ready`，没有下载请求。
+- Linux 普通用户在预设 64 MiB 组内加载自定义模型，内核仅终止识别进程，宿主报告 `custom_child_exited`。改用预设 1 GiB 组后同一宿主重试成功。单独用正式包子进程入口复验，在加载中强制结束临时宿主，本次观测到专用组在 21 ms 后清空。
 
 **适用环境与未验证项**
 
