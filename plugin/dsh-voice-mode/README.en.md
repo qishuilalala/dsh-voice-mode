@@ -312,6 +312,7 @@ Configure it under `config` of the `voice-mode` plugin entry (single quotes keep
 ```
 
 - `dir`: an absolute local directory (on Windows use an explicit drive letter, e.g. `D:\语音模型\zh-zipformer2`; relative paths, UNC/network paths and device paths are rejected).
+- Use the resolved path. The plugin checks parent directories too, so a symlink or Windows junction anywhere in the path can prevent loading. For example, on macOS use `/private/var` where `/var` is a symlink to it.
 - `encoder` / `decoder` / `joiner` / `tokens`: **single-level file names** inside `dir` (no path separators), all distinct; the four files must come from the same export and match each other.
 - The model must match the current streaming interface: 16 kHz, 80-dim acoustic features, sherpa-onnx streaming Zipformer2 transducer (encoder / decoder / joiner graphs + tokens).
 - Applies to the `zh` slot only; `en` is always built-in Kroko, and multiple custom slots are not supported.

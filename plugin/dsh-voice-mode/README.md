@@ -313,6 +313,7 @@ dsh plugin --profile web add .
 ```
 
 - `dir`：本机绝对目录（Windows 需显式盘符，如 `D:\语音模型\zh-zipformer2`；不接受相对路径、UNC/网络路径或设备路径）。
+- 请填写真实路径。插件也会检查父目录，路径中有符号链接或 Windows 目录联接（junction）会导致加载失败。例如 macOS 的 `/var` 指向 `/private/var`，请使用解析后的完整路径。
 - `encoder` / `decoder` / `joiner` / `tokens`：`dir` 内的**单层文件名**（不含路径分隔符），四者互不相同；四份文件须来自同一次导出、相互配套。
 - 模型须满足当前流式接口：16 kHz、80 维声学特征、sherpa-onnx 流式 Zipformer2 transducer（encoder / decoder / joiner 三图 + tokens）。
 - 仅 `zh` 槽位生效；`en` 始终为内置 Kroko，不支持多个自定义槽位。
