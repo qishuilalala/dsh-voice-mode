@@ -9,6 +9,7 @@
  * 协议固定 JSON IPC + base64；所有错误只回稳定码，不回传路径/原始异常。
  * 父进程被强杀且主线程同步阻塞时，独立 worker 用 net.Socket 侦听固定 fd 4 的 EOF 并只终止本进程。
  * Linux 若设置 DSHVM_ASR_CGROUP，须在导入 sherpa 前迁入该专用 cgroup；失败即退出，不改上限、不回显路径。
+ * Windows x64/arm64 在导入 sherpa 前由本进程创建 Job Object，固定 2 GiB 提交内存；失败即退出。
  */
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
@@ -17,6 +18,7 @@ import {
   validateLocalModelForLoad,
   type LocalModelDirConfig,
 } from './asr-local-model.ts'
+import { applyWindowsAsrCommitLimit } from './asr-win-job.ts'
 
 if (process.send && process.argv[2] === '--dsh-asr-parent-watch') {
   // 用独立事件循环监听管道。阻塞式文件读取会拖住正常 shutdown。
@@ -52,6 +54,9 @@ if (group !== undefined) {
     process.exit(1)
   }
 }
+
+// 仅 Windows 自定义识别子进程加载 Job 限制；须在 sherpa 导入前完成。
+if (process.platform === 'win32' && process.send) applyWindowsAsrCommitLimit()
 
 interface OnlineStream {
   acceptWaveform(sampleRate: number, samples: Float32Array): void

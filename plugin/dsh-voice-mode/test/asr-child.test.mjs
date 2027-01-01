@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto'
 import { build } from 'esbuild'
 import {
   copyFileSync,
+  cpSync,
   createReadStream,
   existsSync,
   mkdirSync,
@@ -81,15 +82,20 @@ try {
     external: ['node:*'],
     logLevel: 'silent',
   })
-  await build({
-    entryPoints: [join(here, '..', 'src', 'asr-child.ts')],
-    outfile: childOut,
-    bundle: true,
-    format: 'esm',
-    platform: 'node',
-    external: ['sherpa-onnx', 'node:*'],
-    logLevel: 'silent',
-  })
+  if (process.env.DSHVM_TEST_DESKTOP === '1') {
+    // 桌面验收加载入库的分发入口。默认回归直接编译源码，覆盖尚未重建 lib 的修改。
+    copyFileSync(join(pluginRoot, 'lib', 'asr-child.mjs'), childOut)
+  } else {
+    await build({
+      entryPoints: [join(here, '..', 'src', 'asr-child.ts')],
+      outfile: childOut,
+      bundle: true,
+      format: 'esm',
+      platform: 'node',
+      external: ['sherpa-onnx', 'node:*'],
+      logLevel: 'silent',
+    })
+  }
   const { AsrChildClient, createAsrChildClient } = await import(pathToFileURL(clientOut).href)
 
   // 外部数据拒绝的“零推理调用”探测：把同一 asr-child bundle 放到带 mock sherpa-onnx 的子目录，
@@ -881,6 +887,59 @@ try {
   })
 
   if (process.platform === 'win32') {
+    await t('win32：导入 sherpa 前已有 2 GiB 进程提交上限，内核拒绝超额申请', async () => {
+      // 在独立子进程内查询其直接所属的 Job，避免把 CI 宿主所在的外层 Job 误当成插件限制。
+      const dir = join(workDir, 'job-probe')
+      const mock = join(dir, 'node_modules', 'sherpa-onnx')
+      mkdirSync(mock, { recursive: true })
+      const result = join(dir, 'allocation.json')
+      const childPath = join(dir, 'asr-child.mjs')
+      copyFileSync(childOut, childPath)
+      writeFileSync(join(mock, 'index.js'), `
+        const k = require('@koromix/koffi-win32-' + process.arch).load('kernel32.dll')
+        const query = k.func('int QueryInformationJobObject(void *, int, void *, uint32_t, void *)')
+        const alloc = k.func('void *VirtualAlloc(void *, size_t, uint32_t, uint32_t)')
+        const info = Buffer.alloc(144)
+        if (!query(null, 9, info, info.length, null)) throw Error('job query failed')
+        const limit = Number(info.readBigUInt64LE(112))
+        if (!(info.readUInt32LE(16) & 0x100) || limit !== 2 ** 31) throw Error('missing process memory limit')
+        // MEM_RESERVE | MEM_COMMIT，PAGE_READWRITE。只申请，不写内存，子进程退出时释放。
+        const commit = size => alloc(null, size, 0x3000, 4) !== null
+        const checks = [commit(4096), commit(limit + 4096)]
+        require('node:fs').writeFileSync(${JSON.stringify(result)}, JSON.stringify(checks))
+        process.exit(0)
+      `)
+      const client = new AsrChildClient({ childPath })
+      try {
+        await expectRejectCode(client.init(mockConfig), 'asr_child_exited')
+        await waitFor(() => client.exited, 2000, 'job probe exit')
+        assert.equal(client.lastExitCode, 0)
+        assert.deepEqual(JSON.parse(readFileSync(result, 'utf8')), [true, false])
+      } finally {
+        await client.dispose()
+      }
+    })
+
+    await t('win32：平台绑定加载失败时不得导入识别库', async () => {
+      const dir = join(workDir, 'missing-job')
+      const binding = join(dir, 'node_modules', '@koromix', 'koffi-win32-' + process.arch)
+      mkdirSync(binding, { recursive: true })
+      writeFileSync(join(binding, 'index.js'), 'throw Error("binding unavailable")')
+      const childPath = join(dir, 'asr-child.mjs')
+      copyFileSync(instrumentedChild, childPath)
+      cpSync(mockModuleDir, join(dir, 'node_modules', 'sherpa-onnx'), { recursive: true })
+      rmSync(mockLoadedLog, { force: true })
+      const client = new AsrChildClient({ childPath })
+      try {
+        await expectRejectCode(client.init(mockConfig), 'asr_child_exited')
+        await waitFor(() => client.exited, 2000, 'missing job binding exit')
+        assert.equal(client.lastExitCode, 1)
+        assert.equal(existsSync(mockLoadedLog), false)
+      } finally {
+        await client.dispose()
+      }
+    })
+
     await t('win32：junction 与尾点目录别名拒绝为 local_model_path_invalid，零推理调用', async () => {
       const junctionDir = join(workDir, 'good-junc')
       symlinkSync(goodModelDir, junctionDir, 'junction')
@@ -1246,6 +1305,11 @@ try {
   }
 
   const anyModel = Boolean(model1Source || model2Source)
+  if (process.env.DSHVM_TEST_DESKTOP === '1') {
+    assert.ok(process.versions.electron, '桌面验收必须使用官方 Electron 运行时')
+    assert.ok(vitsRoot && model1Source, '桌面验收缺少 VITS 或中文流式模型，不能跳过')
+    console.log(`Desktop Electron ${process.versions.electron}, Node ${process.versions.node}, ${process.platform} ${process.arch}`)
+  }
   if (!vitsRoot || !anyModel) {
     const why = !vitsRoot
       ? '本机 VITS 缓存缺任一文件'
