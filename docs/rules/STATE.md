@@ -4,12 +4,12 @@
 
 ## 版本与运行态
 
-- **本次发布目标**为 `v0.7.70`（2027-01-02）。发布完成前，npm 最新核验版本为 `v0.7.69`，`gitHead=39817a2`。以 [Release 工作流](https://github.com/qishuilalala/dsh-voice-mode/actions/workflows/release.yml) 与 npm 记录为准。
-- **Issue #99** 已合入 [#100](https://github.com/qishuilalala/dsh-voice-mode/pull/100)，合并提交 `14a6537`。支持固定缓存离线复用、精简中文预取、通过宿主配置只读加载本地中文流式 Zipformer2。失败不静默回退。见[配置示例](../../plugin/dsh-voice-mode/README.md#本地模型缓存与离线复用)。
+- **最新正式版**为 [v0.7.70](https://github.com/qishuilalala/dsh-voice-mode/releases/tag/v0.7.70)（2027-01-02）。[发布工作流](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53169884118)通过。[npm](https://www.npmjs.com/package/dsh-voice-mode/v/0.7.70) 的 `latest=0.7.70`，`gitHead=3555b1f`，含 provenance。标签指向 [#101](https://github.com/qishuilalala/dsh-voice-mode/pull/101) 的产物提交，与合并提交 `7453ecd` 的文件一致。
+- [Issue #99](https://github.com/qishuilalala/dsh-voice-mode/issues/99#issuecomment-8286372272) 已答复并关闭。Windows 内存限制与桌面运行时验收见 [#100](https://github.com/qishuilalala/dsh-voice-mode/pull/100)，合并提交 `14a6537`。支持固定缓存离线复用、精简中文预取、通过宿主配置只读加载本地中文流式 Zipformer2。失败不静默回退。见[配置示例](../../plugin/dsh-voice-mode/README.md#本地模型缓存与离线复用)。
 - **验证**覆盖 7 个入库产物、宿主和客户端类型、131 个测试文件、全新安装及 Windows Server 2025 上官方桌面版的 Electron 运行时。[兼容契约](../compat-contract.md) 的上界仍为 `0.4.1-alpha.1`，矩阵 13/41/38。
 - **上次线上实测** 2026-12-31 14:22:34 重启 dsh.service（旧 PID 535319，2026-12-31 09:16:49 启动；新 PID 1035444），加载 `v0.7.69`（`buildTag=cfc556b`），dsh 核心仍 `0.3.0-rc.1`；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `buildTag=cfc556b`、`autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`、`silenceMs=1500`；`/settings` 为 `managedBy=plugin`，既有用户覆盖保留；client bundle rev `a5cbb670573e`、`BUILD_TAG=cfc556b`；启动后严重错误计数 0、`NRestarts=0`；本次重启由独立 transient 单元 `dsh-voice-restart-0769.service` 执行。
-- **回滚锚点**按本轮发布成功后的口径记录，上一正式版本 `v0.7.69`，当前正式版本 `v0.7.70`。未生成 npm 与 GitHub Release 的 `v0.7.66`、`v0.7.68` 不作回滚锚点。
-- **分发**走 `release.yml`，标签提交须包含在 `origin/main`。DSH Store 仍为 `blocked`，检查版本 0.7.55 的 7 条既有审查项不影响 npm 和 GitHub Release。
+- **回滚锚点**为上一正式版本 `v0.7.69`，当前正式版本 `v0.7.70`。未生成 npm 与 GitHub Release 的 `v0.7.66`、`v0.7.68` 不作回滚锚点。
+- **分发核验**已比对正式包全部 25 个文件。使用空缓存从官方 registry 安装 `dsh-voice-mode@0.7.70`（`--ignore-scripts`）并加载插件入口成功。仓库内宿主与客户端的 BUILD_TAG 均为 `1c582d5`，npm 按标签提交重建后均为 `3555b1f`。DSH Store 仍为 `blocked`，检查版本 0.7.55 的 7 条既有审查项不影响 npm 和 GitHub Release。
 
 ## 开放风险
 
