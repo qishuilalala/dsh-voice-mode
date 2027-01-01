@@ -11,7 +11,7 @@
 - **回滚锚点**：上一正式版本 `v0.7.67`，当前正式版本 `v0.7.69`。`v0.7.68` tag 来自 THIRD_PARTY_NOTICES 门禁失败的尝试（未生成 npm 版本与 GitHub Release），不作回滚锚点。
 - **分发**：npm 0.7.69 已从官方 registry 下载核验：tarball 含 24 个文件，`lib/index.js` 与 `lib/client.js` 的 BUILD_TAG 均为 `39817a2`（发布工作流在 tag 重建口径；线上本地装载为 release 提交 `cfc556b`）；tarball integrity `sha512-dP97MevpivAC5bCofC9a836qHMnQaeSPxTBx8kMbNZKdXyE+Dy9g4NsBPRhKAfk7t7mm1nNaZ1V2c1Wnye1c/Q==`，shasum `a9db1abd61436220746a00a14f0fc7153f710784`；全新目录 `npm install dsh-voice-mode@0.7.69 --ignore-scripts` 后 import 通过。DSH Store 当前仍为 `blocked`（检查版本 0.7.55，7 条既有 supply-chain/权限审查项），不阻塞 npm/GitHub 发布但商店分发未完成。
 - **发布流程**：`release.yml` 已增加 tag 提交必须包含在 `origin/main` 的硬校验（2026-12-28，配 `test/release-workflow-gate.test.mjs`）；`dsh upstream version check` 已忽略 `stage` 等非发布通道 dist-tag（#96，2026-12-28）；当前版本仍按源码 → CI → lib 提交 → tag 发布。v0.7.68 曾因 `THIRD_PARTY_NOTICES.md` 未随 `ws@8.23.4` 更新在 CI 失败，修复并顺延为 v0.7.69。
-- **main 维护态（2027-01-01）**：`main=288340d`，工作树干净；Dependabot #97（ai-plugin-scanner-action 1.2.831）与 #98（schemastery 3.21.0、cordis 4.3.0，lib 重建）均已合并；`pnpm install --frozen-lockfile`、`check-lib-drift`（7 产物）、`check-build-tag`（`b0a361e`）、anchors/notices/engines/root-manifest/release-sync、默认测试 131/131 通过；当前 main CI/Scan 通过。线上仍运行 v0.7.69（2026-12-31 14:22 重启，`cfc556b`），未为含未发布 Issue #99 B2 的 main 重启。
+- **main 维护态（2027-01-01）**：代码基线 `288340d`（Dependabot #97 ai-plugin-scanner-action 1.2.831 与 #98 schemastery 3.21.0、cordis 4.3.0 + lib 重建合并；巡检状态提交叠加，HEAD 以 `git log` 为准），工作树干净；`pnpm install --frozen-lockfile`、`check-lib-drift`（7 产物）、`check-build-tag`（`b0a361e`）、anchors/notices/engines/root-manifest/release-sync、默认测试 131/131 通过；当前 main CI/Scan 通过。线上仍运行 v0.7.69（2026-12-31 14:22 重启，`cfc556b`），未为含未发布 Issue #99 B2 的 main 重启。
 
 ## 开放风险
 
