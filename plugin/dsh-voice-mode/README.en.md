@@ -276,6 +276,7 @@ SHA256 of the four Chinese streaming files (for manual verification; for all oth
 **Preparing offline** (either way):
 
 - From the plugin package directory, run `npm run prefetch -- --cache-dir "D:/语音模型/缓存"` with network access. It currently prefetches **every** model in the pinned list (about 1 GB, including both streaming models, VAD, SenseVoice and local TTS) and verifies each file's SHA256; models you do not need can be deleted afterwards. On macOS/Linux, substitute a POSIX path.
+- On the unreleased `main` branch, run `npm run prefetch -- --zh-streaming --cache-dir "D:/语音模型/缓存"` for Chinese streaming ASR, VAD and Chinese VITS only (about 300 MB). Turn off SenseVoice for offline use with this subset. Version `0.7.69` ignores this flag and downloads all models.
 - Or copy the same tree from another machine (keep `<cacheDir>/csukuangfj/<repo>/<file>`) and ensure every file's SHA256 matches the pinned list.
 
 **Loading behaviour**: the host verifies each cached file against its pinned SHA256 and uses it directly on a match. A missing file triggers an online download attempt; on a digest mismatch the host attempts to delete the local file and re-download as needed (`.part` resume applies only to unfinished downloads). If the host is offline or cannot obtain the file, the corresponding capability fails or degrades: SenseVoice falls back to streaming finalization as before, a missing VAD affects endpointing/barge-in hints, and the status bar reports a model download failure. For fully offline use, every needed model must be present and matching before going offline.
@@ -329,7 +330,9 @@ Configure it under `config` of the `voice-mode` plugin entry (single quotes keep
 
 **Optional memory limit on Linux.** Administrators can set `DSHVM_ASR_CGROUP` in the host environment to the absolute path of a dedicated cgroup v2 directory under `/sys/fs/cgroup/`. Keep the host outside this group, allow the child to join it, and set a finite positive `memory.max` shared by all processes in the group. The child joins before importing the recognizer. The plugin never creates groups or changes limits. Invalid settings prevent the custom model from starting. With this variable unset, the plugin imposes no additional hard memory limit.
 
-**Pre-release testing** on Linux and macOS confirmed that the recognition process exits when the host is forcibly stopped during loading or a synchronous operation. Memory limits and shutdown in the official Windows desktop app still need testing.
+**Windows memory limit.** On x64 and ARM64, each custom recognition process joins a dedicated Job Object before loading the model. The limit is 2 GiB of committed memory per process. Keep the optional dependency for your architecture, `@koromix/koffi-win32-x64` or `@koromix/koffi-win32-arm64`. The custom model cannot start if the dependency is missing, the architecture is unsupported or Windows prevents job assignment. Built-in models do not need this feature.
+
+**Pre-release testing** covers forced host termination during loading and decoding. The Windows desktop app still needs hands-on testing. Windows ARM64 is untested.
 
 ---
 

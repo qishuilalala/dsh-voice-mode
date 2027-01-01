@@ -123,11 +123,16 @@ B1 真实子进程 + VITS 合成短句结果（Linux、WASM、sherpa-onnx 2.0.4�
 - 用同一套真实中文模型，在 `memory.max` 为 1 GiB 的组完成加载、静音解码和正常退出。切到 64 MiB 组，内核记录 `oom_kill` 增加 1，识别子进程收到 `SIGKILL`。同一宿主进程仍存活，切回 1 GiB 组后可再次加载和解码。两档额度用于对照实验，不是生产推荐值。
 - 上限为 `max`、无迁移权限、目标为宿主组、含 `..`、目录缺失或变量为空时均拒绝启动。强制结束正在加载真实模型的临时宿主后，专用组在 3 秒内清空。回归测试另覆盖同步导入、创建和解码阻塞。
 
+**Windows 进程限制与验收范围（2027-01-02）**
+
+- [Windows Server 2025，Node 22.24.0](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53163561515/job/164629375743) 在 `c12fe7a` 通过 30 项，含中文空格路径、junction 与尾点目录别名、同步阻塞时宿主强退回收。该次没有 VITS 缓存，跳过两项语音测试，当时还没有 Job Object 限制。
+- 现有实现用 Windows Job Object 把每个自定义识别进程的提交内存限制在 2 GiB，在导入识别库前加入并回读限制。仅在 x64、ARM64 的识别子进程使用同架构的 Koffi 3.6.0 平台包。通用包的安装脚本会使 pnpm 11 严格安装失败，平台包没有安装脚本。直接使用平台包依赖其原生接口，升级需在 Windows 复跑。测试在加载时查询实际 Job 并验证小额申请成功、超限申请失败。
+- [Windows 桌面验收](../../.github/workflows/asr-desktop.yml) 安装固定摘要的官方 Windows x64 桌面端，使用 Electron 的 Node 模式和真实中文模型验证子进程。单独用正式包的模型重试接口模拟断网，覆盖缺件、坏摘要和恢复。只在临时目录操作，不改个人缓存。该任务不涉及桌面界面、真实麦克风或用户目录 ACL。
+
 **未验证 / 发布门槛**：
 
 - Windows Desktop 官方 Electron 正式安装真机：子进程能否正常启动/停止、Unicode 与空格路径、junction/别名、正常退出与宿主强杀、断网识别与恢复；Electron `runAsNode` fuse 对 `fork` 的影响尚未在 Windows 实测。
-- Linux 仅验证了预设 cgroup v2 的部署，未配置时没有额外硬上限。Windows Job Object 尚未实现与实测。正式分发前仍需保证目标环境在模型加载前受限。
-- CI 的 `asr-child-windows` 使用 Windows Node 22，覆盖中文空格路径、junction、尾点别名与宿主强退。无模型缓存时跳过真实语音用例。该任务无法验证官方桌面安装或用户目录 ACL。
+- Linux 仅验证了预设 cgroup v2 的部署，未配置时没有额外硬上限。发布时须核对目标环境和 Windows Job Object 的实际验收记录。Windows ARM64 未实测。
 - 微软 Speech Pack 1.0.23.0 未取得/未测。
 - A 的 v0.7.69 Windows 正式包离线实测（含中文/空格路径、断网冷启动、缺失与坏摘要）仍待补。
 - B2 已通过 Codex 内部验收并提交（`6e85cf6` + `bbefdbe`），但未发布、未改版本号与 `CHANGELOG.md`；正式发布仍须补齐上述验收。
