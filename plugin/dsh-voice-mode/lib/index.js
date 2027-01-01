@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "b0a361e";
+globalThis.__DSHVM_BUILD_TAG__ = "75a411a";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -1369,6 +1369,11 @@ var buildChildEnv = (source) => {
     const value = lower.get(key.toLowerCase());
     if (value !== void 0) out[key] = value;
   }
+  const cgroup = source.DSHVM_ASR_CGROUP;
+  if (cgroup !== void 0) {
+    if (process.platform !== "linux") throw new Error("asr_child_error");
+    out.DSHVM_ASR_CGROUP = cgroup;
+  }
   return out;
 };
 var validTimeout = (value, fallback) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
@@ -1460,14 +1465,16 @@ var AsrChildClient = class {
   }
   spawnChild() {
     if (this.child) return this.child;
-    const child = fork(this.childPath, [], {
-      stdio: ["ignore", "ignore", "pipe", "ipc"],
+    const child = fork(this.childPath, ["--dsh-asr-parent-watch"], {
+      stdio: ["ignore", "ignore", "pipe", "ipc", "pipe"],
       execArgv: [],
       env: buildChildEnv(process.env),
       ...this.execPath ? { execPath: this.execPath } : {}
     });
     this.child = child;
     this.exitedFlag = false;
+    child.stdio[4]?.on("error", () => {
+    });
     child.on("message", (msg) => this.onChildMessage(child, msg));
     child.on("error", () => this.onChildError(child));
     child.on("exit", (code, signal) => this.onChildExit(child, code, signal));

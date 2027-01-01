@@ -1,5 +1,6 @@
 // src/asr-child.ts
-import sherpa_onnx from "sherpa-onnx";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { Worker } from "node:worker_threads";
 
 // src/asr-local-model.ts
 import { lstat, readFile, realpath } from "node:fs/promises";
@@ -449,7 +450,37 @@ async function validateLocalModelForLoad(config, options = {}) {
 }
 
 // src/asr-child.ts
-var { createOnlineRecognizer } = sherpa_onnx;
+if (process.send && process.argv[2] === "--dsh-asr-parent-watch") {
+  const watch = new Worker(`
+    const { Socket } = require('node:net')
+    const exit = () => process.kill(process.pid, 'SIGKILL')
+    try {
+      const pipe = new Socket({ fd: 4, readable: true, writable: false })
+      pipe.on('end', exit).on('error', exit).resume()
+    } catch {
+      exit()
+    }
+  `, { eval: true });
+  watch.on("error", () => process.exit(1));
+  watch.unref();
+}
+var group = process.env.DSHVM_ASR_CGROUP;
+if (group !== void 0) {
+  try {
+    const root = "/sys/fs/cgroup";
+    if (process.platform !== "linux" || !group.startsWith(root + "/") || group.split("/").includes("..")) process.exit(1);
+    if (realpathSync(group) !== group || !/^[1-9]\d*$/.test(readFileSync(`${group}/memory.max`, "utf8").trim())) process.exit(1);
+    const membership = (pid) => readFileSync(`/proc/${pid}/cgroup`, "utf8").match(/^0::(\/.*)$/m)?.[1];
+    const target = group.slice(root.length);
+    const host = membership(process.ppid);
+    if (!host || host === target || host.startsWith(target + "/")) process.exit(1);
+    writeFileSync(`${group}/cgroup.procs`, "0");
+    if (membership(process.pid) !== target) process.exit(1);
+  } catch {
+    process.exit(1);
+  }
+}
+var { createOnlineRecognizer } = (await import("sherpa-onnx")).default;
 var SAMPLE_RATE = 16e3;
 var DEFAULT_PAD_SEC = 0.5;
 var PROBE_SEC = 0.5;
