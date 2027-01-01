@@ -25,7 +25,7 @@
 ## 当前状态
 
 - **宿主与跨平台兼容**：已对 `dsh 0.1.1-rc.2` 至 `0.4.1-alpha.1` 完成客户端注入锚点、宿主/浏览器双端类型检查与隔离运行态验证（矩阵 13/41/38）；完整版本证据、操作系统/架构/浏览器兼容表及未覆盖边界见[兼容契约](docs/compat-contract.md)。
-- **已发布版本**：`v0.7.69`（2026-12-31）用宿主实时输入快照收口 Issue #95 的引用/附件写回与草稿守卫：实时读取 phase、附件、结构与 revision；附件/守卫/临时尾证据只认同实例证明，换图或证据不足时留稿待手动确认；steer 单飞、未知交付留稿；`v0.7.67`（2026-12-30）修复识别期间附件变化只进找回区的问题；`v0.7.65`（2026-12-30）兼容 dsh `0.4.0-rc.2` 与 `0.4.1-alpha.1`（矩阵 13/41/38）；`v0.7.64`（2026-12-27）修复引用/附件听写（#95/#94）、临时转写残留、按住说话取消后的语言切换、Kokoro 离线误判与默认测试触发付费云调用。完整历史见 [CHANGELOG](CHANGELOG.md)。安装：[npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases)。
+- **已发布版本** `v0.7.70`（2027-01-02）支持用宿主配置指定本地中文流式 Zipformer2 模型。使用内置模型时，可以只预取中文流式识别、VAD 和中文 VITS。完整历史见 [CHANGELOG](CHANGELOG.md)。从 [npm](https://www.npmjs.com/package/dsh-voice-mode) 安装，或查看 [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases)。
 - **验证边界**：CI 检查覆盖类型、单测、构建产物一致性与全新安装加载，不等同真实麦克风声学或全平台硬件验收；包声明范围为 `>=0.1.1-rc.2 <0.5.0-0`，未列于兼容契约的版本不做兼容承诺。
 
 ---
@@ -164,7 +164,7 @@ flowchart LR
 | --- | --- |
 | [插件完整文档（中文）](plugin/dsh-voice-mode/README.md) | 全量 37 项设置表、在线预设与本地模型配置、API 路由、权限与数据流声明、开发说明 |
 | [English Documentation](plugin/dsh-voice-mode/README.en.md) | Full user, configuration, privacy, and developer guide in English |
-| [本地模型缓存与离线复用](plugin/dsh-voice-mode/README.md#本地模型缓存与离线复用) | `v0.7.69` 可用宿主 `cacheDir` 做固定清单离线复用；`customStreamingAsr` 仅适用于尚未发布的 `main` 分支 |
+| [本地模型缓存与离线复用](plugin/dsh-voice-mode/README.md#本地模型缓存与离线复用) | 用 `cacheDir` 复用固定清单，或用 `customStreamingAsr` 指定本地中文流式 Zipformer2 模型 |
 | [兼容契约](docs/compat-contract.md) | 已验证 `dsh` 版本矩阵、操作系统/架构/浏览器支持情况与未覆盖说明 |
 | [文档总索引](docs/README.md) | 架构决策（ADR 0001–0018）、兼容契约、QA、维护状态与分发入口审查 |
 | [CHANGELOG.md](CHANGELOG.md) | 各版本变更记录 |

@@ -5,6 +5,23 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.7.70] - 2027-01-02
+
+### 自定义中文流式识别（[#99](https://github.com/qishuilalala/dsh-voice-mode/issues/99)）
+
+- 在宿主配置的 `customStreamingAsr` 中指定本地目录、encoder、decoder、joiner 和词表文件，重载插件即可使用一套兼容 sherpa-onnx 的流式 Zipformer2 模型。只覆盖中文流式识别，英文和 SenseVoice 定稿保持原配置。详见[配置示例](https://github.com/qishuilalala/dsh-voice-mode/blob/v0.7.70/plugin/dsh-voice-mode/README.md#本地模型缓存与离线复用)。
+- 插件只读外部模型目录。在独立进程中加载并试解码，失败时显示错误并支持本地重试，不自动切回内置模型。若识别中途失败，迟到的识别结果可写回草稿，这些结果不会自动发送。
+- Windows 自定义识别进程的提交内存上限为 2 GiB。请保留对应架构的可选依赖。Linux 管理员可设置 `DSHVM_ASR_CGROUP` 加入已设限的 cgroup v2，未设置时没有额外硬上限。宿主被强制结束后，正在同步加载或解码的识别子进程也会退出。
+
+### 离线使用
+
+- 新增 `npm run prefetch -- --zh-streaming --cache-dir "D:/语音模型/缓存"`，只下载中文流式模型、VAD 和中文 VITS，约 300 MB。离线时请把宿主的 `cacheDir` 指向同一目录并关闭 SenseVoice。省略 `--zh-streaming` 仍会预取完整清单。
+
+### 验证范围
+
+- Windows Server 2025 x64 上用官方 DSH 桌面版 0.4.0-rc.2 的 Electron 运行时验证了进程内存上限、宿主强退、中文与空格路径及模型识别。尚未在 Windows 11 桌面界面、真实麦克风或 Windows ARM64 上验证。
+- 微软 Speech Pack 不在支持范围。1.0.21.0 样本无法直接加载，1.0.23.0 尚未实测。
+
 ## [0.7.69] - 2026-12-31
 
 ### 修复

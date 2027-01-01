@@ -25,7 +25,7 @@
 ## Status
 
 - **Host & cross-platform compatibility**: anchors, dual host/client type checks and isolated runtime smoke verified for `dsh 0.1.1-rc.2` through `0.4.1-alpha.1` (matrix 13/41/38); see the [compatibility contract](docs/compat-contract.md) for evidence and boundaries.
-- **Latest release**: `v0.7.69` (2026-12-31) closes the Issue #95 quote/attachment write-back and draft-guard gaps using live host input snapshots (phase, attachments, structure, revision); guards and temporary-tail evidence require same-instance proof, and uncertain cases stay in the draft for manual confirmation; steer is single-flight and unknown delivery is kept local; `v0.7.67` (2026-12-30) fixes speech with quote/attachment context being sent only to recovery when attachments change during dictation. `v0.7.65` (2026-12-30) adds compatibility with dsh `0.4.0-rc.2` and `0.4.1-alpha.1` (matrix 13/41/38); `v0.7.64` (2026-12-27) fixes quote/attachment dictation (#95/#94), stale interim transcripts, language switching after hold-to-talk cancellation, false Kokoro offline-unready reports, and default tests triggering paid cloud calls. Full history in [CHANGELOG](CHANGELOG.md). Install from [npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases).
+- **Latest release** `v0.7.70` (2027-01-02) lets you load a local streaming Zipformer2 model for Chinese from the host configuration. You can also prefetch just the built-in Chinese streaming model, VAD and Chinese VITS. Full history in [CHANGELOG](CHANGELOG.md). Install from [npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases).
 - **Verification boundary**: CI covers types, tests, committed build artifacts and fresh-install imports; it does not replace real-microphone acoustics or hardware acceptance. Declared range is `>=0.1.1-rc.2 <0.5.0-0`; unlisted versions are not promised.
 
 ---
@@ -164,7 +164,7 @@ For bug reports, enter voice mode and click **Copy diagnostics** in the status b
 | --- | --- |
 | [Chinese user guide](plugin/dsh-voice-mode/README.md) | Full 37-key settings table, online presets & local model config, API routes, permissions, security, development |
 | [English user guide](plugin/dsh-voice-mode/README.en.md) | Full user, configuration, privacy and developer guide |
-| [Local model cache and offline reuse](plugin/dsh-voice-mode/README.en.md#local-model-cache-and-offline-reuse) | `cacheDir` pinned-list offline reuse works in `v0.7.69`; `customStreamingAsr` applies only to the unpublished `main` branch |
+| [Local model cache and offline reuse](plugin/dsh-voice-mode/README.en.md#local-model-cache-and-offline-reuse) | Reuse pinned models with `cacheDir` or select a local Chinese streaming Zipformer2 model with `customStreamingAsr`. |
 | [Compatibility contract](docs/compat-contract.md) | Verified `dsh` version matrix, OS/architecture/browser support and known boundaries |
 | [Documentation index](docs/README.md) | ADRs (0001–0018), compatibility, QA, maintenance state and discovery-entry audit |
 | [CHANGELOG.md](CHANGELOG.md) | Release history |

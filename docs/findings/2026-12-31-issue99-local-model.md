@@ -1,15 +1,13 @@
 # Issue #99 本地模型：固定缓存离线说明、自定义流式 Zipformer2 与微软 Speech Pack 边界
 
-> 状态：**B2 未发布**。A 文档已提交（`3c4ffda`，后续 `0d2ae5f` 修正）；B1 已由 Codex ACCEPT 并提交 `5f63b93`；B2 产品接入已由 Codex 内部验收 ACCEPT，初始提交 `6e85cf6`，修订提交 `bbefdbe`（本文档随后同步）。版本仍为 `v0.7.69`，未发布、未改 `CHANGELOG.md`。本文只陈述当前实现与已验证事实，不构成发布验收。
->
-> 2026-12-31 的 B2 基线为 `bbefdbe`。2027-01-01 在 `43d6531` 上补充宿主强退回收、Linux 内存限制和离线验证，发布门槛见第 4 节。
+> 固定模型缓存与自定义中文流式 Zipformer2 已纳入 `v0.7.70` 发布范围。分发进度见 [STATE](../rules/STATE.md)。自定义模型从 `5f63b93` 的隔离实验接入宿主（`6e85cf6`、`bbefdbe`），后续补充宿主强退回收、Linux 内存限制和 [Windows 桌面运行时验收](https://github.com/qishuilalala/dsh-voice-mode/pull/100)。第 4 节区分运行时实测与尚未覆盖的真机环境。
 
 ## 1. 诉求与范围
 
 | 线 | Issue #99 诉求 | 本次处理 | 状态 |
 | --- | --- | --- | --- |
-| **A** | 本地固定模型缓存与离线复用缺少说明，用户不知道如何复用已下载模型 | 插件中英 README 增补 `cacheDir` 默认路径、固定清单、锚点/校验/重下/降级、离线准备与清理边界；根 README 导航补入口 | 已提交；Windows 正式包离线实测仍待补 |
-| **B** | 希望指定另一套本地模型目录（自定义 encoder / decoder / joiner / tokens） | 宿主配置 `customStreamingAsr`（host-only），仅覆盖 `zh` 流式识别，限定为本地 sherpa-onnx 流式 Zipformer2 目录；独立子进程加载，失败不静默回退内置 `zh` | B1 已提交；B2 内部验收通过（`6e85cf6` + `bbefdbe`）；未发布 |
+| **A** | 本地固定模型缓存与离线复用缺少说明，用户不知道如何复用已下载模型 | 插件中英 README 增补 `cacheDir` 默认路径、固定清单、锚点/校验/重下/降级、离线准备与清理边界；根 README 导航补入口 | Windows 官方 Electron 已验证 v0.7.69 冷启动、缺件、清单摘要不符和恢复，断网采用应用层模拟 |
+| **B** | 希望指定另一套本地模型目录（自定义 encoder / decoder / joiner / tokens） | 宿主配置 `customStreamingAsr`（host-only），仅覆盖 `zh` 流式识别，限定为本地 sherpa-onnx 流式 Zipformer2 目录；独立子进程加载，失败不静默回退内置 `zh` | 已合入 `main`，验证结果见第 4 节 |
 | **C** | 询问能否使用 Windows 自带的微软 Speech Pack 模型 | 取得中文 Speech Pack 1.0.21.0 样本做只读加载与图结构检查；不能通过改目录复用，**不作兼容承诺**；报告的 1.0.23.0 未实测 | 仅答复与证据，不进入实现 |
 
 **本次范围外**：微软 Speech Pack 适配、任意 RNN-T / CTC / Paraformer / NeMo、自定义 SenseVoice、`en` 自定义模型、多模型槽位、目录选择器/路径 UI、运行期热切换、自定义目录下载/修复/清理/复制、共享可写/同步/网络盘、通用 RPC/多进程池/sidecar。
@@ -110,7 +108,7 @@ B1 真实子进程 + VITS 合成短句结果（Linux、WASM、sherpa-onnx 2.0.4�
 
 **macOS arm64，Node 22.24.0（2027-01-01）**
 
-- 从 npm 取回 `dsh-voice-mode@0.7.69`，核对包摘要与 [STATE](../rules/STATE.md) 一致。该包支持 `cacheDir`，不含 `customStreamingAsr`。在中文带空格的缓存目录中，用包内 `verifyCachedModel` 分别核对中文流式模型四个文件，缺件、错误内容均返回 false，匹配清单时返回 true。这只验证缓存判定，不覆盖 Windows 断网冷启动。
+- 从 npm 取回 `dsh-voice-mode@0.7.69`，核对包摘要与 [当时的 STATE](https://github.com/qishuilalala/dsh-voice-mode/blob/14a6537/docs/rules/STATE.md) 一致。该包支持 `cacheDir`，不含 `customStreamingAsr`。在中文带空格的缓存目录中，用包内 `verifyCachedModel` 分别核对中文流式模型四个文件，缺件、错误内容均返回 false，匹配清单时返回 true。这只验证缓存判定，不覆盖 Windows 断网冷启动。
 - 用模拟的宿主注册接口分别加载 npm 正式包与本地构建，关闭 SenseVoice，拦截并拒绝 `fetch`。正式包中，`tokens.txt` 缺失或摘要错误时，模型重试均尝试联网并返回 `ok: false`，恢复文件后无需联网即成功。候选构建的自定义模型从 `loading` 进入 `ready`，未调用 `fetch`。自定义目录缺少 encoder 时，运行时返回 503，未回退到内置中文。
 - 宿主为自定义识别子进程保留独立管道。子进程在导入 sherpa 前启动工作线程监听管道断开，即使识别占住主线程也能结束自身进程。分别让模拟库在导入、创建识别器和解码时同步阻塞，确认进入阻塞后再强制结束临时宿主。对照 `43d6531` 在导入和解码两种情形下 900 ms 后子进程仍存活，修复版均已退出。
 - 在 Node 18.20.8、22.24.0、24.21.0 各用一次真实中文模型，在加载期间强制结束临时宿主，三次均确认子进程退出。正常关闭对照的退出码均为 0。
@@ -128,23 +126,21 @@ B1 真实子进程 + VITS 合成短句结果（Linux、WASM、sherpa-onnx 2.0.4�
 - [Windows Server 2025，Node 22.24.0](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53163561515/job/164629375743) 在 `c12fe7a` 通过 30 项，含中文空格路径、junction 与尾点目录别名、同步阻塞时宿主强退回收。该次没有 VITS 缓存，跳过两项语音测试，当时还没有 Job Object 限制。
 - 现有实现用 Windows Job Object 把每个自定义识别进程的提交内存限制在 2 GiB，在导入识别库前加入并回读限制。仅在 x64、ARM64 的识别子进程使用同架构的 Koffi 3.6.0 平台包。通用包的安装脚本会使 pnpm 11 严格安装失败，平台包没有安装脚本。直接使用平台包依赖其原生接口，升级需在 Windows 复跑。测试在加载时查询实际 Job 并验证小额申请成功、超限申请失败。
 - [Windows 桌面验收](../../.github/workflows/asr-desktop.yml) 安装固定摘要的官方 Windows x64 桌面端，使用 Electron 的 Node 模式和真实中文模型验证子进程。单独用正式包的模型重试接口模拟断网，覆盖缺件、坏摘要和恢复。只在临时目录操作，不改个人缓存。该任务不涉及桌面界面、真实麦克风或用户目录 ACL。
-- 在 `90df7cb` 上，[Windows Node 22](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53166387720/job/164638279486) 通过 32 项，[官方桌面端 0.4.0-rc.2](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53166387916/job/164638279231) 的 Electron 44.11.5 / Node 24.22.3 通过 33 项。两者均实测 4 KiB 申请成功、超额提交被系统拒绝、平台绑定缺失时不加载模型，以及 junction、尾点别名和三种阻塞时强退回收。桌面运行时另外使用模型 1 与 VITS 合成短句，识别出尾词「散步」，重置与新流输出一致。模型 2 未在该运行器上测试。正式包缺词表和摘要错误时各有两次网络请求被拦截，恢复后零请求加载成功。
+- [Windows Node 22](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53167008767/job/164640227062) 在 `feab704` 上通过 32 项。[官方桌面端 0.4.0-rc.2](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53167008727/job/164640226268) 的 Electron 44.11.5 / Node 24.22.3 通过 33 项，使用分发入口 `lib/asr-child.mjs`。两者均实测 4 KiB 申请成功、超额提交被系统拒绝、平台绑定缺失时不加载模型，以及 junction、尾点别名和三种阻塞时强退回收。
+- 桌面运行时以模型 1 识别 VITS 合成短句，识别出「散步」，重置与新流输出一致。模型 2 未在该运行器上测试。`v0.7.69` 正式包在独立进程冷启动时无下载请求。缺词表和摘要错误时各有两次网络请求被拦截，恢复后零请求加载成功。
 
-**未验证 / 发布门槛**：
+**适用环境与未验证项**
 
 - 官方 Windows x64 安装包在 Windows Server 2025 CI 已验证 `ELECTRON_RUN_AS_NODE`、子进程与识别链路。尚未在用户的 Windows 11 桌面通过实际界面、个人目录权限和麦克风验证，Windows ARM64 也未实测。
-- Linux 仅验证了预设 cgroup v2 的部署，未配置时没有额外硬上限。发布时须核对目标环境。
+- Linux 仅验证了预设 cgroup v2 的部署，未配置时没有额外硬上限。部署到具体宿主前须核对其内存组和额度。
 - 微软 Speech Pack 1.0.23.0 未取得/未测。
 - A 的 Windows 缺件、摘要错误与恢复采用应用层断网模拟，未切断 Windows 物理网络。
-- B2 已通过 Codex 内部验收并提交（`6e85cf6` + `bbefdbe`），但未发布、未改版本号与 `CHANGELOG.md`；正式发布仍须补齐上述验收。
+- 本轮以官方运行时、真实模型、合成语音及模拟宿主复核可交付功能。未验证的桌面交互和硬件环境单列，不据此承诺全平台兼容。
 
-## 5. 范围外、延期与恢复点
+## 5. 范围外与复验方法
 
 **范围外**包括微软 Speech Pack、任意第三方 RNN-T/CTC/Paraformer/NeMo、SenseVoice 自定义、`en` 自定义、多模型槽位、目录选择器、热切换、共享/同步/网络盘、自定义目录的下载/修复/清理/复制、用户自填 SHA、全量 ONNX 算子/metadata/词表 ID 校验、磁盘快照与模型文件描述符传递。
 
-**恢复点（下一步）**：
+**复验方法**
 
-1. B2 代码（`6e85cf6` + `bbefdbe`）与本文档已提交；不发布、不升版本、不改 `CHANGELOG.md`。
-2. 核对实际 Linux 部署的内存限制，复核 Windows Desktop 运行器的内存、路径、离线和宿主退出结果。
-3. 对 Windows 11 真机上仍未覆盖的用户目录、麦克风与交互行为保留单独的验收记录。
-4. 上述门槛全部有证据后，才讨论版本号、CHANGELOG 与发布；复跑命令：`cd plugin/dsh-voice-mode && node test/asr-custom-host.test.mjs && node test/asr-custom-model.test.mjs && node test/asr-child.test.mjs`，以及 `pnpm run build && pnpm run typecheck && pnpm test`、`bash scripts/verify-install.sh`、仓库根 `git diff --check`。
+在 `plugin/dsh-voice-mode` 运行 `node test/asr-custom-host.test.mjs`、`node test/asr-custom-model.test.mjs`、`node test/asr-child.test.mjs`。发布前复跑 `pnpm run build && pnpm run typecheck && pnpm test`、`bash scripts/verify-install.sh` 及仓库根目录的 `git diff --check`。Windows 官方运行时验收见 [ASR desktop 工作流](../../.github/workflows/asr-desktop.yml)。

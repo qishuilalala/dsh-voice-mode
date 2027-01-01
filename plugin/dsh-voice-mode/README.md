@@ -227,7 +227,7 @@ dsh plugin --profile web add .
 模型来源有两条路径，互不替代：
 
 - **固定清单（`cacheDir`）**：`v0.7.69` 可用。插件内置清单内的模型，按固定 SHA256 校验与下载，可提前放入缓存目录离线复用；见下节。
-- **自定义本地模型目录（`customStreamingAsr`，仅宿主配置）**：仅适用于尚未发布的 `main` 分支。仅覆盖中文流式识别（`zh`）槽位，在宿主配置里指定一套本地 sherpa-onnx 流式 Zipformer2 模型目录；适用范围、信任边界与失败行为见「自定义本地流式模型目录」。
+- **自定义本地模型目录（`customStreamingAsr`，仅宿主配置）**：从 `v0.7.70` 起可用。仅覆盖中文流式识别（`zh`）槽位，在宿主配置里指定一套本地 sherpa-onnx 流式 Zipformer2 模型目录；适用范围、信任边界与失败行为见「自定义本地流式模型目录」。
 
 固定清单与自定义目录是两条路径；后者的适用范围见下，不代表支持任意模型目录。自定义目录不会进入插件的下载、修复、摘要不符重下或清理流程，也不影响 `en`（始终使用内置 Kroko）。
 
@@ -277,7 +277,7 @@ dsh plugin --profile web add .
 **离线准备**（二选一）：
 
 - 在插件包目录联网运行 `npm run prefetch -- --cache-dir "D:/语音模型/缓存"`。该命令当前会预取清单内**全部**模型（约 1GB，包含中英文流式、VAD、SenseVoice 与本地 TTS），并逐文件校验 SHA256；不需要的模型可事后从缓存目录删除。macOS/Linux 上把路径换成对应 POSIX 路径即可。
-- 在尚未发布的 `main` 分支，若只需要中文流式识别、VAD 和中文 VITS，可运行 `npm run prefetch -- --zh-streaming --cache-dir "D:/语音模型/缓存"`（约 300 MB）。离线使用这组文件时请关闭 SenseVoice。`v0.7.69` 不识别这个开关，仍会预取全部模型。
+- 从 `v0.7.70` 起，若只需要中文流式识别、VAD 和中文 VITS，可运行 `npm run prefetch -- --zh-streaming --cache-dir "D:/语音模型/缓存"`（约 300 MB）。离线使用这组文件时请关闭 SenseVoice。`v0.7.69` 不识别这个开关，仍会预取全部模型。
 - 从另一台机器复制同一目录结构（保留 `<cacheDir>/csukuangfj/<仓库>/<文件>`），并确认每个文件的 SHA256 与固定清单一致。
 
 **加载行为**：宿主按固定 SHA256 校验缓存文件，命中即直接使用；缺失会尝试联网下载，摘要不符时会尝试删除本地文件并按需重新下载（`.part` 断点续传仅用于未完成的下载）。若离线或无法补齐，对应能力进入失败/降级：SenseVoice 按现有逻辑回退流式定稿，VAD 缺失影响端点/打断提示，状态条会提示模型下载失败。完全离线使用前必须把所需模型准备齐全且摘要一致。
@@ -296,7 +296,7 @@ dsh plugin --profile web add .
 
 除固定清单外，宿主配置还可用 `customStreamingAsr` 指定一套本地 **sherpa-onnx 流式 Zipformer2** 模型目录，只覆盖中文流式识别（`zh`）槽位；`en` 始终使用内置 Kroko。该配置只在宿主配置中生效，不进入设置面板、`/config`、SSE 或客户端载荷。
 
-`v0.7.69` 请用上面的 `cacheDir`。以下配置仅适用于 `main` 分支，尚未发布。
+以下配置需要 `v0.7.70` 或更高版本。`v0.7.69` 请用上面的 `cacheDir`。
 
 在 `voice-mode` 插件条目的 `config` 下配置（Windows 用单引号保留反斜杠，也可写正斜杠）：
 
@@ -313,6 +313,7 @@ dsh plugin --profile web add .
 ```
 
 - `dir`：本机绝对目录（Windows 需显式盘符，如 `D:\语音模型\zh-zipformer2`；不接受相对路径、UNC/网络路径或设备路径）。
+- 请填写真实路径。插件也会检查父目录，路径中有符号链接或 Windows 目录联接（junction）会导致加载失败。例如 macOS 的 `/var` 指向 `/private/var`，请使用解析后的完整路径。
 - `encoder` / `decoder` / `joiner` / `tokens`：`dir` 内的**单层文件名**（不含路径分隔符），四者互不相同；四份文件须来自同一次导出、相互配套。
 - 模型须满足当前流式接口：16 kHz、80 维声学特征、sherpa-onnx 流式 Zipformer2 transducer（encoder / decoder / joiner 三图 + tokens）。
 - 仅 `zh` 槽位生效；`en` 始终为内置 Kroko，不支持多个自定义槽位。
@@ -333,7 +334,7 @@ dsh plugin --profile web add .
 
 **Windows 内存限制。** x64 和 ARM64 的自定义识别子进程在加载模型前加入独立的 Job Object，每个进程的提交内存上限为 2 GiB。安装插件时请保留对应架构的可选依赖 `@koromix/koffi-win32-x64` 或 `@koromix/koffi-win32-arm64`。依赖缺失、架构不支持或系统不允许加入该组时，自定义模型会启动失败。内置模型不依赖此功能。
 
-**Windows 官方桌面版仍待真机验收。** 跨平台进程测试覆盖了加载与解码时强退宿主的情况。Windows ARM64 仍未实测。
+**Windows 验证范围。** 已在 Windows Server 2025 x64 上使用官方桌面版 0.4.0-rc.2 的 Electron 运行时验证本地识别、内存上限与宿主强退后的子进程回收。尚未验证 Windows 11 实际界面、用户目录权限、麦克风和 Windows ARM64。
 
 ---
 

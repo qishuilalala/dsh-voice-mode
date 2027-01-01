@@ -226,7 +226,7 @@ Rules starting or ending with ASCII letters/digits match whole words only (`sina
 There are two separate model sources:
 
 - **Pinned list (`cacheDir`)**: available in `v0.7.69`. Models in the plugin's built-in list, verified and downloaded against pinned SHA256 digests, and reusable offline by pre-populating the cache; see the next subsection.
-- **Custom local model directory (`customStreamingAsr`, host config only)**: applies only to the unpublished `main` branch. Covers only the Chinese streaming (`zh`) slot. Specify a local sherpa-onnx streaming Zipformer2 model directory in host configuration; see "Custom local streaming model directory" for scope, trust boundary and failure behaviour.
+- **Custom local model directory (`customStreamingAsr`, host config only)**: available since `v0.7.70`. Covers only the Chinese streaming (`zh`) slot. Specify a local sherpa-onnx streaming Zipformer2 model directory in host configuration; see "Custom local streaming model directory" for scope, trust boundary and failure behaviour.
 
 The pinned list and custom directories are two separate paths; the scope of the latter is described below and does not mean arbitrary model directories are supported. Custom directories never enter the plugin's download, repair, digest-mismatch re-download or cleanup paths, and do not affect `en` (always built-in Kroko).
 
@@ -276,7 +276,7 @@ SHA256 of the four Chinese streaming files (for manual verification; for all oth
 **Preparing offline** (either way):
 
 - From the plugin package directory, run `npm run prefetch -- --cache-dir "D:/语音模型/缓存"` with network access. It currently prefetches **every** model in the pinned list (about 1 GB, including both streaming models, VAD, SenseVoice and local TTS) and verifies each file's SHA256; models you do not need can be deleted afterwards. On macOS/Linux, substitute a POSIX path.
-- On the unreleased `main` branch, run `npm run prefetch -- --zh-streaming --cache-dir "D:/语音模型/缓存"` for Chinese streaming ASR, VAD and Chinese VITS only (about 300 MB). Turn off SenseVoice for offline use with this subset. Version `0.7.69` ignores this flag and downloads all models.
+- Starting in `v0.7.70`, run `npm run prefetch -- --zh-streaming --cache-dir "D:/语音模型/缓存"` for Chinese streaming ASR, VAD and Chinese VITS only (about 300 MB). Turn off SenseVoice for offline use with this subset. Version `0.7.69` ignores this flag and downloads all models.
 - Or copy the same tree from another machine (keep `<cacheDir>/csukuangfj/<repo>/<file>`) and ensure every file's SHA256 matches the pinned list.
 
 **Loading behaviour**: the host verifies each cached file against its pinned SHA256 and uses it directly on a match. A missing file triggers an online download attempt; on a digest mismatch the host attempts to delete the local file and re-download as needed (`.part` resume applies only to unfinished downloads). If the host is offline or cannot obtain the file, the corresponding capability fails or degrades: SenseVoice falls back to streaming finalization as before, a missing VAD affects endpointing/barge-in hints, and the status bar reports a model download failure. For fully offline use, every needed model must be present and matching before going offline.
@@ -295,7 +295,7 @@ SHA256 of the four Chinese streaming files (for manual verification; for all oth
 
 In addition to the pinned list, host configuration can use `customStreamingAsr` to point at a local **sherpa-onnx streaming Zipformer2** model directory for Chinese streaming recognition (`zh`) only; `en` always uses built-in Kroko. This setting takes effect only in host configuration and is not exposed in the Settings panel, `/config`, SSE or client payloads.
 
-On `v0.7.69`, use `cacheDir` above. The following configuration applies only to the `main` branch and has not been released.
+This configuration requires `v0.7.70` or later. On `v0.7.69`, use `cacheDir` above.
 
 Configure it under `config` of the `voice-mode` plugin entry (single quotes keep Windows backslashes; forward slashes also work):
 
@@ -312,6 +312,7 @@ Configure it under `config` of the `voice-mode` plugin entry (single quotes keep
 ```
 
 - `dir`: an absolute local directory (on Windows use an explicit drive letter, e.g. `D:\语音模型\zh-zipformer2`; relative paths, UNC/network paths and device paths are rejected).
+- Use the resolved path. The plugin checks parent directories too, so a symlink or Windows junction anywhere in the path can prevent loading. For example, on macOS use `/private/var` where `/var` is a symlink to it.
 - `encoder` / `decoder` / `joiner` / `tokens`: **single-level file names** inside `dir` (no path separators), all distinct; the four files must come from the same export and match each other.
 - The model must match the current streaming interface: 16 kHz, 80-dim acoustic features, sherpa-onnx streaming Zipformer2 transducer (encoder / decoder / joiner graphs + tokens).
 - Applies to the `zh` slot only; `en` is always built-in Kroko, and multiple custom slots are not supported.
@@ -332,7 +333,7 @@ Configure it under `config` of the `voice-mode` plugin entry (single quotes keep
 
 **Windows memory limit.** On x64 and ARM64, each custom recognition process joins a dedicated Job Object before loading the model. The limit is 2 GiB of committed memory per process. Keep the optional dependency for your architecture, `@koromix/koffi-win32-x64` or `@koromix/koffi-win32-arm64`. The custom model cannot start if the dependency is missing, the architecture is unsupported or Windows prevents job assignment. Built-in models do not need this feature.
 
-**Pre-release testing** covers forced host termination during loading and decoding. The Windows desktop app still needs hands-on testing. Windows ARM64 is untested.
+**Windows testing.** We verified local recognition, the memory limit and child exit after forced host termination using the official 0.4.0-rc.2 desktop Electron runtime on Windows Server 2025 x64. The Windows 11 UI, user directory permissions, microphones and Windows ARM64 remain untested.
 
 ---
 
