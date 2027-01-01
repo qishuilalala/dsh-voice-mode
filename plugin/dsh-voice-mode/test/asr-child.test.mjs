@@ -4,7 +4,8 @@
  *
  * 结构：
  *  1) 真编译 src/asr-child-client.ts / src/asr-child.ts；用最小 mock 子进程测协议、超时、
- *     死亡、背压/上限、迟到消息、环境变量白名单、dispose 强杀与真实子进程的父端断开退出；
+ *     死亡、背压/上限、迟到消息、环境变量白名单、dispose 强杀、真实子进程的父端断开退出，
+ *     以及临时父进程被强杀后，import / 同步加载 / decode 阻塞中的子进程不得留下孤儿；
  *  2) 合成含外部数据的 ONNX 验证子进程在加载前拒绝，并验证 managedPaths 贯通客户端 init；
  *  3) 本机缓存存在时自动跑两套真实中文流式模型（第一套缓存复制改名、第二套 /tmp/issue99-model2b
  *     或 DSHVM_ASR_CHILD_MODEL2_DIR）+ VITS 合成中文短句，验证 init/短静音探针、非空 partial、
@@ -12,7 +13,8 @@
  *     缓存缺失打印 SKIP 并以 0 退出，不联网、不改缓存。
  */
 import assert from 'node:assert/strict'
-import { fork, spawnSync } from 'node:child_process'
+import { fork, spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { createHash } from 'node:crypto'
 import { build } from 'esbuild'
 import {
@@ -24,6 +26,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -49,6 +52,13 @@ const waitFor = async (pred, ms = 3000, label = 'condition') => {
     if (Date.now() > end) throw new Error(`等待超时：${label}`)
     await new Promise((r) => setTimeout(r, 20))
   }
+}
+
+// POSIX 超时终止会留下 SIGTERM；Windows 无 POSIX 信号，只把真实退出当作通过条件。
+const assertForcedExit = (client) => {
+  assert.equal(client.exited, true)
+  assert.equal(client.childPid, undefined)
+  if (process.platform !== 'win32') assert.equal(client.lastExitSignal, 'SIGTERM')
 }
 
 const expectRejectCode = async (promise, code) => {
@@ -334,9 +344,7 @@ try {
       assert.equal(eb.code, 'asr_child_timeout')
       // 致命超时自行升级终止；直接等待终止流程确认退出，不依赖 dispose()
       await client.termination
-      assert.equal(client.exited, true)
-      assert.equal(client.childPid, undefined)
-      assert.equal(client.lastExitSignal, 'SIGTERM')
+      assertForcedExit(client)
       let dead = false
       try {
         process.kill(pid, 0)
@@ -675,7 +683,10 @@ try {
     fBytes(7, badGraph), // ModelProto.graph
     fBytes(14, metadataEntry), // ModelProto.metadata_props
   ])
-  const badModelDir = join(workDir, 'bad-model')
+  // 短路径 + 中文空格：Windows MAX_PATH 友好，macOS 同样覆盖 Unicode 模型目录。
+  const modelRoot = join(workDir, '语音 模型')
+  mkdirSync(modelRoot)
+  const badModelDir = join(modelRoot, 'bad-model')
   mkdirSync(badModelDir)
   writeFileSync(join(badModelDir, 'enc.onnx'), badEncoder)
   writeFileSync(join(badModelDir, 'dec.onnx'), fBytes(7, Buffer.alloc(0)))
@@ -687,12 +698,83 @@ try {
     fBytes(7, fBytes(5, goodTensor)), // Model.graph.initializer(TensorProto.raw_data)
     fBytes(14, metadataEntry),
   ])
-  const goodModelDir = join(workDir, 'good-model-synth')
+  const goodModelDir = join(modelRoot, 'good-model-synth')
   mkdirSync(goodModelDir)
   writeFileSync(join(goodModelDir, 'enc.onnx'), goodEncoder)
   writeFileSync(join(goodModelDir, 'dec.onnx'), fBytes(7, Buffer.alloc(0)))
   writeFileSync(join(goodModelDir, 'join.onnx'), fBytes(7, Buffer.alloc(0)))
   writeFileSync(join(goodModelDir, 'tokens.txt'), 'a\n')
+
+  const blockSync = (marker) => `
+        require('node:fs').writeFileSync(${JSON.stringify(marker)}, String(process.pid))
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15000)
+        process.exit(2)
+  `
+  const runHostKillWhileBlocked = async (label, mockSource) => {
+    const dir = join(workDir, label)
+    const mock = join(dir, 'node_modules', 'sherpa-onnx')
+    mkdirSync(mock, { recursive: true })
+    const marker = join(dir, 'loading.pid')
+    // 只有实际进入对应同步阻塞后，才允许测试结束宿主。超时自退避免失败时留下孤儿。
+    writeFileSync(join(mock, 'index.js'), mockSource(marker))
+    const child = join(dir, 'asr-child.mjs')
+    copyFileSync(childOut, child)
+    const host = join(dir, 'host.mjs')
+    writeFileSync(host, `
+      import { AsrChildClient } from '../asr-child-client.mjs'
+      const client = new AsrChildClient({ childPath: process.argv[3] })
+      await client.init({ dir: process.argv[2], encoder: 'enc.onnx', decoder: 'dec.onnx', joiner: 'join.onnx', tokens: 'tokens.txt' })
+    `)
+    const parent = spawn(process.execPath, [host, goodModelDir, child], { stdio: 'ignore' })
+    try {
+      await waitFor(() => existsSync(marker) && readFileSync(marker, 'utf8').length > 0, 10000, `${label} 同步阻塞开始`)
+      const pid = Number(readFileSync(marker, 'utf8'))
+      assert.ok(Number.isSafeInteger(pid) && pid > 1)
+      process.kill(pid, 0)
+      const exited = once(parent, 'exit')
+      assert.ok(parent.kill('SIGKILL'))
+      await exited
+      await waitFor(() => {
+        try {
+          process.kill(pid, 0)
+          return false
+        } catch (error) {
+          if (error.code !== 'ESRCH') throw error
+          return true
+        }
+      }, 3000, '宿主退出后子进程回收')
+    } finally {
+      if (!parent.killed) parent.kill('SIGKILL')
+    }
+  }
+
+  await t('宿主被强制结束时，正在同步 import sherpa 的识别子进程自行退出', async () => {
+    await runHostKillWhileBlocked('blocked-import', (marker) => `
+      ${blockSync(marker)}
+      exports.createOnlineRecognizer = () => { throw new Error('import 阻塞后不应创建 recognizer') }
+    `)
+  })
+
+  await t('宿主被强制结束时，正在同步加载模型的识别子进程自行退出', async () => {
+    await runHostKillWhileBlocked('blocked', (marker) => `
+      exports.createOnlineRecognizer = () => {
+        ${blockSync(marker)}
+      }
+    `)
+  })
+
+  await t('宿主被强制结束时，正在同步 decode 的识别子进程自行退出', async () => {
+    await runHostKillWhileBlocked('blocked-decode', (marker) => `
+      exports.createOnlineRecognizer = () => ({
+        createStream() { return { ready: false, acceptWaveform() { this.ready = true }, inputFinished() {}, free() {} } },
+        isReady(stream) { return Boolean(stream.ready) },
+        decode() { ${blockSync(marker)} },
+        getResult() { return { text: '' } },
+        free() {},
+      })
+    `)
+  })
+
   await t('真实 asr-child：encoder 外部数据在推理会话创建前拒绝（零 createOnlineRecognizer 调用）并退出', async () => {
     rmSync(createCallsLog, { force: true })
     rmSync(mockLoadedLog, { force: true })
@@ -776,6 +858,60 @@ try {
     skip('受管路径原始 .. 分量回归', '当前平台无 /proc/self/root')
   }
 
+  await t('指定无效的 DSHVM_ASR_CGROUP 时拒绝启动，不能在组外加载 sherpa', async () => {
+    const previous = process.env.DSHVM_ASR_CGROUP
+    const client = new AsrChildClient({ childPath: instrumentedChild })
+    rmSync(mockLoadedLog, { force: true })
+    try {
+      process.env.DSHVM_ASR_CGROUP = '/sys/fs/cgroup/../invalid'
+      if (process.platform === 'linux') {
+        await expectRejectCode(client.init(mockConfig), 'asr_child_exited')
+        await waitFor(() => client.exited, 2000, 'cgroup 配置被拒后退出')
+        assert.equal(client.lastExitCode, 1)
+      } else {
+        await expectRejectCode(client.init(mockConfig), 'asr_child_error')
+        assert.equal(client.childPid, undefined)
+      }
+      assert.equal(existsSync(mockLoadedLog), false)
+    } finally {
+      if (previous === undefined) delete process.env.DSHVM_ASR_CGROUP
+      else process.env.DSHVM_ASR_CGROUP = previous
+      await client.dispose()
+    }
+  })
+
+  if (process.platform === 'win32') {
+    await t('win32：junction 与尾点目录别名拒绝为 local_model_path_invalid，零推理调用', async () => {
+      const junctionDir = join(workDir, 'good-junc')
+      symlinkSync(goodModelDir, junctionDir, 'junction')
+      for (const dir of [junctionDir, goodModelDir + '.']) {
+        rmSync(createCallsLog, { force: true })
+        rmSync(mockLoadedLog, { force: true })
+        const client = new AsrChildClient({ childPath: instrumentedChild, execPath: process.execPath })
+        try {
+          await expectRejectCode(
+            client.init({
+              dir,
+              encoder: 'enc.onnx',
+              decoder: 'dec.onnx',
+              joiner: 'join.onnx',
+              tokens: 'tokens.txt',
+            }),
+            'local_model_path_invalid',
+          )
+          await waitFor(() => client.exited, 2000, 'win32 alias child exit')
+          assert.equal(client.lastExitCode, 1)
+          assert.equal(existsSync(mockLoadedLog), true, '应确认已加载 mock sherpa-onnx（计数有效）')
+          assert.equal(existsSync(createCallsLog), false, 'junction/尾点目录拒绝时不得调用 createOnlineRecognizer')
+        } finally {
+          await client.dispose().catch(() => {})
+        }
+      }
+    })
+  } else {
+    skip('win32 junction 与尾点目录别名拒绝', '仅 Windows 实测 junction')
+  }
+
   await t('子端响应编码上限：>12MiB 文本在 process.send 前被拦截并改发小错误，父端按应用错误处理', async () => {
     const client = new AsrChildClient({ childPath: ultraChild, execPath: process.execPath })
     try {
@@ -793,8 +929,10 @@ try {
       await client.reset('s')
       assert.equal(client.exited, false)
     } finally {
-      await client.dispose().catch(() => {})
+      await client.dispose()
     }
+    assert.equal(client.lastExitCode, 0)
+    assert.equal(client.lastExitSignal, null)
   })
 
   await t('feed 错误后同流进入失败边界（响应过大）：maxSegmentSamples=3 下 feed(3) 错误后 feed(1) 拒绝，reset 后可重建并校验 N+1', async () => {
@@ -1010,7 +1148,7 @@ try {
   }
 
   const runModelScenario = async ({ label, sourceDir, files, samplesA, samplesB, tail }) => {
-    const modelDir = join(workDir, `custom-${label}`)
+    const modelDir = join(modelRoot, `custom-${label}`)
     mkdirSync(modelDir)
     for (const key of ['encoder', 'decoder', 'joiner', 'tokens']) {
       copyFileSync(join(sourceDir, files[key].src), join(modelDir, files[key].dst))

@@ -6,6 +6,7 @@
  *  - 超时、退出、发送失败、进程错误统一 reject 所有 pending 并 kill 子进程；
  *  - feed 发送前检查 pending 数与排队原始 PCM 总量，超限直接拒绝稳定错误；
  *  - 子进程环境只保留最小白名单，不传 NPM_TOKEN/GH_TOKEN 等凭据；
+ *  - Linux 大小写精确透传 DSHVM_ASR_CGROUP；有设置但非 Linux 则拒绝；未设置保持原行为；
  *  - 所有错误只带稳定 code，不把文件路径/原始异常写进 message。
  */
 import { fork, type ChildProcess } from 'node:child_process'
@@ -135,6 +136,11 @@ const buildChildEnv = (source: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
     const value = lower.get(key.toLowerCase())
     if (value !== undefined) out[key] = value
   }
+  const cgroup = source.DSHVM_ASR_CGROUP
+  if (cgroup !== undefined) {
+    if (process.platform !== 'linux') throw new Error('asr_child_error')
+    out.DSHVM_ASR_CGROUP = cgroup
+  }
   return out
 }
 
@@ -258,14 +264,16 @@ export class AsrChildClient {
 
   private spawnChild(): ChildProcess {
     if (this.child) return this.child
-    const child = fork(this.childPath, [], {
-      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    // fd 4 只由宿主持有写端，强退时子进程可在识别线程之外收到 EOF。
+    const child = fork(this.childPath, ['--dsh-asr-parent-watch'], {
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc', 'pipe'],
       execArgv: [],
       env: buildChildEnv(process.env),
       ...(this.execPath ? { execPath: this.execPath } : {}),
     })
     this.child = child
     this.exitedFlag = false
+    child.stdio[4]?.on('error', () => {})
     child.on('message', (msg: unknown) => this.onChildMessage(child, msg))
     child.on('error', () => this.onChildError(child))
     child.on('exit', (code: number | null, signal: NodeJS.Signals | null) => this.onChildExit(child, code, signal))

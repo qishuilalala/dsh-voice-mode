@@ -7,13 +7,51 @@
  *  - reset：释放指定流（无 streamId 释放全部），幂等；
  *  - shutdown：释放全部并回执后退出；init 失败也回执后退出，便于父端处理死亡。
  * 协议固定 JSON IPC + base64；所有错误只回稳定码，不回传路径/原始异常。
+ * 父进程被强杀且主线程同步阻塞时，独立 worker 用 net.Socket 侦听固定 fd 4 的 EOF 并只终止本进程。
+ * Linux 若设置 DSHVM_ASR_CGROUP，须在导入 sherpa 前迁入该专用 cgroup；失败即退出，不改上限、不回显路径。
  */
-import sherpa_onnx from 'sherpa-onnx'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { Worker } from 'node:worker_threads'
 import {
   LocalModelError,
   validateLocalModelForLoad,
   type LocalModelDirConfig,
 } from './asr-local-model.ts'
+
+if (process.send && process.argv[2] === '--dsh-asr-parent-watch') {
+  // 用独立事件循环监听管道。阻塞式文件读取会拖住正常 shutdown。
+  const watch = new Worker(`
+    const { Socket } = require('node:net')
+    const exit = () => process.kill(process.pid, 'SIGKILL')
+    try {
+      const pipe = new Socket({ fd: 4, readable: true, writable: false })
+      pipe.on('end', exit).on('error', exit).resume()
+    } catch {
+      exit()
+    }
+  `, { eval: true })
+  watch.on('error', () => process.exit(1))
+  watch.unref()
+}
+
+// 管理员预设上限。这里只迁移当前进程，不能把宿主纳入同一额度。
+const group = process.env.DSHVM_ASR_CGROUP
+if (group !== undefined) {
+  try {
+    const root = '/sys/fs/cgroup'
+    if (process.platform !== 'linux' || !group.startsWith(root + '/') || group.split('/').includes('..')) process.exit(1)
+    if (realpathSync(group) !== group || !/^[1-9]\d*$/.test(readFileSync(`${group}/memory.max`, 'utf8').trim())) process.exit(1)
+    const membership = (pid: number) =>
+      readFileSync(`/proc/${pid}/cgroup`, 'utf8').match(/^0::(\/.*)$/m)?.[1]
+    const target = group.slice(root.length)
+    const host = membership(process.ppid)
+    if (!host || host === target || host.startsWith(target + '/')) process.exit(1)
+    writeFileSync(`${group}/cgroup.procs`, '0')
+    if (membership(process.pid) !== target) process.exit(1)
+  } catch {
+    process.exit(1)
+  }
+}
 
 interface OnlineStream {
   acceptWaveform(sampleRate: number, samples: Float32Array): void
@@ -29,7 +67,8 @@ interface OnlineRecognizer {
   free(): void
 }
 
-const { createOnlineRecognizer } = sherpa_onnx as unknown as {
+// sherpa 在导入时同步初始化 WASM，必须先启动管道监听线程。
+const { createOnlineRecognizer } = (await import('sherpa-onnx')).default as unknown as {
   createOnlineRecognizer(config: Record<string, unknown>): OnlineRecognizer
 }
 
