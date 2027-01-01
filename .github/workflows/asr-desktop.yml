@@ -1,0 +1,59 @@
+name: Windows desktop ASR
+
+# 约 600 MB。仅在修改 Windows 进程限制、验收脚本或手动触发时下载。
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/asr-desktop.yml'
+      - 'plugin/dsh-voice-mode/src/asr-win-job.ts'
+      - 'plugin/dsh-voice-mode/test/asr-offline.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: plugin/dsh-voice-mode
+        shell: pwsh
+    env:
+      DSHVM_MODEL_CACHE: ${{ github.workspace }}\语音 缓存
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm install -g pnpm@11
+      - run: pnpm install --frozen-lockfile
+      - run: npm install --prefix "$env:RUNNER_TEMP/stable" --ignore-scripts --no-audit --no-fund dsh-voice-mode@0.7.69
+      - name: Install the official desktop runtime
+        run: |
+          # SHA-512 from https://download.deepseek.com/dsh-desk/feeds/win-x64/nightly.yml
+          $setup = "$env:RUNNER_TEMP\dsh-setup.exe"
+          $target = "$env:RUNNER_TEMP\dsh-desktop"
+          $url = 'https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.4.0-rc.2-win-x64.exe'
+          curl.exe --fail --location --retry 2 --output $setup $url
+          if ($LASTEXITCODE) { throw 'Desktop download failed' }
+          $sha = '52b4da23b4df0077a72bcf1ca2f7f6228c55bc58c59e47db7a84ae1508de1a6fb4103853ef959a96660f68f0e3b7bf1a7cc332106f3ba89fcc64717ee736d154'
+          if ((Get-FileHash $setup -Algorithm SHA512).Hash -ne $sha) { throw 'Desktop SHA-512 mismatch' }
+          $installer = Start-Process $setup -ArgumentList '/S', "/D=$target" -PassThru
+          if (!$installer.WaitForExit(180000) -or $installer.ExitCode -ne 0) { throw 'Desktop installation failed' }
+          $exe = Get-Item "$target\DeepSeek Harness.exe" -ErrorAction Stop
+          "DSH_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Prefetch and verify pinned Chinese models
+        run: node scripts/prefetch.mjs --zh-streaming --cache-dir "$env:DSHVM_MODEL_CACHE"
+      - name: Exercise the released cache and candidate recognizer under Electron
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+          DSHVM_TEST_DESKTOP: '1'
+        run: |
+          & $env:DSH_EXE --expose-internals test/asr-offline.mjs "$env:RUNNER_TEMP/stable/node_modules/dsh-voice-mode" | Tee-Object -Variable cache
+          if ($LASTEXITCODE -ne 0 -or !($cache -match 'ASR 0.7.69 restored passed')) { throw 'Offline cache test failed' }
+          & $env:DSH_EXE --expose-internals test/asr-child.test.mjs | Tee-Object -Variable suite
+          if ($LASTEXITCODE -ne 0 -or !($suite -match 'Desktop Electron')) { throw 'Desktop recognizer test failed' }

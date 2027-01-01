@@ -9,7 +9,10 @@
  *     不锁 revision 时新装用户永远下不动（实测：3 个文件已漂移）。
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -215,6 +218,34 @@ t('prefetch 逐文件按 repo 精确比对（解析运行时 *_REPO 与 *_FILES�
     if (want !== sha) mismatched.push(repo + '/' + file + '：prefetch=' + sha.slice(0, 8) + '… 运行时=' + want.slice(0, 8) + '…')
   }
   assert.deepEqual(mismatched, [], '逐文件对应关系不一致（预下载会白下）：' + mismatched.join('；'))
+})
+
+t('--zh-streaming 只预取中文流式、VAD、VITS，默认仍全量，缺少缓存路径不落盘', () => {
+  const root = mkdtempSync(join(tmpdir(), '语音 模型 '))
+  const stub = join(root, 'offline.cjs')
+  writeFileSync(stub, 'globalThis.fetch = async () => { throw Error("offline") }')
+  const run = (...args) => spawnSync(process.execPath, ['--require', stub, join(here, '../scripts/prefetch.mjs'), ...args], {
+    cwd: root, env: { ...process.env, HOME: root, USERPROFILE: root, LOCALAPPDATA: root }, encoding: 'utf8', timeout: 15000,
+  })
+  try {
+    for (const args of [['--cache-dir'], ['--cache-dir', '--zh-streaming']]) {
+      const result = run(...args)
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /用法/)
+    }
+    assert.deepEqual(readdirSync(root), ['offline.cjs'])
+    const repos = (name, ...args) => {
+      const result = run('--cache-dir', join(root, name), ...args)
+      assert.equal(result.status, 1, '无网络时不得声称已下载')
+      return readdirSync(join(root, name, 'csukuangfj')).sort()
+    }
+    const zh = ['sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30', 'sherpa-onnx-vits-zh-ll', 'vad']
+    assert.deepEqual(repos('中文 缓存', '--zh-streaming'), zh)
+    assert.deepEqual(repos('all'), [...zh, 'sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06',
+      'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17', 'kokoro-int8-multi-lang-v1_1', 'kokoro-multi-lang-v1_1'].sort())
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 console.log(`\n${passed} passed`)

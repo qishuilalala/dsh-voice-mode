@@ -4,7 +4,8 @@
  * ASR（zipformer2 中文 ~160MB + 英文 Kroko ~71MB / VAD ~2MB / SenseVoice ~228MB）与本地 TTS
  * （vits-zh-ll ~130MB / kokoro int8 ~109MB）模型缓存。按运行时清单校验 SHA256。
  *
- * 用法：node scripts/prefetch.mjs [--cache-dir <path>]
+ * 用法：node scripts/prefetch.mjs [--cache-dir <path>] [--zh-streaming]
+ * --zh-streaming：只预取中文流式 Zipformer2 + VAD + 中文 VITS（约 300 MB，不含 SenseVoice）。
  */
 import { createHash } from 'node:crypto'
 import { createWriteStream, createReadStream, existsSync, realpathSync } from 'node:fs'
@@ -71,6 +72,11 @@ const MODELS = {
 }
 const HOST_PRIMARY = 'https://huggingface.co'
 const HOST_FALLBACK = 'https://hf-mirror.com'
+const ZH_STREAMING_REPOS = [
+  'csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30',
+  'csukuangfj/vad',
+  'csukuangfj/sherpa-onnx-vits-zh-ll',
+]
 
 // Kokoro revision 必须与 src/tts-local.ts 的 kokoroSpec 一致：上游 main 会替换同名文件，
 // 不锁 revision 时首轮单文件下载与树枚举都会校验失败（E0 报告 2026-11-18）。
@@ -187,19 +193,22 @@ async function downloadFile(repo, repoDir, file, expectedSha) {
 // Node 18 尚无 import.meta.main。仅直接执行时预下载，兼容通过符号链接启动。
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const argCache = process.argv.indexOf('--cache-dir')
-  const cacheDir = argCache !== -1 ? process.argv[argCache + 1] ?? defaultCacheDir() : defaultCacheDir()
+  const cacheDir = argCache === -1 ? defaultCacheDir() : process.argv[argCache + 1]
+  if (!cacheDir || cacheDir.startsWith('--')) {
+    console.error('用法：node scripts/prefetch.mjs [--cache-dir <path>] [--zh-streaming]')
+    process.exit(1)
+  }
+  const streaming = process.argv.includes('--zh-streaming')
   let ok = true
-  for (const [repo, files] of Object.entries(MODELS)) {
+  for (const repo of streaming ? ZH_STREAMING_REPOS : Object.keys(MODELS)) {
     const repoDir = join(cacheDir, repo)
     console.log(`模型仓库：${repo}（缓存 ${repoDir}）`)
     await mkdir(repoDir, { recursive: true })
-    let verified = true
-    for (const [file, sha] of Object.entries(files)) {
-      if (!(await downloadFile(repo, repoDir, file, sha))) verified = false
+    for (const [file, sha] of Object.entries(MODELS[repo])) {
+      if (!(await downloadFile(repo, repoDir, file, sha))) ok = false
     }
-    if (!verified) ok = false
   }
-
-  console.log(ok ? '\n预下载完成，可直接进入语音模式（本地朗读亦可用）。' : '\n预下载未完成，可稍后重试（断点续传）。')
+  const success = streaming ? '中文流式识别、VAD 和中文 VITS 已就绪，不含 SenseVoice。' : '预下载完成，可直接进入语音模式（本地朗读亦可用）。'
+  console.log(ok ? '\n' + success : '\n预下载未完成，可稍后重试（断点续传）。')
   process.exitCode = ok ? 0 : 1
 }
