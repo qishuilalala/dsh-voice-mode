@@ -108,3 +108,22 @@ jobs:
       - run: npm install -g pnpm@11
       - name: Audit (high and above)
         run: pnpm audit --audit-level high
+
+  # Issue #99：Windows 官方 Node 22 复跑 ASR 子进程单测（宿主强退、正常退出、中文空格模拟模型路径）。
+  # 复用现有 checkout / setup-node / frozen 安装；不构建 lib、不跑 bash 全量门禁。真实模型缓存缺失时测试自行 SKIP。
+  asr-child-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: plugin/dsh-voice-mode
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install
+        run: npm install -g pnpm@11 && pnpm install --frozen-lockfile
+      - name: ASR child process tests
+        run: node test/asr-child.test.mjs
