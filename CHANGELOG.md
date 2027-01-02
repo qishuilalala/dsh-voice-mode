@@ -7,6 +7,20 @@
 
 ## [Unreleased]
 
+## [0.7.71] - 2027-01-02
+
+### 新增
+
+- **内置在线 TTS 预设 `dafeiyu-tts`（[#103](https://github.com/qishuilalala/dsh-voice-mode/pull/103)）**：新增大肥鱼 TTS（Drama 3 中文情感语音，`https://tts.licoai.tech/tts-api/v1`，模型 `drama-3-tts`，默认音色 `deepseek`，收录 10 个官方音色并支持面板手填克隆音色 `dfyclone-*`）；保留既有按预设独立密钥与宿主 `0600` 存储边界，并验证方括号中文语气标签原样透传、尖括号标签照常剥离。感谢 [@CleverWing](https://github.com/CleverWing) 贡献。
+
+### 修复
+
+- **反代限流防绕过与 DoS 加固**：在 `src/security.ts` 抽出 `resolveClient`，统一替换 8 处按来源限流分桶；仅当直连方在可信代理名单（默认 loopback，支持宿主环境变量 `DSHVM_TRUSTED_PROXIES` 追加代理 IP）时从右向左解析并校验/归一化 `X-Forwarded-For`，畸形、空段、全可信或非可信直连一律回退 socket，防止客户端伪造前缀绕过限流或塞满 10k 键表。设置、密钥与模型写操作仍按 socket 来源判定并补充 `SECURITY.md` 部署鉴权边界。
+- **`/focus` 首次加载竞态退避**：仅对 HTTP 403 `unknown_session` 改为 4 档有界指数退避（`400/800/1600/3200ms`），绑定代次与 `AbortController`，切会话、隐藏标签页、释放或卸载立即中止在途请求与等待，同时容错非 JSON 403 响应。
+- **流式朗读异常终态防误读残句**：`tapActiveStream` 仅在自然 EOF 或正常 `finish`（`stop`、`tool-calls`，含消费者收到正常 `finish` 后立即 `break`）时刷新尾句；`aborted`、`error`、`max-tokens`、未知终态、迭代器抛错及提前退出不再朗读截断半句，并始终在 `finally` 回到聆听态。
+- **在线 TTS 预设停服与下线治理**：`OpenAiPreset` 支持预设级 `responseFormat`（优先级：显式配置 > 预设 > `mp3`）；保留全部既有预设 ID 与独立密钥，将已下线的 `groq-playai` 迁移至 Groq 官方替代 `canopylabs/orpheus-v1-english`（6 音色 + `wav`），并为 2027-01-06 停服的 `openai-official`、目录已下架 `openai/*` 的 `openrouter-openai` 及 `siliconflow-fish` 补充双语停服与迁移说明。
+- **设置面板体验修复**：消除方向词与布局相反的问题；首次加载期间渲染占位不再闪现默认值；`modelHost` 空值纳入下拉默认项不再错落自定义；尊重用户显式收起 `openaiAdvanced`；扩大 `?` 提示按钮与开关点击热区至至少 24×24px。
+
 ### 兼容
 
 - **覆盖 dsh `0.4.1-alpha.2`**（2027-01-01 发布；dist-tags `latest=0.4.0-rc.2`、`next=0.4.0-rc.2`、`alpha=0.4.1-alpha.2`）：Node 要求 `^24.22.3 || >=26.13.1`，cordis peer `~4.3.1-alpha.3`；锚点 8 项存在 + 1 项已登记例外、host/client 双 typecheck 通过、隔离 runtime 冒烟通过（Node 24.24.0，端口 3196）；L4 未单独跑。

@@ -4,12 +4,12 @@
 
 ## 版本与运行态
 
-- **最新正式版**为 [v0.7.70](https://github.com/qishuilalala/dsh-voice-mode/releases/tag/v0.7.70)（2027-01-02）。[发布工作流](https://github.com/qishuilalala/dsh-voice-mode/actions/runs/53169884118)通过。[npm](https://www.npmjs.com/package/dsh-voice-mode/v/0.7.70) 的 `latest=0.7.70`，`gitHead=3555b1f`，含 provenance。标签指向 [#101](https://github.com/qishuilalala/dsh-voice-mode/pull/101) 的产物提交，与合并提交 `7453ecd` 的文件一致。
+- **最新正式版**为 [v0.7.71](https://github.com/qishuilalala/dsh-voice-mode/releases/tag/v0.7.71)（2027-01-02），包含 `dsh 0.4.1-alpha.2` 兼容矩阵、反代 XFF 限流加固、`/focus` 指数退避、异常流尾句修复、在线 TTS 预设更新（含 [#103](https://github.com/qishuilalala/dsh-voice-mode/pull/103) 大肥鱼 TTS 与 Groq Orpheus 迁移）及设置面板 5 项体验修复。
 - [Issue #99](https://github.com/qishuilalala/dsh-voice-mode/issues/99#issuecomment-8286372272) 已答复并关闭。Windows 内存限制与桌面运行时验收见 [#100](https://github.com/qishuilalala/dsh-voice-mode/pull/100)，合并提交 `14a6537`。支持固定缓存离线复用、精简中文预取、通过宿主配置只读加载本地中文流式 Zipformer2。失败不静默回退。见[配置示例](../../plugin/dsh-voice-mode/README.md#本地模型缓存与离线复用)。
-- **验证**覆盖 7 个入库产物、宿主和客户端类型、131 个测试文件、全新安装及 Windows Server 2025 上官方桌面版的 Electron 运行时。[兼容契约](../compat-contract.md) 的上界为 `0.4.1-alpha.2`，矩阵 13/42/39。
+- **验证**覆盖 7 个入库产物、宿主和客户端类型、131 个测试文件、13 版锚点、pnpm/npm 全新安装、DSH `0.4.0-rc.1` 真实输入层 17 项、本地 VITS/ASR 离线门禁 10/10，以及 v0.7.70 的 Windows Server 2025 官方桌面版 Electron 运行时。[兼容契约](../compat-contract.md) 的上界为 `0.4.1-alpha.2`，矩阵 13/42/39。
 - **上次线上实测** 2026-12-31 14:22:34 重启 dsh.service（旧 PID 535319，2026-12-31 09:16:49 启动；新 PID 1035444），加载 `v0.7.69`（`buildTag=cfc556b`），dsh 核心仍 `0.3.0-rc.1`；`/voice-mode`、`/voice-mode/config`、`/voice-mode/settings`、`/voice-mode/models/status` 均 200；`/config` 实测 `buildTag=cfc556b`、`autoSend=true`、`mode=hold`、`noiseSuppression=true`、`llmCorrect=false`、`streamingAsrModel=zh`、`ttsEngine=mimo`、`bargeInMode=auto`、`silenceMs=1500`；`/settings` 为 `managedBy=plugin`，既有用户覆盖保留；client bundle rev `a5cbb670573e`、`BUILD_TAG=cfc556b`；启动后严重错误计数 0、`NRestarts=0`；本次重启由独立 transient 单元 `dsh-voice-restart-0769.service` 执行。
-- **回滚锚点**为上一正式版本 `v0.7.69`，当前正式版本 `v0.7.70`。未生成 npm 与 GitHub Release 的 `v0.7.66`、`v0.7.68` 不作回滚锚点。
-- **分发核验**已比对正式包全部 25 个文件。使用空缓存从官方 registry 安装 `dsh-voice-mode@0.7.70`（`--ignore-scripts`）并加载插件入口成功。该发布版本入库的宿主与客户端 BUILD_TAG 均为 `1c582d5`，npm 按标签提交重建后均为 `3555b1f`。DSH Store 仍为 `blocked`，检查版本 0.7.55 的 7 条既有审查项不影响 npm 和 GitHub Release。
+- **回滚锚点**为上一正式版本 `v0.7.70`，当前正式版本 `v0.7.71`。未生成 npm 与 GitHub Release 的 `v0.7.66`、`v0.7.68` 不作回滚锚点。
+- **分发核验**在 `v0.7.71` Release 工作流完成后复核 npm 正式包与 GitHub Release。上版 `v0.7.70`（`gitHead=3555b1f`）已通过空缓存安装与 25 文件核验。DSH Store 仍为 `blocked`，检查版本 0.7.55 的 7 条既有审查项不影响 npm 和 GitHub Release。
 
 ## 开放风险
 
@@ -19,7 +19,7 @@
 - **旧宿主输入层**：0.1.1/0.1.2/0.1.5/0.1.6 没有 `insertText`；保护态只能走 `setDraft` 失败后的找回，本轮新增了复制入口，但体验仍不如现代宿主原位插入。
 - **找回区与保守取舍**：迟到的同会话定稿会进入内存找回区并暂停后续口述的自动发送，新口述可能并入找回内容；找回区仅当前页面内存、最多 16 个会话，刷新/关页清空。普通文本里出现 `> ` 也会触发保护路径，跳过实时整稿回填、纠错和纯文字转发。
 - **Kroko 许可版本未确认**：上游只标 CC-BY-SA、未写版本；当前按运行时下载未修改权重 + NOTICE 署名/链接处理，商用前需确认。
-- **2027-01-02 未发布修复**已覆盖可信代理 XFF 限流、首次加载焦点退避与取消、异常流尾句、设置卡五项交互及七个在线预设的兼容和迁移提示。仅在本地测试，未改线上。反代仍须鉴权，慢会话、慢定稿、真实流终止事件及触控与主题待真机复核。见[复核报告](../findings/2026-12-15-adversarial-review.md#二2027-01-02-工作区复核尚未发布)。
+- **2027-01-02 修复（随 `v0.7.71` 发布）**已覆盖可信代理 XFF 限流、首次加载焦点退避与取消、异常流尾句、设置卡五项交互及 8 个在线预设的兼容和迁移提示。反代仍须鉴权，慢会话、慢定稿、真实流终止事件及触控与主题待真机复核。见[复核报告](../findings/2026-12-15-adversarial-review.md#二2027-01-02-复核与修复随-v0771-发布)。
 - **在线朗读**需留意 OpenAI 的 2027-01-06 停服时间。OpenRouter 原模型已下架，须手动更换模型与音色。Groq 旧 ID 改用 Orpheus 英文和 WAV，旧的显式模型、音色及格式覆盖仍会生效。见[迁移说明](../../plugin/dsh-voice-mode/README.md#openai-兼容在线-ttsttsengine-openai)。未做真实云合成。
 - **Issue #93 真机复核（2026-12-24）**：真实高底噪/回声环境、默认开启 `noiseSuppression` 与原生 AEC/外放打断的兼容性、400ms 尾窗对「朗读结束后立即抢话」的截字/回声残留、`llmCorrect` 独立模型的真实宿主调用仍需真机/产品复核。
 - **固定窗口测试锁**：默认测试仍含若干固定长度源码窗口锁，后续修改可能需要同步窗口。

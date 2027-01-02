@@ -17,16 +17,16 @@
 | 7 | **测试成本/保真度**：`host-fixes` 两条 sweep 行为用例真实等待 29s+29.2s；`slot-resilience` 把 `shell.overlay` 错当 `single`、延迟声明从未覆盖 | 测试侧仅将 30000ms 的 sweep interval 缩为 100ms（生产代码与其它定时器不变）；slot fake 按 0.3.0 真相改为 `list`，新增「更低 priority 抢占」「晚于 apply 声明」2 个行为用例；增加临时目录兜底清理 | `host-fixes` 单文件 3.73s（21 项全过；移除 finalizing 判据时守卫测试红）；slot-resilience 7 项通过；全量 123 文件通过（129.9s） |
 | 8 | **文档/状态漂移**：兼容契约顶部仍写 `0.3.0-rc.1`、32/29；根 README 上界旧；STATE 把发布提交与 tag 指向混写；`check-dsh-version.sh` 留有失效 awk 回退与过期计数 | 顶部矩阵同步 `0.3.0-rc.2` / 11/33/30；新增 `test/compat-contract-doc.test.mjs` 从 `verify-dual.sh` 复算顶部/README/STATE；修正 release 提交/tag 关系；清理本地脚本回退（该脚本不入库） | 新测试 3 项；`check:release-sync`/`check:engines`/`check:root-manifest` 均 exit 0 |
 
-## 二、2027-01-02 工作区复核（尚未发布）
+## 二、2027-01-02 复核与修复（随 v0.7.71 发布）
 
 | 项目 | 当前结果 | 验证与边界 |
 | --- | --- | --- |
 | 同机反代 | 设置、密钥、模型写操作继续检查 socket。宿主或反代必须鉴权，旧宿主须由代理提供鉴权。详见[安全策略](../../SECURITY.md)。 | 可信代理只参与限流，不授予权限。同机进程仍能自报合法 IP。未做生产代理联调。 |
 | XFF 分桶 | 八处按来源限流统一使用 `resolveClient`。从可信代理右端跳过可信跳点，首个非可信合法地址分桶，畸形、缺失或全可信回退 socket。 | `host-fixes` 覆盖直连、伪造前缀、可信多跳、映射地址与畸形长值。 |
 | 首次加载焦点 | 只在 403 `unknown_session` 时按 400、800、1600、3200 ms 补报。切会话、隐藏、释放或卸载取消旧代请求和等待。 | `mic-gesture` 验证慢恢复、耗尽、A→B→A 与取消。首次加载超大历史会话仍待真机复核。 |
-| 流结束 | 自然 EOF、`stop`、`tool-calls` 才朗读尾句。异常、截断、未知终态、迭代器抛错及消费者提前返回均丢弃残句并回到聆听。 | `focus-switch` 覆盖九种终态。无 finish 的自然 EOF 无法区分上游静默中断，仍需真实宿主事件复核。 |
+| 流结束 | 自然 EOF、`stop`、`tool-calls`（含收到正常 `finish` 后消费者立即 `break`）才朗读尾句。异常、截断、未知终态、迭代器抛错及消费者提前返回均丢弃残句并回到聆听。 | `focus-switch` 覆盖十一种终态。无 finish 的自然 EOF 无法区分上游静默中断，仍需真实宿主事件复核。 |
 | 设置卡 | 首载显示占位，空镜像对应默认选项，高级覆盖项可收起，切预设后恢复自动状态。提示去掉错误方向，帮助按钮与开关点击区域至少 24×24。 | `settings-deep-audit` 挂载组件并验证交互与样式，`i18n-protocol` 和 `strings-coverage` 检查双语。未复测真机触控及浅色主题。 |
-| 在线预设 | 七个 ID 与分预设密钥保留。Groq 改为 Orpheus 英文和 WAV，其他受影响预设增加迁移说明。 | 见[迁移说明](../../plugin/dsh-voice-mode/README.md#openai-兼容在线-ttsttsengine-openai)。已核公开目录并用本地 HTTP 模拟合成，未调用付费服务。 |
+| 在线预设 | 保留既有七个 ID 与分预设密钥并新增 `dafeiyu-tts`（[#103](https://github.com/qishuilalala/dsh-voice-mode/pull/103)）。Groq 改为 Orpheus 英文和 WAV，其他受影响预设增加迁移说明。 | 见[迁移说明](../../plugin/dsh-voice-mode/README.md#openai-兼容在线-ttsttsengine-openai)。已核公开目录并用本地 HTTP 模拟合成，未调用付费服务。 |
 
 ### 尚待实机复核
 

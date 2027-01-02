@@ -25,7 +25,7 @@
 ## Status
 
 - **Host & cross-platform compatibility**: anchors, dual host/client type checks and isolated runtime smoke verified for `dsh 0.1.1-rc.2` through `0.4.1-alpha.2` (matrix 13/42/39); see the [compatibility contract](docs/compat-contract.md) for evidence and boundaries.
-- **Latest release** `v0.7.70` (2027-01-02) lets you load a local streaming Zipformer2 model for Chinese from the host configuration. You can also prefetch just the built-in Chinese streaming model, VAD and Chinese VITS. Full history in [CHANGELOG](CHANGELOG.md). Install from [npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases).
+- **Latest release** `v0.7.71` (2027-01-02) hardens reverse-proxy rate limiting, focus retry backoff and stream termination handling, updates built-in online TTS presets (adds DaFeiYu TTS, migrates Groq to Orpheus WAV, notes OpenAI/OpenRouter deprecations), fixes 5 settings-panel UX issues, and covers `dsh 0.4.1-alpha.2`. Full history in [CHANGELOG](CHANGELOG.md). Install from [npm](https://www.npmjs.com/package/dsh-voice-mode) · [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases).
 - **Verification boundary**: CI covers types, tests, committed build artifacts and fresh-install imports; it does not replace real-microphone acoustics or hardware acceptance. Declared range is `>=0.1.1-rc.2 <0.5.0-0`; unlisted versions are not promised.
 
 ---

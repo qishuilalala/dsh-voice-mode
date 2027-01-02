@@ -25,7 +25,7 @@
 ## 当前状态
 
 - **宿主与跨平台兼容**：已对 `dsh 0.1.1-rc.2` 至 `0.4.1-alpha.2` 完成客户端注入锚点、宿主/浏览器双端类型检查与隔离运行态验证（矩阵 13/42/39）；完整版本证据、操作系统/架构/浏览器兼容表及未覆盖边界见[兼容契约](docs/compat-contract.md)。
-- **已发布版本** `v0.7.70`（2027-01-02）支持用宿主配置指定本地中文流式 Zipformer2 模型。使用内置模型时，可以只预取中文流式识别、VAD 和中文 VITS。完整历史见 [CHANGELOG](CHANGELOG.md)。从 [npm](https://www.npmjs.com/package/dsh-voice-mode) 安装，或查看 [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases)。
+- **已发布版本** `v0.7.71`（2027-01-02）加固反代限流、焦点退避与流式终态处理，更新在线 TTS 预设（新增大肥鱼 TTS、Groq 迁至 Orpheus WAV、同步 OpenAI/OpenRouter 停服迁移提示），修复设置面板 5 项交互细节，并纳入 `dsh 0.4.1-alpha.2` 实证矩阵。完整历史见 [CHANGELOG](CHANGELOG.md)。从 [npm](https://www.npmjs.com/package/dsh-voice-mode) 安装，或查看 [GitHub Releases](https://github.com/qishuilalala/dsh-voice-mode/releases)。
 - **验证边界**：CI 检查覆盖类型、单测、构建产物一致性与全新安装加载，不等同真实麦克风声学或全平台硬件验收；包声明范围为 `>=0.1.1-rc.2 <0.5.0-0`，未列于兼容契约的版本不做兼容承诺。
 
 ---
