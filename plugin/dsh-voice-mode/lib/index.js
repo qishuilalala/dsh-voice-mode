@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "1c582d5";
+globalThis.__DSHVM_BUILD_TAG__ = "1dc07a1";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -4785,7 +4785,43 @@ function createSherpaKokoroEngine(options) {
 }
 
 // src/security.ts
+import { isIP } from "node:net";
 var LOOPBACK_ADDRESSES = /* @__PURE__ */ new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+function normalizeIp(raw) {
+  const ip = raw.trim();
+  if (ip.length > 45 || ip.includes("%")) return "";
+  const family = isIP(ip);
+  if (family !== 6) return family === 4 ? ip : "";
+  const canonical = new URL(`http://[${ip}]`).hostname.slice(1, -1);
+  const mapped = /^::ffff:([\da-f]+):([\da-f]+)$/.exec(canonical);
+  if (!mapped) return canonical;
+  const high = parseInt(mapped[1], 16);
+  const low = parseInt(mapped[2], 16);
+  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+}
+function resolveClient(req, trustedProxies = (process.env.DSHVM_TRUSTED_PROXIES ?? "").split(",")) {
+  const remote = normalizeIp(req.socket.remoteAddress ?? "");
+  const socketLoopback = LOOPBACK_ADDRESSES.has(remote);
+  const direct = { key: remote || "unknown", socketLoopback, proxied: false, clientLoopback: socketLoopback };
+  const header = req.headers["x-forwarded-for"];
+  if (!remote || !header) return direct;
+  const trusted = new Set(LOOPBACK_ADDRESSES);
+  for (const raw of trustedProxies) {
+    const ip = normalizeIp(raw);
+    if (ip) trusted.add(ip);
+  }
+  if (!trusted.has(remote)) return direct;
+  const chain = Array.isArray(header) ? header.join(",") : header;
+  let end = chain.length;
+  while (end > 0) {
+    const start = chain.lastIndexOf(",", end - 1) + 1;
+    const ip = normalizeIp(chain.slice(start, end));
+    end = start - 1;
+    if (!ip) return direct;
+    if (!trusted.has(ip)) return { key: ip, socketLoopback, proxied: true, clientLoopback: false };
+  }
+  return direct;
+}
 function isLoopbackRequest(req) {
   const addr = req.socket.remoteAddress ?? "";
   return LOOPBACK_ADDRESSES.has(addr);
@@ -4932,7 +4968,7 @@ var en = {
   previewNameFirst: "Enter a voice ShortName first",
   previewDisabled: "Voice mode disabled (plugin enabled=false); preview unavailable",
   // 批 G 任务 6：本地 TTS 引擎未下载模型时禁用试听按钮 + 提示。
-  previewModelMissing: "Download the local model first (see the engine status above)",
+  previewModelMissing: "Download the local model in Read-aloud engine before previewing.",
   previewModelLoading: "Local model is downloading \u2014 please wait",
   previewPlayFail: "Preview failed: cannot play this voice",
   previewAutoplay: "Autoplay blocked \u2014 click preview again",
@@ -4946,26 +4982,25 @@ var en = {
   openaiPresetLabel: "Online preset",
   descOpenaiPreset: "Pick a preset to auto-fill base URL and model (usually just enter the API key); choose Custom to enter your own URL/model, or Follow config file to use profile openaiTts values. Click Test read-aloud to test inline",
   presetCustom: "Follow the config file",
-  presetCustomCustom: "Custom (fill below)",
-  presetCustomHint: "With this selected, configure any OpenAI-compatible service in the Endpoint / Model / API key fields below",
-  openaiAdvancedShow: "Custom endpoint / fallback API key",
+  presetCustomCustom: "Custom (manual entry)",
+  presetCustomHint: "With this selected, configure any OpenAI-compatible service in the Endpoint / Model / API key fields",
+  openaiAdvancedShow: "Advanced \xB7 Endpoint / model / fallback API key",
   openaiAdvancedHide: "Hide advanced overrides",
   voiceServerDefaultOption: "Server default voice",
   presetCosy: "SiliconFlow \xB7 CosyVoice2",
   presetFish: "SiliconFlow \xB7 Fish Speech 1.5",
   presetCosyNote: "About $7.15 per million UTF-8 bytes, ~150ms; text goes to api.siliconflow.cn",
-  presetFishNote: "About $15 per million UTF-8 bytes (billed per UTF-8 byte); text goes to api.siliconflow.cn",
+  presetFishNote: "If fish-speech-1.5 is retired, switch to CosyVoice2 or override the model in Advanced and choose a matching voice. Text goes to api.siliconflow.cn at about $15 per million UTF-8 bytes.",
   presetOpenrouter: "OpenRouter \xB7 OpenAI TTS",
-  presetOpenrouterNote: "Billed through the selected model; text goes to openrouter.ai; OpenAI terms require disclosing that the voice is AI-generated",
+  presetOpenrouterNote: "OpenRouter delisted openai/gpt-4o-mini-tts-2025-12-15. In Advanced, enter an available model such as minimax/speech-2.8-turbo or qwen/qwen3-tts-1.7b, then select a matching voice. Text goes to openrouter.ai at model rates. Disclose AI-generated speech.",
   presetOpenaiOfficial: "OpenAI official \xB7 gpt-4o-mini-tts",
-  presetOpenaiOfficialNote: "Billed at OpenAI list prices; text goes to api.openai.com; OpenAI terms require disclosing that the voice is AI-generated",
-  presetGroq: "Groq \xB7 PlayAI TTS",
-  presetGroqNote: "Billed at Groq prices; text goes to api.groq.com; English voices such as Fritz-PlayAI",
+  presetOpenaiOfficialNote: "OpenAI retires gpt-4o-mini-tts, tts-1 and tts-1-hd on 2027-01-06. The Realtime API is incompatible with /v1/audio/speech. Switch to SiliconFlow, Xiaomi MiMo, another OpenRouter model or a local engine. Text goes to api.openai.com at OpenAI rates. Disclose AI-generated speech.",
+  presetGroqNote: "Orpheus replaces the retired PlayAI model. WAV only. Keep each sentence to 200 characters or fewer. Text goes to api.groq.com at Groq rates.",
   presetSelfKokoro: "Self-hosted \xB7 Kokoro-FastAPI",
   presetSelfKokoroNote: "Local server (default 127.0.0.1:8880); no per-call fee; text stays on your network. You must deploy it first",
   presetSelfVllm: "Self-hosted \xB7 vLLM-Omni",
   presetSelfVllmNote: "Local server (default 127.0.0.1:8000); no per-call fee; text stays on your network. You must deploy it first",
-  presetKeyNote: "After picking one, fill the API Key field below (the profile openaiTts.apiKey/apiKeys still work). The key stays on the host and is never sent back to the browser",
+  presetKeyNote: "After picking one, fill the API Key field (the profile openaiTts.apiKey/apiKeys still work). The key stays on the host and is never sent back to the browser",
   presetKeySaved: "Saved (panel)",
   presetKeyFromConfig: "Configured (profile)",
   presetKeyMissing: "No key",
@@ -4979,7 +5014,7 @@ var en = {
   openaiApiKeyLabel: "API key",
   descOpenaiApiKey: "The key stays on the host (0600 settings file); it is never sent back to the browser and never logged. Empty = use the profile openaiTts.apiKeys[preset]/apiKey; a value here overrides it",
   openaiApiKeysLabel: "Per-preset keys (follow the preset)",
-  descOpenaiApiKeys: "One key per online preset: whichever preset is selected uses its own key. Empty entries fall back to the global key above, then the profile. Host-side only",
+  descOpenaiApiKeys: "One key per online preset: whichever preset is selected uses its own key. Empty entries fall back to the global key, then the profile. Host-side only",
   mimoApiKeyLabel: "MiMo API key",
   descMimoApiKey: "Xiaomi MiMo key (sent as the api-key header, not Bearer). Host-side only; empty = use the profile mimoTts.apiKey",
   secretSaved: "Saved",
@@ -5034,12 +5069,12 @@ var en = {
   engineEdge: "Edge cloud",
   engineOpenai: "OpenAI-compatible",
   engineMimo: "Xiaomi MiMo",
-  descVoiceOpenai: "Pick the online preset above first, then pick a voice from that service list below; for a custom endpoint, empty means the server default voice. A typed value overrides the list",
+  descVoiceOpenai: "Pick the online preset first, then pick a voice from its list; for a custom endpoint, empty means the server default voice. A typed value overrides the list",
   descVoiceMimo: "MiMo preset voice id (empty = mimoTts.voice from the config, default mimo_default). Presets: mimo_default, Mia, Chloe, Milo, Dean, plus four Chinese-named voices (Bingtang/Moli/Suda/Baihua) \u2014 enter them by their native Chinese names as listed on the MiMo docs",
   engineRemoteDown: "server unavailable",
   errMimoKeyMissing: "MiMo API key is not configured: enter it in this settings card or set mimoTts.apiKey in the profile",
   engineUnavailableShort: "Unavailable",
-  errOpenaiConfigMissing: "Endpoint is not configured yet: pick a provider under Online preset (usually only the key is needed), or choose Custom and fill the endpoint and model",
+  errOpenaiConfigMissing: "Select a provider in Online preset and enter its API key, or choose Custom and enter the endpoint and model.",
   engineMissingKey: "API key missing",
   rowInfo: "Details",
   voiceDefaultOption: "Default ({name})",
@@ -5051,7 +5086,7 @@ var en = {
   segListLabel: "Settings sections",
   segTuning: "Tuning & troubleshooting",
   segReplacements: "Corrections",
-  errApiKeyMissingHint: "Read-aloud requires an API key: fill the key above and click Test read-aloud, or switch to a local engine",
+  errApiKeyMissingHint: "Read-aloud requires an API key: enter the key and click Test read-aloud, or switch to a local engine",
   ttsKeyMissingNotice: "Online read-aloud has no API key: recognition and captions work, but speech will fail. Fill the key under Settings \u2192 Voice mode, or switch to Edge / local VITS / Kokoro",
   ttsProbeAuthFail: "The service rejected read-aloud (usually a missing or invalid API key): fill or update the key under Settings \u2192 Voice mode, or switch to a local engine",
   previewAuth: "The server rejected authentication: API key missing or invalid",
@@ -5291,6 +5326,8 @@ var en = {
   voiceKokoroMale: "Male",
   voiceKokoroFemale: "Female",
   voiceKokoroGeneric: "Voice",
+  hostDefault: "Default source",
+  settingsLoading: "Loading voice settings\u2026",
   hostOfficial: "Official",
   hostMirror: "Mirror (CN)",
   engineBadgeCloud: "ASR local \xB7 TTS cloud",
@@ -5404,6 +5441,7 @@ function resolveOnlineTts(overrides, config) {
   const configKey = trim(config.apiKey);
   const apiKey = settingsPresetKey || settingKey || presetKey || configKey;
   return {
+    responseFormat: config.responseFormat ?? preset?.responseFormat ?? "mp3",
     presetId,
     baseUrl,
     model,
@@ -5672,9 +5710,7 @@ var OPENAI_PRESETS = {
     voice: "fishaudio/fish-speech-1.5:anna",
     voices: SILICONFLOW_SYSTEM_VOICES2.map((v) => `fishaudio/fish-speech-1.5:${v}`)
   },
-  // OpenRouter 官方 TTS 文档（2026-05-01 公告）：POST /api/v1/audio/speech，
-  // 示例模型 slug 为带日期的 `openai/gpt-4o-mini-tts-2025-12-15`、voice `alloy`、response_format mp3。
-  // OpenRouter 透传 OpenAI 语音名，故沿用 OpenAI 全量音色表。
+  // Legacy default delisted. Users choose a replacement and its voice in settings.
   "openrouter-openai": {
     baseUrl: "https://openrouter.ai/api/v1",
     model: "openai/gpt-4o-mini-tts-2025-12-15",
@@ -5697,15 +5733,13 @@ var OPENAI_PRESETS = {
     voice: "zf_xiaobei",
     voices: ["zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi"]
   },
-  // Groq 官方 API Reference「Create speech」：POST /openai/v1/audio/speech（base 为
-  // https://api.groq.com/openai/v1），模型 playai-tts，音色列表形如 Fritz-PlayAI。
-  // 注意（2026-11-20 核实）：上游已有仓库把 playai-tts 标记为 decommissioned 并迁移到 Orpheus；
-  // 此处仅保留文档示例音色 + 自定义手输，若 Groq 下线该模型，用户切 Orpheus 端点手填即可。
+  // Keep the historical id for saved selections and per-preset credentials.
   "groq-playai": {
     baseUrl: "https://api.groq.com/openai/v1",
-    model: "playai-tts",
-    voice: "Fritz-PlayAI",
-    voices: ["Fritz-PlayAI"]
+    model: "canopylabs/orpheus-v1-english",
+    voice: "autumn",
+    voices: ["autumn", "diana", "hannah", "austin", "daniel", "troy"],
+    responseFormat: "wav"
   },
   //   vLLM-Omni（ADR-0013 实测过 VoxCPM2 / Qwen3-TTS 部署）。音色名取决于部署的模型，保留默认 + 手输。
   "selfhosted-vllm": {
@@ -6478,7 +6512,7 @@ var OpenAiTtsConfig = z2.object({
   model: z2.string().default("").description("Model name sent to the server."),
   voice: z2.string().default("").description("Default voice name on the server (the voice setting overrides it)."),
   instructions: z2.string().default("").description("Optional style instructions for models that accept them."),
-  responseFormat: z2.union([z2.const("mp3"), z2.const("wav")]).default("mp3"),
+  responseFormat: z2.union([z2.const("mp3"), z2.const("wav")]).description("Overrides the preset format. Leave unset for automatic selection."),
   timeoutMs: z2.number().min(1e3).max(6e4).default(8e3).description("Per-sentence timeout; slower counts as unavailable."),
   fallback: z2.union([z2.const("none"), z2.const("vits"), z2.const("kokoro")]).default("none").description("Local engine used while the server is unreachable or slow."),
   fallbackVoice: z2.string().default("").description("Voice for the fallback engine (empty = its default).")
@@ -6724,14 +6758,6 @@ function apply(ctx, config) {
     }
     return false;
   };
-  const clientKey = (req) => {
-    if (isLoopbackRequest(req)) {
-      const xff = req.headers["x-forwarded-for"];
-      const first = (typeof xff === "string" ? xff : Array.isArray(xff) ? xff[0] : "").split(",")[0].trim();
-      if (first) return first;
-    }
-    return req.socket.remoteAddress ?? "unknown";
-  };
   const sseClients = /* @__PURE__ */ new Set();
   const latestConnByTab = /* @__PURE__ */ new Map();
   const SSE_MAX_BUFFERED = 4 * 1024 * 1024;
@@ -6930,7 +6956,7 @@ function apply(ctx, config) {
           apiKeys: vset.openaiApiKeys ?? {},
           voice: ""
         },
-        { baseUrl: o.baseUrl, model: o.model, voice: o.voice, apiKey: o.apiKey, apiKeys: o.apiKeys }
+        o
       );
       return new OpenAiTtsEngine({
         baseUrl: resolved.baseUrl,
@@ -6939,7 +6965,7 @@ function apply(ctx, config) {
         model: resolved.model,
         voice: resolved.voice,
         instructions: o.instructions || void 0,
-        responseFormat: o.responseFormat,
+        responseFormat: resolved.responseFormat,
         timeoutMs: o.timeoutMs,
         fallback: fallbackKind === "none" ? void 0 : () => {
           const local = makeEngine(fallbackKind);
@@ -7003,7 +7029,7 @@ function apply(ctx, config) {
       const o = config.openaiTts;
       const r = resolveOnlineTts(
         { presetId: vset.openaiPreset ?? "", baseUrl: vset.openaiBaseUrl ?? "", model: vset.openaiModel ?? "", apiKey: vset.openaiApiKey ?? "", apiKeys: vset.openaiApiKeys ?? {}, voice: vset.voice },
-        { baseUrl: o.baseUrl, model: o.model, voice: o.voice, apiKey: o.apiKey, apiKeys: o.apiKeys }
+        o
       );
       if (!r.baseUrl || !r.model) {
         console.warn("[dsh-voice-mode] tts engine is openai-compatible but baseUrl/model is missing: fill them in the settings card or the profile openaiTts block");
@@ -7273,7 +7299,8 @@ function apply(ctx, config) {
             respondJson2(res, 400, { code: "bad_request", error: "voice required" });
             return;
           }
-          if (!limiter.hit(`preview:${clientKey(req)}`, 20, 6e4)) {
+          const client = resolveClient(req);
+          if (!limiter.hit(`preview:${client.key}`, 20, 6e4)) {
             respondJson2(res, 429, { code: "rate_limited", error: "rate limited" });
             return;
           }
@@ -7331,7 +7358,8 @@ function apply(ctx, config) {
             respondJson2(res, 403, { code: "voice_disabled", error: "voice mode disabled", text: trimmed });
             return;
           }
-          if (!limiter.hit(`correct:${clientKey(req)}`, 10, 6e4)) {
+          const client = resolveClient(req);
+          if (!limiter.hit(`correct:${client.key}`, 10, 6e4)) {
             respondJson2(res, 429, { code: "rate_limited", error: "rate limited", text: trimmed });
             return;
           }
@@ -7471,7 +7499,8 @@ function apply(ctx, config) {
           respondJson2(res, 403, { code: "forbidden", error: "model cache writes are loopback-only" });
           return;
         }
-        if (!limiter.hit(`models-retry:${clientKey(req)}`, 6, 6e4)) {
+        const client = resolveClient(req);
+        if (!limiter.hit(`models-retry:${client.key}`, 6, 6e4)) {
           respondJson2(res, 429, { code: "rate_limited", error: "rate limited" });
           return;
         }
@@ -7536,7 +7565,8 @@ function apply(ctx, config) {
           respondJson2(res, 403, { code: "forbidden", error: "model cache writes are loopback-only" });
           return;
         }
-        if (!limiter.hit(`models-clean:${clientKey(req)}`, 6, 6e4)) {
+        const client = resolveClient(req);
+        if (!limiter.hit(`models-clean:${client.key}`, 6, 6e4)) {
           respondJson2(res, 429, { code: "rate_limited", error: "rate limited" });
           return;
         }
@@ -7588,7 +7618,8 @@ function apply(ctx, config) {
           respondJson2(res, 403, { code: "forbidden", error: "model cache writes are loopback-only" });
           return;
         }
-        if (!limiter.hit(`models-download:${clientKey(req)}`, 6, 6e4)) {
+        const client = resolveClient(req);
+        if (!limiter.hit(`models-download:${client.key}`, 6, 6e4)) {
           respondJson2(res, 429, { code: "rate_limited", error: "rate limited" });
           return;
         }
@@ -7632,7 +7663,8 @@ function apply(ctx, config) {
         }
         if (denyNonLoopback(req, res)) return;
         if (denyCrossOrigin(req, res)) return;
-        if (!limiter.hit(`voices:${clientKey(req)}`, 10, 6e4)) {
+        const client = resolveClient(req);
+        if (!limiter.hit(`voices:${client.key}`, 10, 6e4)) {
           respondJson2(res, 429, { code: "rate_limited", error: "rate limited" });
           return;
         }
@@ -7751,7 +7783,8 @@ function apply(ctx, config) {
           respondJson2(res, 403, { code: "forbidden", error: "settings writes are loopback-only" });
           return;
         }
-        if (!limiter.hit(`settings:${clientKey(req)}`, 30, 6e4)) {
+        const client = resolveClient(req);
+        if (!limiter.hit(`settings:${client.key}`, 30, 6e4)) {
           respondJson2(res, 429, { code: "rate_limited", error: "too many settings updates, retry in a minute" });
           return;
         }
@@ -7814,7 +7847,8 @@ function apply(ctx, config) {
           respondJson2(res, 403, { code: "forbidden", error: "settings writes are loopback-only" });
           return;
         }
-        if (!limiter.hit(`mode:${clientKey(req)}`, 30, 6e4)) {
+        const client = resolveClient(req);
+        if (!limiter.hit(`mode:${client.key}`, 30, 6e4)) {
           respondJson2(res, 429, { code: "rate_limited", error: "rate limited" });
           return;
         }
@@ -8024,7 +8058,8 @@ async function* tapActiveStream(sessionId, inner, queue, broadcast, onTurn, turn
   let firstTokenBroadcast = false;
   let firstSentenceBroadcast = false;
   let flushed = false;
-  let finishReason = null;
+  let completed = false;
+  let normalFinish = true;
   const flushOnce = () => {
     if (flushed) return;
     flushed = true;
@@ -8052,14 +8087,19 @@ async function* tapActiveStream(sessionId, inner, queue, broadcast, onTurn, turn
         broadcast("tool", { sessionId, name: chunk.name });
       }
       if (chunk.type === "finish") {
-        finishReason = chunk.reason;
+        const kind = chunk.reason?.kind;
+        if (kind === "stop" || kind === "tool-calls") completed = true;
+        else normalFinish = false;
       }
       yield chunk;
     }
+    completed = true;
   } finally {
-    const aborted = finishReason !== null && typeof finishReason === "object" && finishReason.kind === "aborted";
-    if (!aborted) flushOnce();
-    onTurn("listening");
+    try {
+      if (completed && normalFinish) flushOnce();
+    } finally {
+      onTurn("listening");
+    }
   }
 }
 function ttsDebug(line) {
