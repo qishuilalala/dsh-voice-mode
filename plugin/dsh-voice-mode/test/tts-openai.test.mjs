@@ -134,6 +134,18 @@ assert.throws(() => speechUrl('file:///etc/passwd'), OpenAiTtsError)
     model: 'canopylabs/orpheus-v1-english', voice: 'autumn', input: 'Hello', response_format: 'wav',
   })
   await groq.close()
+
+  // 大肥鱼的方括号语气标签应原样发送，尖括号标签仍由插件剥离。
+  const dafeiyu = new OpenAiTtsEngine(resolveOnlineTts({
+    ...blank, presetId: 'dafeiyu-tts', baseUrl: `${origin}/tts-api/v1`,
+  }, blank))
+  const tagged = '[轻笑] 你好，[叹气] 听见了吗？'
+  await dafeiyu.synthesize(`<laugh>${tagged}`)
+  assert.equal(requests.at(-1).url, '/tts-api/v1/audio/speech')
+  assert.deepEqual(requests.at(-1).body, {
+    model: 'drama-3-tts', voice: 'deepseek', input: tagged, response_format: 'mp3',
+  })
+  await dafeiyu.close()
   await closeServer(server)
 }
 

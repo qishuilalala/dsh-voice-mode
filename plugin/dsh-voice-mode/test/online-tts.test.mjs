@@ -35,6 +35,16 @@ t('格式优先级为配置、预设、mp3，Groq 保留独立密钥', () => {
   assert.equal(resolveOnlineTts(emptyOverrides, emptyConfig).responseFormat, 'mp3')
 })
 
+t('大肥鱼使用 Drama 3 和 deepseek，不覆盖插件默认的 mp3 格式', () => {
+  const presetId = 'dafeiyu-tts'
+  const preset = OPENAI_PRESETS[presetId]
+  assert.equal(preset.baseUrl, 'https://tts.licoai.tech/tts-api/v1')
+  assert.equal(preset.model, 'drama-3-tts')
+  assert.equal(preset.voice, 'deepseek')
+  assert.equal(Object.hasOwn(preset, 'responseFormat'), false)
+  assert.equal(resolveOnlineTts({ ...emptyOverrides, presetId }, emptyConfig).responseFormat, 'mp3')
+})
+
 t('选预设 + 只填 key：URL/模型/音色全部来自预设', () => {
   const r = resolveOnlineTts({ ...emptyOverrides, presetId: 'siliconflow-cosyvoice2', apiKey: 'sk-test' }, emptyConfig)
   assert.equal(r.baseUrl, 'https://api.siliconflow.cn/v1')
@@ -106,7 +116,7 @@ t('未知预设 id 与 custom 一样按「无预设」处理', () => {
 
 t('预设表覆盖已知平台且每个都有三项（避免选了就 400）', () => {
   const ids = Object.keys(OPENAI_PRESETS)
-  for (const id of ['siliconflow-cosyvoice2', 'siliconflow-fish', 'openrouter-openai', 'openai-official', 'groq-playai', 'selfhosted-kokoro', 'selfhosted-vllm']) {
+  for (const id of ['siliconflow-cosyvoice2', 'siliconflow-fish', 'dafeiyu-tts', 'openrouter-openai', 'openai-official', 'groq-playai', 'selfhosted-kokoro', 'selfhosted-vllm']) {
     assert.ok(ids.includes(id), `缺预设：${id}`)
   }
   for (const [id, p] of Object.entries(OPENAI_PRESETS)) {

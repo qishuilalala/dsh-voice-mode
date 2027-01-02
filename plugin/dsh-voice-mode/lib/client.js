@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "1dc07a1";
+globalThis.__DSHVM_BUILD_TAG__ = "6e1fd61";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -2548,8 +2548,10 @@ var zh = {
   voiceServerDefaultOption: "\u670D\u52A1\u7AEF\u9ED8\u8BA4\u97F3\u8272",
   presetCosy: "\u7845\u57FA\u6D41\u52A8 \xB7 CosyVoice2",
   presetFish: "\u7845\u57FA\u6D41\u52A8 \xB7 Fish Speech 1.5",
+  presetDafeiyu: "\u5927\u80A5\u9C7C TTS \xB7 Drama 3 \u4E2D\u6587\u60C5\u611F",
   presetCosyNote: "\u7EA6 $7.15/\u767E\u4E07 UTF-8 \u5B57\u8282\uFF0C150ms \u7EA7\uFF1B\u6587\u672C\u53D1\u5F80 api.siliconflow.cn",
   presetFishNote: "\u5982 fish-speech-1.5 \u4E0B\u7EBF\uFF0C\u8BF7\u5207\u6362\u5230 CosyVoice2 \u6216\u5728\u300C\u9AD8\u7EA7\u300D\u4E2D\u66F4\u6362\u6A21\u578B\u5E76\u5339\u914D\u97F3\u8272\u3002\u6587\u672C\u53D1\u5F80 api.siliconflow.cn\uFF0C\u7EA6 $15/\u767E\u4E07 UTF-8 \u5B57\u8282\u3002",
+  presetDafeiyuNote: "\u6309\u5957\u9910\u97F3\u9891\u65F6\u957F\u8BA1\u8D39\uFF0C\u652F\u6301\u5B98\u65B9\u4E0E\u514B\u9686\u97F3\u8272\u53CA\u65B9\u62EC\u53F7\u4E2D\u6587\u8BED\u6C14\u6807\u7B7E\uFF1B\u6587\u672C\u53D1\u5F80 tts.licoai.tech",
   presetOpenrouter: "OpenRouter \xB7 OpenAI \u8BED\u97F3",
   presetOpenrouterNote: "OpenRouter \u5DF2\u4E0B\u67B6 openai/gpt-4o-mini-tts-2025-12-15\u3002\u8BF7\u5728\u300C\u9AD8\u7EA7\u300D\u4E2D\u586B\u5199\u53EF\u7528\u6A21\u578B\uFF08\u5982 minimax/speech-2.8-turbo \u6216 qwen/qwen3-tts-1.7b\uFF09\uFF0C\u518D\u9009\u62E9\u5BF9\u5E94\u97F3\u8272\u3002\u6587\u672C\u53D1\u5F80 openrouter.ai\uFF0C\u6309\u6A21\u578B\u8BA1\u8D39\uFF0C\u8BF7\u62AB\u9732\u8BED\u97F3\u7531 AI \u751F\u6210\u3002",
   presetOpenaiOfficial: "OpenAI \u5B98\u65B9 \xB7 gpt-4o-mini-tts",
@@ -3026,8 +3028,10 @@ var en = {
   voiceServerDefaultOption: "Server default voice",
   presetCosy: "SiliconFlow \xB7 CosyVoice2",
   presetFish: "SiliconFlow \xB7 Fish Speech 1.5",
+  presetDafeiyu: "DaFeiYu TTS \xB7 Drama 3 Chinese Expressive",
   presetCosyNote: "About $7.15 per million UTF-8 bytes, ~150ms; text goes to api.siliconflow.cn",
   presetFishNote: "If fish-speech-1.5 is retired, switch to CosyVoice2 or override the model in Advanced and choose a matching voice. Text goes to api.siliconflow.cn at about $15 per million UTF-8 bytes.",
+  presetDafeiyuNote: "Billed by subscription audio hours; supports official/cloned voices and bracketed Chinese emotion tags; text goes to tts.licoai.tech",
   presetOpenrouter: "OpenRouter \xB7 OpenAI TTS",
   presetOpenrouterNote: "OpenRouter delisted openai/gpt-4o-mini-tts-2025-12-15. In Advanced, enter an available model such as minimax/speech-2.8-turbo or qwen/qwen3-tts-1.7b, then select a matching voice. Text goes to openrouter.ai at model rates. Disclose AI-generated speech.",
   presetOpenaiOfficial: "OpenAI official \xB7 gpt-4o-mini-tts",
@@ -5078,6 +5082,7 @@ var ENGINE_DEFAULT_VOICE = {
 var PRESET_NOTE = {
   "siliconflow-cosyvoice2": () => t("presetCosyNote"),
   "siliconflow-fish": () => t("presetFishNote"),
+  "dafeiyu-tts": () => t("presetDafeiyuNote"),
   "openrouter-openai": () => t("presetOpenrouterNote"),
   "openai-official": () => t("presetOpenaiOfficialNote"),
   "groq-playai": () => t("presetGroqNote"),
@@ -6426,6 +6431,7 @@ function useModelsStatus() {
 var PRESET_LABEL = {
   "siliconflow-cosyvoice2": () => t("presetCosy"),
   "siliconflow-fish": () => t("presetFish"),
+  "dafeiyu-tts": () => t("presetDafeiyu"),
   "openrouter-openai": () => t("presetOpenrouter"),
   "openai-official": () => t("presetOpenaiOfficial"),
   "groq-playai": () => GROQ_PRESET_NAME,

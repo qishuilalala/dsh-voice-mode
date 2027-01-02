@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "1dc07a1";
+globalThis.__DSHVM_BUILD_TAG__ = "6e1fd61";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -4989,8 +4989,10 @@ var en = {
   voiceServerDefaultOption: "Server default voice",
   presetCosy: "SiliconFlow \xB7 CosyVoice2",
   presetFish: "SiliconFlow \xB7 Fish Speech 1.5",
+  presetDafeiyu: "DaFeiYu TTS \xB7 Drama 3 Chinese Expressive",
   presetCosyNote: "About $7.15 per million UTF-8 bytes, ~150ms; text goes to api.siliconflow.cn",
   presetFishNote: "If fish-speech-1.5 is retired, switch to CosyVoice2 or override the model in Advanced and choose a matching voice. Text goes to api.siliconflow.cn at about $15 per million UTF-8 bytes.",
+  presetDafeiyuNote: "Billed by subscription audio hours; supports official/cloned voices and bracketed Chinese emotion tags; text goes to tts.licoai.tech",
   presetOpenrouter: "OpenRouter \xB7 OpenAI TTS",
   presetOpenrouterNote: "OpenRouter delisted openai/gpt-4o-mini-tts-2025-12-15. In Advanced, enter an available model such as minimax/speech-2.8-turbo or qwen/qwen3-tts-1.7b, then select a matching voice. Text goes to openrouter.ai at model rates. Disclose AI-generated speech.",
   presetOpenaiOfficial: "OpenAI official \xB7 gpt-4o-mini-tts",
@@ -5697,6 +5699,18 @@ function presetRequiresKey(presetId) {
 }
 var SILICONFLOW_SYSTEM_VOICES2 = ["alex", "benjamin", "charles", "david", "anna", "bella", "claire", "diana"];
 var OPENAI_API_VOICES2 = ["alloy", "ash", "ballad", "coral", "echo", "fable", "marin", "cedar", "nova", "onyx", "sage", "shimmer"];
+var DAFEIYU_OFFICIAL_VOICES = [
+  "deepseek",
+  "claude",
+  "gemini2",
+  "gpt2",
+  "gemini",
+  "gpt",
+  "fish-ad-xuejie",
+  "fish-wenrou-dongting-nvsheng",
+  "fish-sp-yujieyin",
+  "qwen-cute-zh"
+];
 var OPENAI_PRESETS = {
   "siliconflow-cosyvoice2": {
     baseUrl: "https://api.siliconflow.cn/v1",
@@ -5709,6 +5723,14 @@ var OPENAI_PRESETS = {
     model: "fishaudio/fish-speech-1.5",
     voice: "fishaudio/fish-speech-1.5:anna",
     voices: SILICONFLOW_SYSTEM_VOICES2.map((v) => `fishaudio/fish-speech-1.5:${v}`)
+  },
+  // 已核对 https://tts.licoai.tech/openapi.json：POST /tts-api/v1/audio/speech 必填 model、input、voice，
+  // 支持 mp3 和 wav，speed 范围 0.5–2.0。沿用插件默认的 mp3。
+  "dafeiyu-tts": {
+    baseUrl: "https://tts.licoai.tech/tts-api/v1",
+    model: "drama-3-tts",
+    voice: "deepseek",
+    voices: [...DAFEIYU_OFFICIAL_VOICES]
   },
   // Legacy default delisted. Users choose a replacement and its voice in settings.
   "openrouter-openai": {
