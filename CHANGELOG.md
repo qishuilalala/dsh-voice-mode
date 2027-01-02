@@ -5,6 +5,13 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 兼容
+
+- **覆盖 dsh `0.4.1-alpha.2`**（2027-01-01 发布；dist-tags `latest=0.4.0-rc.2`、`next=0.4.0-rc.2`、`alpha=0.4.1-alpha.2`）：Node 要求 `^24.22.3 || >=26.13.1`，cordis peer `~4.3.1-alpha.3`；锚点 8 项存在 + 1 项已登记例外、host/client 双 typecheck 通过、隔离 runtime 冒烟通过（Node 24.24.0，端口 3196）；L4 未单独跑。
+- **矩阵更新**：默认保持 **13 版**（`0.4.1-alpha.1` 因 alpha 推进回收历史全集），历史 41→**42 版**、核心冒烟 38→**39**；`0.4.0-rc.2` 继续覆盖 latest/next，`0.4.1-alpha.2` 覆盖 alpha 与 0.4.1 线最新。`engines.dsh` 区间不变。
+
 ## [0.7.70] - 2027-01-02
 
 ### 自定义中文流式识别（[#99](https://github.com/qishuilalala/dsh-voice-mode/issues/99)）

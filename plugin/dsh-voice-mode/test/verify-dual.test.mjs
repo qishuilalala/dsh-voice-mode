@@ -30,12 +30,12 @@ if [ "\${FAIL_STAGE:-}" = '${stage}' ]; then exit 7; fi
   }
   const current = run(['--list']).output.split('\n')
   const full = run(['--list', '--full']).output.split('\n')
-  assert.equal(full.length, 41, '历史全集不得丢失')
+  assert.equal(full.length, 42, '历史全集不得丢失')
   assert.equal(current.length, 13)
   const latestPerLine = new Map(full.map(v => [v.split('-')[0], v]))
   // 现行集 = 端点 + 各线最新（含 0.3 线 rc.4）+ 0.2.2-rc.1；2026-12-19 latest 升到 rc.4 后，
   // 12-18 为 latest/next 分叉临时同钉的 rc.3 按契约回收到历史全集。
-  // 2026-12-30：latest/next=0.4.0-rc.2，新 0.4.1 线 alpha=0.4.1-alpha.1；0.4.0-rc.1 已回收历史全集。
+  // 2027-01-01：latest/next=0.4.0-rc.2，0.4.1 线 alpha=0.4.1-alpha.2；alpha.1 回收历史全集。
   assert.deepEqual(new Set(current), new Set([full[0], full.at(-1), ...latestPerLine.values(), '0.2.2-rc.1']), '端点、各线最新、latest 与 next 均须保留')
   const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
   assert.deepEqual(ci.match(/run: bash scripts\/typecheck-dual.sh (.+)/)[1].split(' '), current)
@@ -50,7 +50,7 @@ if [ "\${FAIL_STAGE:-}" = '${stage}' ]; then exit 7; fi
   assert.equal(defaults.calls[1], 'types ' + current.join(' ') + ' hmr=0')
   assert.equal(defaults.calls.filter(c => c.startsWith('runtime ')).length, 12)
   assert.match(defaults.calls[2], /dsh-0-1-1-rc-2.*3135 hmr=1$/)
-  assert.equal(run(['--full']).calls.filter(c => c.startsWith('runtime ')).length, 38)
+  assert.equal(run(['--full']).calls.filter(c => c.startsWith('runtime ')).length, 39)
   const historical = run(['0.1.5-rc.2', '0.1.5-rc.2'], { DSHVM_CORE_ROOT: '/tmp/custom cores', DSHVM_SMOKE_PORT: '4200' })
   assert.equal(historical.calls.length, 3, '显式版本去重，保留三层检查')
   assert.match(historical.calls[2], /^runtime \/tmp\/custom cores\/dsh-0-1-5-rc-2\/node_modules\/@deepseek-ai\/dsh\/lib\/bin.js 4200 hmr=0$/)

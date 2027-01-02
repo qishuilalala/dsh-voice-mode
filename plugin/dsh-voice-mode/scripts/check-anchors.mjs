@@ -44,7 +44,7 @@ const DEFAULT_TARGETS = [
   '0.2.3-alpha.4',
   '0.3.0-rc.5',
   '0.4.0-rc.2',
-  '0.4.1-alpha.1',
+  '0.4.1-alpha.2',
 ]
 const targets = process.argv.slice(2).length ? process.argv.slice(2) : DEFAULT_TARGETS
 
