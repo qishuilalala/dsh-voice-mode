@@ -4,7 +4,9 @@
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { applyTurnEvent, auxClickPending, cancelPayload, clampMenuRect, createScopeBridge, decayConfirmCount, eqPaintMode, focusFailureAction, handleReplaced, isAuxClickToIgnore, isEditingShortcut, isGestureEnd, isPrimaryPress, menuFocusIndex, pointerUpAction, onceFinished, registerScopeDispose, reportFocus, shouldReleaseStopLine, shouldSkipDraftWriteback, takeToggleSlot } from '../src/mic-gesture.ts'
+import { applyTurnEvent, auxClickPending, cancelPayload, clampMenuRect, createScopeBridge, decayConfirmCount, eqPaintMode, handleReplaced, isAuxClickToIgnore, isEditingShortcut, isGestureEnd, isPrimaryPress, menuFocusIndex, pointerUpAction, onceFinished, registerScopeDispose, reportFocus, shouldReleaseStopLine, shouldSkipDraftWriteback, takeToggleSlot } from '../src/mic-gesture.ts'
+import { micRenderer } from './helpers/mic-renderer.mjs'
+import { voiceClient } from './helpers/voice-client.mjs'
 import { createHttpScope } from '../src/settings-http-scope.ts'
 
 let passed = 0
@@ -595,42 +597,28 @@ t('接线：client.tsx 的 tool 广播标记同回合、turn 事件走 applyTurn
 })
 
 // --------------------------------------------------------------------------
-// C-10：/focus 的 403 被完全静默吞掉 → 焦点静默失败、readAloud=always 整页不朗读。
-// 区分「可恢复的瞬时」（网络失败 → 静默）与「语义拒绝」（403 → 补报一次，仍拒才留痕）。
-// --------------------------------------------------------------------------
-await ta('C-10：/focus 返回 403 → 补报一次；仍被拒才留痕（不是被完全静默吞掉）', async () => {
-  const warns = []
-  let calls = 0
-  const res = await reportFocus({
-    sessionId: 'sess-1',
-    fetchImpl: async () => {
-      calls++
-      return { status: 403 }
-    },
-    wait: async () => {},
-    warn: (d) => warns.push(d),
-  })
-  assert.equal(calls, 2, '403 应补报一次（host 会话表可能滞后）')
-  assert.equal(res.reported, true, '403 未留痕——焦点静默失败且无任何可观测信号')
-  assert.equal(warns.length, 1, '留痕次数不对（应恰好一次，避免制造噪音）')
-  assert.equal(warns[0].status, 403, '留痕应点明 403')
-  assert.equal(warns[0].sessionId, 'sess-1', '留痕应带会话 id')
+await ta('C-10：仅 unknown_session 退避，慢恢复成功或耗尽后只警告一次', async () => {
+  for (const successAt of [4, Infinity]) {
+    const waits = [], warns = []
+    let calls = 0
+    const res = await reportFocus({
+      sessionId: 'A',
+      fetchImpl: async () => ++calls === successAt ? { status: 200 } : { status: 403, code: 'unknown_session' },
+      wait: async ms => { waits.push(ms) },
+      warn: detail => warns.push(detail),
+    })
+    const ok = successAt === 4
+    assert.deepEqual(waits, ok ? [400, 800, 1600] : [400, 800, 1600, 3200])
+    assert.equal(calls, ok ? 4 : 5)
+    assert.deepEqual(res, { ok, reported: !ok, attempts: calls, skipped: false })
+    assert.deepEqual(warns, ok ? [] : [{ status: 403, sessionId: 'A' }])
+  }
 })
-await ta('C-10：403 补报后成功 → 不留痕（可恢复的瞬时，不制造噪音）', async () => {
-  const warns = []
-  let calls = 0
-  const res = await reportFocus({
-    sessionId: 'sess-1',
-    fetchImpl: async () => {
-      calls++
-      return { status: calls === 1 ? 403 : 200 }
-    },
-    wait: async () => {},
-    warn: (d) => warns.push(d),
-  })
-  assert.equal(calls, 2, '应补报一次')
-  assert.equal(res.ok, true, '补报成功即视为已接受')
-  assert.deepEqual(warns, [], '补报成功不应留痕（瞬时 403 不制造噪音）')
+await ta('C-10：其它拒绝与释放不重试', async () => {
+  for (const [sessionId, status, code] of [['A',403,'forbidden'], ['A',403], ['A',500,'unknown_session'], [null,403,'unknown_session']]) {
+    const res = await reportFocus({ sessionId, fetchImpl: async () => ({ status, code }), wait: assert.fail, warn: assert.fail })
+    assert.equal(res.attempts, 1)
+  }
 })
 await ta('C-10：网络失败 / 其它状态 → 静默（fire-and-forget 的既有语义）', async () => {
   const warns = []
@@ -652,12 +640,20 @@ await ta('C-10：网络失败 / 其它状态 → 静默（fire-and-forget 的既
   })
   assert.equal(other.reported, false, '500 不该按 403 处理')
   assert.deepEqual(warns, [], '500 不该留痕')
-})
-t('C-10 判定表：403 首次补报、二次留痕；其余静默', () => {
-  assert.equal(focusFailureAction(403, 1), 'retry-later')
-  assert.equal(focusFailureAction(403, 2), 'report-once')
-  assert.equal(focusFailureAction(200, 1), 'silent')
-  assert.equal(focusFailureAction(null, 1), 'silent', '网络失败 → 静默')
+  const preAborted = new AbortController()
+  const t0 = Date.now()
+  const rAbort = await reportFocus({
+    sessionId: 'sess-1',
+    signal: preAborted.signal,
+    fetchImpl: async () => {
+      preAborted.abort()
+      return { status: 403, code: 'unknown_session' }
+    },
+    warn: (d) => warns.push(d),
+  })
+  assert.equal(rAbort.skipped, true, '请求期间取消的 signal 应立即跳过补报')
+  assert.equal(rAbort.attempts, 1, '已取消后不得再次请求')
+  assert.ok(Date.now() - t0 < 200, '已中止的 signal 进入默认 waitForFocus 时应立即返回，不应等满 400ms')
 })
 t('接线：client.tsx 的 postFocus 不再无条件 .catch(() => {}) 吞掉状态码', () => {
   const body = srcBetween('const postFocus = (sessionId: string | null): void => {', '\n  }\n')
@@ -853,41 +849,55 @@ t('C-16：权威回合号必须真的参与判定（lastTurn 喂成 undefined �
 // --------------------------------------------------------------------------
 // C-17：/focus 403 的补报是**无保护的定时重发** → 期间焦点已变会把旧会话写回 host。
 // --------------------------------------------------------------------------
-await ta('C-17：403 补报期间焦点已变 → 不补报（不把焦点写回旧会话）', async () => {
-  let calls = 0
-  const res = await reportFocus({
-    sessionId: 'sess-A',
-    fetchImpl: async () => {
-      calls++
-      return { status: 403 }
-    },
-    wait: async () => {},
-    warn: () => {},
-    stillRelevant: () => false, // 期间用户已切到别的会话
-  })
-  assert.equal(calls, 1, '焦点已变时不得补报旧会话（会把 host 的焦点归属指回旧会话）')
-  assert.equal(res.skipped, true, '应标记为「因焦点已变而放弃补报」')
-  assert.equal(res.reported, false, '未补报就不该留痕')
-})
-await ta('C-17：焦点未变 → 仍补报一次（403 的补报语义不回归）', async () => {
-  let calls = 0
-  const res = await reportFocus({
-    sessionId: 'sess-A',
-    fetchImpl: async () => {
-      calls++
-      return { status: 403 }
-    },
-    wait: async () => {},
-    warn: () => {},
-    stillRelevant: () => true,
-  })
-  assert.equal(calls, 2, '焦点未变时应补报一次')
-  assert.equal(res.skipped, false, '不应标记为跳过')
+await ta('C-17：真 bus 切 A→B→A、隐藏、释放及卸载撤销补报和在途请求', async () => {
+  const c = await voiceClient()
+  const clock = micRenderer()
+  const calls = []
+  const originalFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async (url, init) => {
+      if (!url.endsWith('/focus')) return originalFetch(url, init)
+      const { sessionId } = JSON.parse(init.body)
+      calls.push({ sessionId, signal: init.signal })
+      if (sessionId === 'B') return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)))
+      return { status: 403, json: async () => ({ code: 'unknown_session' }) }
+    }
+    c.bus.setFocusedSession('A')
+    await clock.advance(200)
+    c.bus.setFocusedSession('B')
+    c.bus.setFocusedSession('A')
+    assert.ok(calls[0].signal.aborted && calls[1].signal.aborted)
+    await clock.advance(399)
+    assert.deepEqual(calls.map(x => x.sessionId), ['A','B','A'])
+    await clock.advance(1)
+    assert.equal(calls.length, 4)
+    document.hidden = true
+    document.visibilityState = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    assert.ok(calls[3].signal.aborted)
+    await clock.advance(6500)
+    assert.equal(calls.length, 4)
+    document.hidden = false
+    document.visibilityState = 'visible'
+    c.bus.setFocusedSession('B')
+    c.bus.setFocusedSession(null)
+    assert.ok(calls[4].signal.aborted)
+    c.bus.setFocusedSession('A')
+    await clock.advance(10)
+    c.bus.dispose()
+    assert.ok(calls.at(-1).signal.aborted)
+    await clock.advance(6500)
+    assert.equal(calls.length, 6)
+  } finally {
+    globalThis.fetch = originalFetch
+    clock.close()
+    c.close()
+  }
 })
 t('C-17 接线：client.tsx 的补报带「焦点是否已变」判据', () => {
   const body = srcBetween('const postFocus = (sessionId: string | null): void => {', '\n  }\n')
   assert.ok(
-    /stillRelevant: \(\) => focusedSessionId === sessionId/.test(body),
+    /stillRelevant: \(\) => generation === focusGeneration && focusedSessionId === sessionId/.test(body),
     '补报前未复核焦点是否已变——会把焦点写回旧会话',
   )
   assert.ok(/focusWarned\.has\(warnedSession\)/.test(body), '留痕未按每会话去重（反复切标签页会刷屏）')

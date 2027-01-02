@@ -153,7 +153,7 @@ await build({
   bundle: true,
   format: 'esm',
   platform: 'neutral',
-  external: ['node:path', 'node:os', 'node:fs', 'node:fs/promises', 'node:http'],
+  external: ['node:path', 'node:os', 'node:fs', 'node:fs/promises', 'node:http', 'node:net'],
   plugins: [
     {
       name: 'stub-internal',
@@ -1320,10 +1320,25 @@ await t('SSE owner 让出（正向对照）：当前连接**真正**断开仍会
 
 // ---------------------------------------------------------------- ⑮ /preview 方法校验 + 限流桶不被无效请求消耗
 // Issue #15 R15-17（H-13）：跨站 `<img src>` 的 GET 不带 Origin，sameOriginRequest 放行；
-//   而 /preview 的限流键是 clientKey(req)（无反代时即回环地址），攻击者无需任何秘密即与受害者
+//   而 /preview 的限流键是 resolveClient(req).key（无反代时即回环地址），攻击者无需任何秘密即与受害者
 //   共用同一个桶。修法两道：① 只接受 POST（形态同 /models/retry）；② 限流挪到入参校验之后
 //   （限流桶只保护真正会发起合成的请求）。
 console.log('⑮ /preview：GET 不被受理、无效请求不烧试听限流桶')
+
+await t('/correct 同机代理追加真实地址时，左段变化不重置配额，另一客户端独立', async () => {
+  const post = (xff) => {
+    const req = makeReq({ url: '/voice-mode/correct', body: JSON.stringify({ text: 'hello' }) })
+    req.headers['x-forwarded-for'] = xff
+    return awaitRes(get('/voice-mode/correct', req))
+  }
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await post('evil-' + i + ', 203.0.113.9')).statusCode, 200)
+  }
+  const limited = await post('192.0.2.1, ::ffff:203.0.113.9')
+  assert.equal(limited.statusCode, 429)
+  assert.equal(bodyCode(limited), 'rate_limited')
+  assert.equal((await post('203.0.113.10')).statusCode, 200)
+})
 
 await t('/preview 非 POST → 405（跨站 <img src> 的 GET 被方法校验挡住）', async () => {
   const res = await awaitRes(get('/voice-mode/preview', makeReq({ method: 'GET', url: '/voice-mode/preview', body: undefined })))

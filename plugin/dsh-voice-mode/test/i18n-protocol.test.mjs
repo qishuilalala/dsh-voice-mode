@@ -54,7 +54,7 @@ console.log('音色标签：英文界面零中文')
 t('en：Edge 常用 / VITS / Kokoro 103 / 镜像 全部无中文且非空', () => {
   setLang('en')
   const all = [...L.edgeCommonOptions(), ...L.vitsOptions(), ...L.kokoroOptions(), ...L.hostOptions()]
-  assert.equal(all.length, 14 + 5 + 103 + 2)
+  assert.equal(all.length, 14 + 5 + 103 + 3)
   for (const o of all) { assert.ok(o.label.trim(), o.v); assert.ok(!CJK.test(o.label), `英文界面出现中文：${o.v} → ${o.label}`) }
 })
 t('en 具体输出', () => {
@@ -67,7 +67,7 @@ t('en 具体输出', () => {
   assert.equal(k.find((o) => o.v === 'zf_xiaobei').label, 'Xiaobei · Chinese female')
   assert.equal(k.find((o) => o.v === '5').label, '5 · Female · 222Hz')
   assert.equal(k.find((o) => o.v === '29').label, '29 · Male · 147Hz')
-  assert.deepEqual(L.hostOptions().map((o) => o.label), ['Official huggingface.co', 'Mirror (CN) hf-mirror.com'])
+  assert.deepEqual(L.hostOptions().map((o) => o.label), ['Default source', 'Official huggingface.co', 'Mirror (CN) hf-mirror.com'])
   assert.equal(L.genderFromEdge('Female'), 'Female')
   assert.equal(L.genderFromEdge('Other'), 'Other')
 })
@@ -79,7 +79,7 @@ t('zh 具体输出', () => {
   assert.equal(k[0].label, '62 · 深沉 · 常用男声')
   assert.equal(k.find((o) => o.v === 'zf_xiaobei').label, '小北 · 中文女')
   assert.equal(k.find((o) => o.v === '5').label, '5 · 女声 · 222Hz')
-  assert.deepEqual(L.hostOptions().map((o) => o.label), ['官方源 huggingface.co', '国内镜像 hf-mirror.com'])
+  assert.deepEqual(L.hostOptions().map((o) => o.label), ['默认源', '官方源 huggingface.co', '国内镜像 hf-mirror.com'])
   assert.equal(L.genderFromEdge('Female'), '女')
   assert.equal(L.genderFromEdge('Neutral'), '中性')
 })

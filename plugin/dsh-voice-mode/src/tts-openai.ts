@@ -312,6 +312,7 @@ export class OpenAiTtsEngine implements TtsEngine {
  * key 永不进预设表：各家 key 一律走 Config 文件 openaiTts.apiKey（host-only，不经过浏览器）。
  */
 export interface OpenAiPreset {
+  responseFormat?: OpenAiResponseFormat
   baseUrl: string
   model: string
   /** 客户端「填入示例音色」按钮的取值（SiliconFlow 形如 model:voice）。 */
@@ -350,8 +351,8 @@ export function presetRequiresKey(presetId: string | null | undefined): boolean 
 const SILICONFLOW_SYSTEM_VOICES = ['alex', 'benjamin', 'charles', 'david', 'anna', 'bella', 'claire', 'diana']
 // OpenAI TTS 全量音色（一手：OpenAI API Reference create speech；marin/cedar 为 gpt-4o-mini-tts 官方推荐）。
 const OPENAI_API_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'marin', 'cedar', 'nova', 'onyx', 'sage', 'shimmer']
-// 大肥鱼 TTS 官方音色（一手：https://tts.licoai.tech/skill.md 与 GET /tts-api/v1/audio/voices，2027-01-02 核实）：
-// 4 套官方推荐 AI 娘声线（deepseek/claude/gemini2/gpt2）+ 一代兼容与特色中文音色；个人克隆 dfyclone-* 走手动输入。
+// https://tts.licoai.tech/skill.md 列出 deepseek、claude、gemini2、gpt2、gemini、gpt。
+// 其余 4 个官方音色由贡献者根据账户 /audio/voices 返回值提供。音色变更或使用个人克隆 dfyclone-* 时可在面板手填。
 const DAFEIYU_OFFICIAL_VOICES = [
   'deepseek',
   'claude',
@@ -378,17 +379,15 @@ export const OPENAI_PRESETS: Record<string, OpenAiPreset> = {
     voice: 'fishaudio/fish-speech-1.5:anna',
     voices: SILICONFLOW_SYSTEM_VOICES.map((v) => `fishaudio/fish-speech-1.5:${v}`),
   },
-  // 大肥鱼 TTS（一手：https://tts.licoai.tech/openapi.json 与 /skill.md）：
-  // POST /tts-api/v1/audio/speech，模型 drama-3-tts，默认音色 deepseek，支持中文内联情绪标签（[轻笑]/[叹气] 等）。
+  // 已核对 https://tts.licoai.tech/openapi.json：POST /tts-api/v1/audio/speech 必填 model、input、voice，
+  // 支持 mp3 和 wav，speed 范围 0.5–2.0。沿用插件默认的 mp3。
   'dafeiyu-tts': {
     baseUrl: 'https://tts.licoai.tech/tts-api/v1',
     model: 'drama-3-tts',
     voice: 'deepseek',
     voices: [...DAFEIYU_OFFICIAL_VOICES],
   },
-  // OpenRouter 官方 TTS 文档（2026-05-01 公告）：POST /api/v1/audio/speech，
-  // 示例模型 slug 为带日期的 `openai/gpt-4o-mini-tts-2025-12-15`、voice `alloy`、response_format mp3。
-  // OpenRouter 透传 OpenAI 语音名，故沿用 OpenAI 全量音色表。
+  // Legacy default delisted. Users choose a replacement and its voice in settings.
   'openrouter-openai': {
     baseUrl: 'https://openrouter.ai/api/v1',
     model: 'openai/gpt-4o-mini-tts-2025-12-15',
@@ -411,15 +410,13 @@ export const OPENAI_PRESETS: Record<string, OpenAiPreset> = {
     voice: 'zf_xiaobei',
     voices: ['zf_xiaobei', 'zf_xiaoni', 'zf_xiaoxiao', 'zf_xiaoyi'],
   },
-  // Groq 官方 API Reference「Create speech」：POST /openai/v1/audio/speech（base 为
-  // https://api.groq.com/openai/v1），模型 playai-tts，音色列表形如 Fritz-PlayAI。
-  // 注意（2026-11-20 核实）：上游已有仓库把 playai-tts 标记为 decommissioned 并迁移到 Orpheus；
-  // 此处仅保留文档示例音色 + 自定义手输，若 Groq 下线该模型，用户切 Orpheus 端点手填即可。
+  // Keep the historical id for saved selections and per-preset credentials.
   'groq-playai': {
     baseUrl: 'https://api.groq.com/openai/v1',
-    model: 'playai-tts',
-    voice: 'Fritz-PlayAI',
-    voices: ['Fritz-PlayAI'],
+    model: 'canopylabs/orpheus-v1-english',
+    voice: 'autumn',
+    voices: ['autumn', 'diana', 'hannah', 'austin', 'daniel', 'troy'],
+    responseFormat: 'wav',
   },
   //   vLLM-Omni（ADR-0013 实测过 VoxCPM2 / Qwen3-TTS 部署）。音色名取决于部署的模型，保留默认 + 手输。
   'selfhosted-vllm': {

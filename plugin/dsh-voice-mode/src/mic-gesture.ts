@@ -308,12 +308,19 @@ export function pointerUpAction(
  * /focus 上报
  * ------------------------------------------------------------------------- */
 
-/** /focus 上报失败的处置：区分「可恢复的瞬时」与「语义拒绝」。
- *  403 = host 不认识该会话（会话表滞后于客户端）→ 语义拒绝：先退避补报一次，
- *  仍被拒才留痕（避免每次都弹提示）；网络失败 / 其它状态 → 静默（瞬时，不制造噪音）。 */
-export function focusFailureAction(status: number | null, attempt: number): 'retry-later' | 'report-once' | 'silent' {
-  if (status !== 403) return 'silent'
-  return attempt === 1 ? 'retry-later' : 'report-once'
+const FOCUS_DELAYS = [400, 800, 1600, 3200] as const
+
+function waitForFocus(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener('abort', done, { once: true })
+  })
 }
 
 /** /focus 上报结果。 */
@@ -328,58 +335,39 @@ export interface FocusReportResult {
   skipped: boolean
 }
 
-/** /focus 上报：host 侧会话表可能滞后于客户端持有的会话（未知会话 → 403 unknown_session），
- *  早期实现从不看响应状态码 → 403 被完全静默吞掉 → 焦点静默失败、readAloud=always 整页
- *  不朗读而用户看不到任何原因。这里：403 → 退避补报一次，仍 403 → 留痕一次；
- *  网络失败 / 其它状态 → 静默（fire-and-forget 的既有语义，不制造噪音）。
- *
- *  **补报前必须复核焦点是否已变**（stillRelevant）：403 → 等 800ms 期间用户切到另一会话
- *  → 补报会把**旧**会话重新 POST → host 的 focusedSessionId 指回旧会话（当前会话不朗读、
- *  旧会话被朗读），直到下一次焦点上报才自愈。焦点已变则**不补报**。 */
+/** Only the host session table warming up warrants retrying a focus claim. */
 export async function reportFocus(o: {
   sessionId: string | null
-  /** 发一次请求（返回 HTTP 状态码）；抛错 = 网络失败 */
-  fetchImpl: () => Promise<{ status: number }>
-  /** 补报前的等待（可注入，便于测试） */
-  wait?: (ms: number) => Promise<void>
-  /** 语义拒绝且补报后仍被拒时的留痕回调。**文案由调用方给**——本模块不写中文字面量
-   *  （mic-gesture.ts 不在 strings-coverage 的白名单里，文案一律走调用方）。 */
-  warn?: (detail: { sessionId: string | null; status: number }) => void
-  /** 补报前是否仍应上报（焦点是否已变）——false 则放弃补报（不把焦点写回旧会话）。 */
+  fetchImpl: () => Promise<{ status: number; code?: unknown }>
+  signal?: AbortSignal
+  wait?: (ms: number, signal?: AbortSignal) => Promise<void>
+  warn?: (detail: { sessionId: string; status: number }) => void
   stillRelevant?: () => boolean
-  /** 补报等待毫秒 */
-  retryMs?: number
 }): Promise<FocusReportResult> {
-  const wait = o.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
-  const warn = o.warn ?? (() => {})
-  const retryMs = o.retryMs ?? 800
+  const stale = (): boolean => !!o.signal?.aborted || o.stillRelevant?.() === false
   let attempts = 0
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    attempts++
-    let status: number
+  const result = (ok: boolean, reported = false): FocusReportResult => ({ ok, reported, attempts, skipped: stale() })
+  while (!stale()) {
+    let response
     try {
-      status = (await o.fetchImpl()).status
+      attempts++
+      response = await o.fetchImpl()
     } catch {
-      // 网络失败：可重试的瞬时，且 fire-and-forget 的既有语义就是静默 → 不留痕。
-      return { ok: false, reported: false, attempts, skipped: false }
+      return result(false)
     }
-    const action = focusFailureAction(status, attempt)
-    if (action === 'silent') return { ok: status >= 200 && status < 300, reported: false, attempts, skipped: false }
-    if (action === 'retry-later') {
-      // 让出焦点（sessionId=null）不需要补报；补报的是「host 还不认识这个会话」。
-      if (o.sessionId === null) return { ok: false, reported: false, attempts, skipped: false }
-      await wait(retryMs)
-      // 补报前复核：期间焦点若已切到别的会话，补报会把旧会话写回 host 的焦点归属
-      // （当前会话不朗读、旧会话被朗读）→ 放弃补报。
-      if (o.stillRelevant && !o.stillRelevant()) {
-        return { ok: false, reported: false, attempts, skipped: true }
-      }
-      continue
+    if (stale()) return result(false)
+    const { status, code } = response
+    if (status !== 403 || code !== 'unknown_session' || o.sessionId === null) {
+      return result(status >= 200 && status < 300)
     }
-    warn({ sessionId: o.sessionId, status })
-    return { ok: false, reported: true, attempts, skipped: false }
+    const delay = FOCUS_DELAYS[attempts - 1]
+    if (delay === undefined) {
+      o.warn?.({ sessionId: o.sessionId, status })
+      return result(false, true)
+    }
+    await (o.wait ?? waitForFocus)(delay, o.signal)
   }
-  return { ok: false, reported: false, attempts, skipped: false }
+  return result(false)
 }
 
 /* ---------------------------------------------------------------------------

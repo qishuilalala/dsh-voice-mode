@@ -21,6 +21,30 @@ const emptyConfig = { baseUrl: '', model: '', voice: '', apiKey: '' }
 
 console.log('online-tts')
 
+t('格式优先级为配置、预设、mp3，Groq 保留独立密钥', () => {
+  const overrides = { ...emptyOverrides, presetId: 'groq-playai' }
+  const config = { ...emptyConfig, apiKeys: { 'groq-playai': 'provider', 'openrouter-openai': 'router' } }
+  const groq = resolveOnlineTts(overrides, config)
+  assert.equal(groq.responseFormat, 'wav')
+  assert.equal(groq.apiKey, 'provider')
+  assert.equal(resolveOnlineTts(overrides, { ...config, responseFormat: 'mp3' }).responseFormat, 'mp3')
+  const router = resolveOnlineTts({ ...overrides, presetId: 'openrouter-openai', model: 'minimax/speech-2.8-turbo' }, config)
+  assert.equal(router.responseFormat, 'mp3')
+  assert.equal(router.apiKey, 'router')
+  assert.equal(router.model, 'minimax/speech-2.8-turbo')
+  assert.equal(resolveOnlineTts(emptyOverrides, emptyConfig).responseFormat, 'mp3')
+})
+
+t('大肥鱼使用 Drama 3 和 deepseek，不覆盖插件默认的 mp3 格式', () => {
+  const presetId = 'dafeiyu-tts'
+  const preset = OPENAI_PRESETS[presetId]
+  assert.equal(preset.baseUrl, 'https://tts.licoai.tech/tts-api/v1')
+  assert.equal(preset.model, 'drama-3-tts')
+  assert.equal(preset.voice, 'deepseek')
+  assert.equal(Object.hasOwn(preset, 'responseFormat'), false)
+  assert.equal(resolveOnlineTts({ ...emptyOverrides, presetId }, emptyConfig).responseFormat, 'mp3')
+})
+
 t('选预设 + 只填 key：URL/模型/音色全部来自预设', () => {
   const r = resolveOnlineTts({ ...emptyOverrides, presetId: 'siliconflow-cosyvoice2', apiKey: 'sk-test' }, emptyConfig)
   assert.equal(r.baseUrl, 'https://api.siliconflow.cn/v1')

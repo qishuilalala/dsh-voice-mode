@@ -3,6 +3,35 @@ import { voiceHost, tick, deferred } from './helpers/voice-host.mjs'
 import { liveInputCtx, voiceClient } from './helpers/voice-client.mjs'
 import { micRenderer, reactStub, asrStub } from './helpers/mic-renderer.mjs'
 
+// True host stream hook, segmenter, queue and turn events. Only natural completion may drain the tail.
+for (const end of ['stop', 'tool-calls', 'stop-then-break', 'tool-calls-then-break', 'eof', 'aborted', 'error', 'max-tokens', 'unknown', 'throw', 'return']) {
+  const host = await voiceHost()
+  try {
+    await host.post('focus', { sessionId: 'A', tabId: 'tab' })
+    host.pre('A', 1)
+    const finishKind = end.endsWith('-then-break') ? end.slice(0, -'-then-break'.length) : end
+    const stream = host.tap('A', (async function* () {
+      yield { type: 'text-delta', text: '没有标点的尾句' }
+      if (end === 'throw') throw new Error('stream failed')
+      if (end !== 'eof') yield { type: 'finish', reason: { kind: finishKind } }
+    })())
+    const consume = async () => {
+      for await (const chunk of stream) {
+        if (end === 'return') return
+        assert.ok(chunk.type === 'text-delta' || chunk.type === 'finish')
+        if (end.endsWith('-then-break') && chunk.type === 'finish') break
+      }
+    }
+    if (end === 'throw') await assert.rejects(consume, /stream failed/)
+    else await consume()
+    await tick()
+    assert.equal(host.jobs.length, ['stop', 'tool-calls', 'stop-then-break', 'tool-calls-then-break', 'eof'].includes(end) ? 1 : 0, end)
+    assert.equal(host.events().filter(e => e.type === 'turn').at(-1)?.state, 'listening', end)
+  } finally {
+    await host.close()
+  }
+}
+
 const h = await voiceHost()
 try {
   await h.post('focus',{sessionId:'A',tabId:'tab'})

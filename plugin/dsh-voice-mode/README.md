@@ -20,7 +20,7 @@
 
 - **宿主本地流式语音输入（ASR / STT）**：基于 `sherpa-onnx` 运行 `zipformer2` 流式识别与可选 `SenseVoice` 定稿重译（自动标点与数字/日期规范化），边说边出字、实时回填会话草稿；默认停顿约 1.5 秒断句、再静音约 1.2 秒自动发送，也可关闭自动发送仅作语音听写。
 - **三种收音交互模式**：支持「持续聆听（`toggle`）」「按住说话（`hold`，支持直接长按麦克风按钮或键盘 `Ctrl` / macOS `⌃ Control`）」「说完就关（`once`）」；可在设置页、桌面右键菜单或触屏 `⋯` 菜单即时切换。
-- **五类逐句朗读引擎（TTS）**：默认使用微软 Edge 在线朗读；支持完全本地离线的中文 VITS 与中英混读 Kokoro（103 音色），也支持接入 8 家内置 OpenAI 兼容在线预设（可按预设独立保存 API Key）、自定义端点与小米 MiMo 语音合成；远程服务超时或异常时可自动回退本地引擎。
+- **五类逐句朗读引擎（TTS）**：默认使用微软 Edge 在线朗读；支持完全本地离线的中文 VITS 与中英混读 Kokoro（103 音色），也支持接入 8 个内置 OpenAI 兼容在线预设（可按预设独立保存 API Key）、自定义端点与小米 MiMo 语音合成；远程服务超时或异常时可自动回退本地引擎。
 - **实时字幕浮层与紧凑模式**：朗读期间在右下角展示 4 档字号、3 档最大宽度的实时字幕（移动端避让底部安全区，播毕支持最近 8 句回看）；关闭状态条与字幕后，全部收音、朗读、计时与告警状态可收拢到输入框旁的单个麦克风按钮上。
 - **自然打断与短词让位**：朗读期间开口即可终止当前音频与在途合成队列，并通过 2 秒预录环拼回刚开口的前半句语音（防吞字）；随口回应「嗯 / 对」等短词时自动暂停让位 1.5 秒后继续朗读；外放无回声消除环境下可自动切换或手动指定为按住打断。
 - **口语纠错与可选唤醒词**：可在设置面板可视化维护识别纠错词表（修正人名、术语与中英混读听错写法），可选开启发送前大模型轻量纠错与待机唤醒词。
@@ -160,7 +160,16 @@ dsh plugin --profile web add .
 
 ### OpenAI 兼容在线 TTS（`ttsEngine: openai`）
 
-可在设置面板直接选择 8 家内置预设并填写各预设独立密钥，也可在宿主配置中接入自建 [vLLM-Omni](https://github.com/vllm-project/vllm-omni)、[Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) 或 [OpenRouter](https://openrouter.ai/docs/guides/overview/multimodal/tts) 等兼容 `POST /v1/audio/speech` 的服务端：
+**迁移提醒 · 2027-01-02 核对**　新增 `dafeiyu-tts` 后共 8 个预设，原有预设 ID 和各自的 `openaiTts.apiKeys[presetId]` 保留。切换前请检查已有的模型、音色及格式覆盖值。
+
+- **`openai-official`**　[OpenAI 公告](https://developers.openai.com/api/docs/deprecations/)定于 **2027-01-06** 停服 `gpt-4o-mini-tts`、`tts-1`、`tts-1-hd`。替代方案 Realtime API 不兼容 `/v1/audio/speech`。请迁移到硅基流动、小米 MiMo、OpenRouter 其他模型或本地引擎。
+- **`openrouter-openai`**　[OpenRouter 语音目录](https://openrouter.ai/api/v1/audio/speech/models)已下架默认模型 `openai/gpt-4o-mini-tts-2025-12-15`。在「高级」中填写可用模型（如 `minimax/speech-2.8-turbo` 或 `qwen/qwen3-tts-1.7b`），在音色栏手填对应音色。插件不会自动更换计费模型。
+- **`groq-playai`**　已下线的 PlayAI 由 [Groq · Orpheus (English)](https://console.groq.com/docs/text-to-speech/orpheus) 替代。模型为 `canopylabs/orpheus-v1-english`，默认音色 `autumn`，也可选 `diana`、`hannah`、`austin`、`daniel`、`troy`。仅支持 WAV，每次请求最多 200 个字符。请清除旧 PlayAI 音色和模型覆盖值。
+- **`siliconflow-fish`**　若 `fish-speech-1.5` 下线，请切到 CosyVoice2 或在「高级」中覆盖模型并更换音色。
+
+显式配置的 `openaiTts.responseFormat` 优先，其次是预设格式，最后回落到 `mp3`。使用 Groq 时请省略此项或填 `wav`。
+
+可在设置面板直接选择 8 个内置预设并填写各预设独立密钥，也可在宿主配置中接入自建 [vLLM-Omni](https://github.com/vllm-project/vllm-omni)、[Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) 或 [OpenRouter](https://openrouter.ai/docs/guides/overview/multimodal/tts) 等兼容 `POST /v1/audio/speech` 的服务端：
 
 ```yaml
 - id: voice-mode
@@ -178,7 +187,6 @@ dsh plugin --profile web add .
         openai-official: ''
       model: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
       voice: vivian
-      responseFormat: mp3
       timeoutMs: 8000
       fallback: kokoro
       fallbackVoice: zf_xiaobei

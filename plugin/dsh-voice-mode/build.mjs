@@ -275,7 +275,7 @@ export interface OpenAiTtsConfig {
   model: string
   voice: string
   instructions: string
-  responseFormat: 'mp3' | 'wav'
+  responseFormat?: 'mp3' | 'wav'
   timeoutMs: number
   fallback: 'none' | 'vits' | 'kokoro'
   fallbackVoice: string

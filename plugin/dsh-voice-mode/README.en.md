@@ -161,6 +161,15 @@ In addition to configuring everything in the GUI Settings panel, you can seed de
 
 ### OpenAI-Compatible TTS (`ttsEngine: openai`)
 
+**Migration notice · checked 2027-01-02**  With `dafeiyu-tts`, there are now 8 presets. Existing preset IDs retain their own `openaiTts.apiKeys[presetId]` entries. Check existing model, voice and format overrides before switching.
+
+- **`openai-official`**  [OpenAI plans to retire](https://developers.openai.com/api/docs/deprecations/) `gpt-4o-mini-tts`, `tts-1` and `tts-1-hd` on **2027-01-06**. The replacement Realtime API is incompatible with `/v1/audio/speech`. Switch to SiliconFlow, Xiaomi MiMo, another OpenRouter model or a local engine.
+- **`openrouter-openai`**  The [OpenRouter speech catalog](https://openrouter.ai/api/v1/audio/speech/models) has delisted the default `openai/gpt-4o-mini-tts-2025-12-15`. Enter a listed model such as `minimax/speech-2.8-turbo` or `qwen/qwen3-tts-1.7b` in Advanced and enter its matching voice in the voice field. The plugin will not change your billed model automatically.
+- **`groq-playai`**  [Groq · Orpheus (English)](https://console.groq.com/docs/text-to-speech/orpheus) replaces retired PlayAI. The model is `canopylabs/orpheus-v1-english`. Choose `autumn` (default), `diana`, `hannah`, `austin`, `daniel` or `troy`. Only WAV is supported, with a maximum of 200 characters per request. Clear old PlayAI model and voice overrides.
+- **`siliconflow-fish`**  If `fish-speech-1.5` is retired, select CosyVoice2 or override the model in Advanced and choose a matching voice.
+
+An explicit `openaiTts.responseFormat` overrides the preset format. The fallback is `mp3`. For Groq, omit this field or set it to `wav`.
+
 ```yaml
 - id: voice-mode
   name: dsh-voice-mode
@@ -177,7 +186,6 @@ In addition to configuring everything in the GUI Settings panel, you can seed de
         openai-official: ''
       model: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
       voice: vivian
-      responseFormat: mp3
       timeoutMs: 8000
       fallback: kokoro
       fallbackVoice: zf_xiaobei

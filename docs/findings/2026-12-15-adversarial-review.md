@@ -2,7 +2,7 @@
 
 > 基线：`dsh-voice-mode v0.7.54`（tag `v0.7.54`，发布主提交 `315dc66`）；审查后修复提交 `319a858` + `6c7efd5` + `3539cae` + `64d3d45`，并随 **`v0.7.55`** 发布（2026-12-15；发布主提交 `5a3dbdf`，tag `v0.7.55` → `705d5f7`，npm `latest=0.7.55`）。
 > 环境：dsh `0.3.0-rc.1`（本机 Web profile）、Node 24.24.0、Chromium 真实页面；未做真机声学验收。
-> 结论：**发布面/设置链路 6 组问题已修并实证；剩余 Important 为反代安全边界与 `/focus` 首次加载竞态，另有 2 项运行时线索待复现。**
+> 2026-12-15 当时结论（后续修复见第二节）：**发布面/设置链路 6 组问题已修并实证；剩余 Important 为反代安全边界与 `/focus` 首次加载竞态，另有 2 项运行时线索待复现。**
 
 ## 一、已修并验证
 
@@ -17,32 +17,23 @@
 | 7 | **测试成本/保真度**：`host-fixes` 两条 sweep 行为用例真实等待 29s+29.2s；`slot-resilience` 把 `shell.overlay` 错当 `single`、延迟声明从未覆盖 | 测试侧仅将 30000ms 的 sweep interval 缩为 100ms（生产代码与其它定时器不变）；slot fake 按 0.3.0 真相改为 `list`，新增「更低 priority 抢占」「晚于 apply 声明」2 个行为用例；增加临时目录兜底清理 | `host-fixes` 单文件 3.73s（21 项全过；移除 finalizing 判据时守卫测试红）；slot-resilience 7 项通过；全量 123 文件通过（129.9s） |
 | 8 | **文档/状态漂移**：兼容契约顶部仍写 `0.3.0-rc.1`、32/29；根 README 上界旧；STATE 把发布提交与 tag 指向混写；`check-dsh-version.sh` 留有失效 awk 回退与过期计数 | 顶部矩阵同步 `0.3.0-rc.2` / 11/33/30；新增 `test/compat-contract-doc.test.mjs` 从 `verify-dual.sh` 复算顶部/README/STATE；修正 release 提交/tag 关系；清理本地脚本回退（该脚本不入库） | 新测试 3 项；`check:release-sync`/`check:engines`/`check:root-manifest` 均 exit 0 |
 
-## 二、未修 / 需决策
+## 二、2027-01-02 工作区复核（尚未发布）
 
-### Important
+| 项目 | 当前结果 | 验证与边界 |
+| --- | --- | --- |
+| 同机反代 | 设置、密钥、模型写操作继续检查 socket。宿主或反代必须鉴权，旧宿主须由代理提供鉴权。详见[安全策略](../../SECURITY.md)。 | 可信代理只参与限流，不授予权限。同机进程仍能自报合法 IP。未做生产代理联调。 |
+| XFF 分桶 | 八处按来源限流统一使用 `resolveClient`。从可信代理右端跳过可信跳点，首个非可信合法地址分桶，畸形、缺失或全可信回退 socket。 | `host-fixes` 覆盖直连、伪造前缀、可信多跳、映射地址与畸形长值。 |
+| 首次加载焦点 | 只在 403 `unknown_session` 时按 400、800、1600、3200 ms 补报。切会话、隐藏、释放或卸载取消旧代请求和等待。 | `mic-gesture` 验证慢恢复、耗尽、A→B→A 与取消。首次加载超大历史会话仍待真机复核。 |
+| 流结束 | 自然 EOF、`stop`、`tool-calls` 才朗读尾句。异常、截断、未知终态、迭代器抛错及消费者提前返回均丢弃残句并回到聆听。 | `focus-switch` 覆盖九种终态。无 finish 的自然 EOF 无法区分上游静默中断，仍需真实宿主事件复核。 |
+| 设置卡 | 首载显示占位，空镜像对应默认选项，高级覆盖项可收起，切预设后恢复自动状态。提示去掉错误方向，帮助按钮与开关点击区域至少 24×24。 | `settings-deep-audit` 挂载组件并验证交互与样式，`i18n-protocol` 和 `strings-coverage` 检查双语。未复测真机触控及浅色主题。 |
+| 在线预设 | 七个 ID 与分预设密钥保留。Groq 改为 Orpheus 英文和 WAV，其他受影响预设增加迁移说明。 | 见[迁移说明](../../plugin/dsh-voice-mode/README.md#openai-兼容在线-ttsttsengine-openai)。已核公开目录并用本地 HTTP 模拟合成，未调用付费服务。 |
 
-1. **同机反代下「仅回环」判断不能区分远端用户（安全边界）**：`security.ts` 用 socket `remoteAddress` 判回环；同机 nginx 反代时所有远端请求源地址均为回环，设置/密钥/模型清理等写入端点只靠宿主或反代鉴权兜底。当前 `0.3.0` 部署有宿主 401 + 反代登录双层保护；但支持区间含 `≤0.2.2`（无宿主 token 鉴权），若将其经无鉴权同机反代暴露，插件端点会对远端可达。已在 `SECURITY.md` 写明边界与「限流不是认证」；代码未改（需可信代理/鉴权方案决策）。
-2. **`X-Forwarded-For` 首段可伪造，限流桶可轮换**：`clientKey` 在回环来源时取 XFF 首段；反代采用追加式 XFF 时客户端可自带首段，从而绕过按客户端分桶的限流（`/preview`、`/correct`、`/settings` 等）。攻击者仍需通过宿主/反代鉴权，不构成未认证访问，但削弱付费 TTS/LLM 配额保护。需要「可信代理 + 取反代追加的右端地址」或反代注入可信标识；本轮只登记。
-3. **`/focus` 首次加载竞态**：真实页面加载旧会话时观测到一次 `POST /voice-mode/focus` 403（宿主会话表尚未就绪），客户端 800ms 后补报一次；本机本次补报成功。若超大历史会话恢复超过一次重试窗口，`readAloud=always` 的焦点会静默失败直到切换会话。建议增加退避次数或等待宿主会话就绪，需真机慢会话场景验证。
+### 尚待实机复核
 
-### 待复现（运行时候选，未定性）
+- 切会话或隐藏时的慢定稿已有受控时序回归，仍需物理麦克风与真实宿主验证。运行中从 `hold` 切到 `toggle` 的手势也未实测。
+- 深色卡片蓝色文字对比度、浅色主题与真机触控仍待复核。旧设置面板截图未重拍。
 
-- **`tapActiveStream` 提前结束未带 `finish` 时 flush 半句**：`index.ts` 的 tap 仅在 `finish.reason.kind === 'aborted'` 时跳过尾部 flush。宿主 stop/abort 路径是否总有 `finish` 块、以及流式错误路径是否应朗读半句，需在真实宿主事件序列下复现后再决定。
-- **切会话/隐藏标签页的定稿收尾**：`flushAndStop(2500)` 与 SenseVoice 最长 20s 定稿预算存在窗口；若在途定稿超过 2.5s，是否丢失文本或被 `discardGen` 作废，需构造慢 SenseVoice 场景确认。
-
-### Minor（未在本轮改）
-
-- 设置面板 `?` 说明按钮 17×17、开关 38×22，低于 WCAG 2.5.8 的 24px 目标尺寸；`#2563eb` 在深色卡片上的对比度按截图取色约 2.3–2.7:1（作 UI 指示可接受、作文字不足）。
-- 设置卡首次打开时 `loading` 状态直接按默认值渲染（短暂闪现默认值）；`modelHost` 为空值时下拉落到「自定义…」；`openaiAdvanced` 在已有覆盖值时「收起」按钮不改布局。
-- `previewModelMissing` / `errOpenaiConfigMissing` 的「上方/下方」方向文案与实际布局可能相反；浅色主题未做真机视觉复核。
-- `plugin/dsh-voice-mode/assets/settings-panel.png` 仍为旧摘要文案截图，未重拍。
-
-### Open Questions
-
-- `mode`/`autoSend` 即时生效后，运行中从 `hold` 切 `toggle` 的边界状态是否需要额外过渡（快捷菜单早已支持，但设置面板路径此前未覆盖）；目前只验证配置/运行态更新，未做真机手势回归。
-- 旧宿主（无宿主鉴权）经反代的部署是否在支持承诺内；若在，需要把「必须自备鉴权」写进入门条件或收窄支持范围。
-
-## 三、验证记录
+## 三、2026-12-15 验证记录
 
 - 全量：`npm test` → **123/123 文件通过**（129.9s；`host-fixes` 3.73s）。
 - 门禁：`typecheck`、`check:build-tag`、`check:lib-drift`、`check:release-sync`、`check:engines`、`check:root-manifest` 全部 exit 0。

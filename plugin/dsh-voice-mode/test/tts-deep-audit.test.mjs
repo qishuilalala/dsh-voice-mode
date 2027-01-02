@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { sniffAudioMime } from '../src/audio-format.ts'
 import { parseEmotionTags } from '../src/emotion.ts'
+import { zh, en } from '../src/strings.ts'
 import { lookupPreset } from '../src/online-tts.ts'
 import { OpenAiTtsEngine, OpenAiTtsError, resolveOpenAiEndpoint, speechUrl, presetRequiresKey } from '../src/tts-openai.ts'
 import { MimoTtsEngine, MimoTtsError, mimoChatUrl } from '../src/tts-mimo.ts'
@@ -455,6 +456,19 @@ test('I12/Minor: 容器嗅探排错与新容器、无填充 base64url、空白�
   assert.ok(reMatch, '应存在编号替换正则')
   const re = eval(reMatch[1])
   assert.equal('1. 第一项 3.14 和 127.0.0.1'.replace(re, '$1、'), '1、第一项 3.14 和 127.0.0.1')
+})
+
+test('双语预设提示包含停服时间、迁移方案和格式约束', () => {
+  for (const messages of [zh, en]) {
+    for (const term of ['2027-01-06', 'gpt-4o-mini-tts', 'tts-1-hd', 'Realtime API', '/v1/audio/speech']) {
+      assert.ok(messages.presetOpenaiOfficialNote.includes(term))
+    }
+    for (const term of ['openai/gpt-4o-mini-tts-2025-12-15', 'minimax/speech-2.8-turbo', 'qwen/qwen3-tts-1.7b']) {
+      assert.ok(messages.presetOpenrouterNote.includes(term))
+    }
+    assert.match(messages.presetGroqNote, /PlayAI.*WAV.*200/)
+    assert.match(messages.presetFishNote, /fish-speech-1.5.*CosyVoice2/)
+  }
 })
 
 test('UX: 云预设是否必须 key + 引擎状态只回 keyPresent 布尔', () => {

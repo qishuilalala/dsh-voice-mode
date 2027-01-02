@@ -81,6 +81,7 @@ export function genderFromEdge(g: string): string {
 /** 模型下载源下拉。value 为源 URL，label 为「描述 + 域名」。 */
 export function hostOptions(): Option[] {
   return [
+    { v: '', label: t('hostDefault') },
     { v: 'https://huggingface.co', label: `${t('hostOfficial')} huggingface.co` },
     { v: 'https://hf-mirror.com', label: `${t('hostMirror')} hf-mirror.com` },
   ]

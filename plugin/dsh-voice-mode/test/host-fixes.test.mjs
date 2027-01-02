@@ -3,7 +3,7 @@
  * **（源码形态/正则断言，毫秒级、不依赖时序）+ **行为级实证**（真编译 asr-host.ts /
  * tts-queue.ts 驱动，分钟级）。行为级用例共 3 条（文末两段 sweep + listEdgeVoices）：
  *  I2 错误响应一律 writeHead（gzip 包装器下隐式头会产出 ERR_CONTENT_DECODING_FAILED）；
- *  I4 限流键反代不塌缩（X-Forwarded-For 首段，仅回环来源采信；src/index.ts:619 读 for）；
+ *  I4 限流键反代不塌缩（仅可信代理，右向左校验）；
  *  M7 /toggle 缺 on 显式 400；M6 /correct enabled=false 返 403 + per-client 限流键；
  *  M11 /asr、/stream 补跨源校验；M13 /models/clean 删两个 kokoro 精度目录；
  *  M3 /models/retry 补 .catch；M14 collectBody 413 后 pause + flush 后断流。
@@ -25,6 +25,7 @@
  */
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
+import { resolveClient } from '../src/security.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -91,18 +92,40 @@ await t('preview / toggle / cancel 三处 429 与 /mode 400/500 全部 respondJs
 })
 
 console.log('I4 限流键反代不塌缩')
-await t('clientKey：仅回环来源采信 X-Forwarded-For 首段', () => {
-  const i = indexSrc.indexOf('const clientKey =')
-  assert.ok(i > 0, '缺 clientKey 助手')
-  const body = indexSrc.slice(i, indexSrc.indexOf('\n  }\n', i))
-  assert.ok(/isLoopbackRequest\(req\)/.test(body), '未先校验回环——远端可伪造 XFF 绕过限流')
-  assert.ok(/x-forwarded-for/.test(body), '未读 X-Forwarded-For')
-  assert.ok(/split\(','\)\[0\]/.test(body), '未取首段（最左=原始客户端）')
-  assert.ok(/remoteAddress/.test(body), '缺 remoteAddress 回退')
+const requestFrom = (remoteAddress, xff) => ({ socket: { remoteAddress }, headers: { 'x-forwarded-for': xff } })
+await t('直连、缺失地址和非可信来源忽略转发头', () => {
+  assert.deepEqual(resolveClient(requestFrom('::ffff:127.0.0.1')), { key: '127.0.0.1', socketLoopback: true, proxied: false, clientLoopback: true })
+  assert.equal(resolveClient(requestFrom(undefined, '203.0.113.9')).key, 'unknown')
+  assert.deepEqual(resolveClient(requestFrom('192.0.2.1', '203.0.113.9'), []), { key: '192.0.2.1', socketLoopback: false, proxied: false, clientLoopback: false })
 })
-await t('preview / correct 限流键都经 clientKey（不再裸 remoteAddress / 全局键）', () => {
-  assert.ok(indexSrc.includes('preview:${clientKey(req)}'), 'preview 键未走 clientKey')
-  assert.ok(indexSrc.includes('correct:${clientKey(req)}'), 'correct 键未走 clientKey')
+await t('追加式 XFF 只认真实来源，跳过可信多跳并归一化 IPv6', () => {
+  for (const prefix of ['evil-1', '192.0.2.1', 'x'.repeat(32000)]) {
+    assert.deepEqual(resolveClient(requestFrom('::1', prefix + ', ::ffff:203.0.113.9'), []),
+      { key: '203.0.113.9', socketLoopback: true, proxied: true, clientLoopback: false })
+  }
+  const req = requestFrom('192.0.2.1', ['203.0.113.9', '2001:0db8::1, ::ffff:7f00:1'])
+  const hops = ['::ffff:192.0.2.1', '2001:db8::1']
+  const expected = { key: '203.0.113.9', socketLoopback: false, proxied: true, clientLoopback: false }
+  assert.deepEqual(resolveClient(req, hops), expected)
+  const old = process.env.DSHVM_TRUSTED_PROXIES
+  try {
+    process.env.DSHVM_TRUSTED_PROXIES = hops.join(', ')
+    assert.deepEqual(resolveClient(req), expected)
+  } finally {
+    if (old === undefined) delete process.env.DSHVM_TRUSTED_PROXIES
+    else process.env.DSHVM_TRUSTED_PROXIES = old
+  }
+})
+await t('全可信、空、畸形或超长条目只能回落 socket 桶', () => {
+  for (const xff of ['::1, ::ffff:127.0.0.1', ' ', '203.0.113.9,', '203.0.113.9, bad, ::1', 'fe80::1%zone', 'x'.repeat(32000)]) {
+    assert.deepEqual(resolveClient(requestFrom('127.0.0.1', xff), []), { key: '127.0.0.1', socketLoopback: true, proxied: false, clientLoopback: true })
+  }
+})
+await t('八个按来源限流的端点均使用解析后的 key', () => {
+  for (const name of ['preview', 'correct', 'settings', 'mode', 'models-retry', 'models-clean', 'models-download', 'voices']) {
+    assert.ok(indexSrc.includes(name + ':${client.key}'), name)
+  }
+  assert.equal(indexSrc.match(/const client = resolveClient\(req\)/g)?.length, 8)
   assert.ok(!/preview:\$\{req\.socket\.remoteAddress/.test(indexSrc), 'preview 仍裸用 remoteAddress')
   assert.ok(!/limiter\.hit\('correct'/.test(indexSrc), 'correct 仍是全局键（一人点满、全体回退原文）')
 })

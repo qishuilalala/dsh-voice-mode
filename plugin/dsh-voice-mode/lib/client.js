@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "748f892";
+globalThis.__DSHVM_BUILD_TAG__ = "6e1fd61";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -2438,6 +2438,7 @@ var isHostErrorCode = (v) => typeof v === "string" && Object.prototype.hasOwnPro
 var import_react = require("react");
 
 // src/strings.ts
+var GROQ_PRESET_NAME = "Groq \xB7 Orpheus (English)";
 var zh = {
   stateVoiceMode: "\u8BED\u97F3\u6A21\u5F0F",
   ttsNoticeFail: "\u6717\u8BFB\u8FDE\u63A5\u5931\u8D25\uFF1A\u6B63\u5728\u91CD\u8BD5\u2026",
@@ -2526,7 +2527,7 @@ var zh = {
   previewNameFirst: "\u8BF7\u5148\u586B\u5199\u97F3\u8272\u540D\uFF08ShortName\uFF09",
   previewDisabled: "\u8BED\u97F3\u6A21\u5F0F\u5DF2\u7981\u7528\uFF08\u63D2\u4EF6 enabled=false\uFF09\uFF0C\u65E0\u6CD5\u8BD5\u542C",
   // 批 G 任务 6：本地 TTS 引擎未下载模型时禁用试听按钮 + 提示。
-  previewModelMissing: "\u8BF7\u5148\u4E0B\u8F7D\u672C\u5730\u6A21\u578B\uFF08\u89C1\u4E0A\u65B9\u300C\u6717\u8BFB\u5F15\u64CE\u300D\u72B6\u6001\uFF09",
+  previewModelMissing: "\u8BF7\u5148\u5728\u300C\u6717\u8BFB\u5F15\u64CE\u300D\u4E2D\u4E0B\u8F7D\u672C\u5730\u6A21\u578B",
   previewModelLoading: "\u672C\u5730\u6A21\u578B\u6B63\u5728\u4E0B\u8F7D\u4E2D\uFF0C\u8BF7\u7A0D\u5019",
   previewPlayFail: "\u8BD5\u542C\u5931\u8D25\uFF1A\u65E0\u6CD5\u64AD\u653E\u8BE5\u97F3\u8272",
   previewAutoplay: "\u6D4F\u89C8\u5668\u62E6\u622A\u4E86\u81EA\u52A8\u64AD\u653E\uFF0C\u8BF7\u518D\u70B9\u4E00\u6B21\u8BD5\u542C",
@@ -2540,28 +2541,27 @@ var zh = {
   openaiPresetLabel: "\u5728\u7EBF\u9884\u8BBE",
   descOpenaiPreset: "\u9009\u9884\u8BBE\u5373\u5E26\u51FA\u5730\u5740\u4E0E\u6A21\u578B\uFF08\u4E00\u822C\u53EA\u9700\u586B key\uFF09\uFF1B\u5217\u8868\u91CC\u6CA1\u6709\u5C31\u9009\u300C\u81EA\u5B9A\u4E49\u300D\u624B\u586B URL/\u6A21\u578B\u3002\u9009\u300C\u8DDF\u968F\u914D\u7F6E\u6587\u4EF6\u300D= \u4E09\u8005\u90FD\u6CBF\u7528 profile \u7684 openaiTts \u914D\u7F6E\u3002\u6539\u5B8C\u70B9\u300C\u6D4B\u8BD5\u6717\u8BFB\u300D\u5C31\u5730\u8BD5\u5408\u6210",
   presetCustom: "\u8DDF\u968F\u914D\u7F6E\u6587\u4EF6",
-  presetCustomCustom: "\u81EA\u5B9A\u4E49\uFF08\u4E0B\u65B9\u624B\u586B\uFF09",
-  presetCustomHint: "\u9009\u5B83\u540E\u7528\u4E0B\u9762\u7684\u300C\u63A5\u53E3\u5730\u5740 / \u6A21\u578B\u540D / API Key\u300D\u4E09\u4E2A\u8F93\u5165\u6846\u76F4\u63A5\u914D\u4EFB\u610F OpenAI \u517C\u5BB9\u670D\u52A1",
-  openaiAdvancedShow: "\u81EA\u5B9A\u4E49\u63A5\u53E3\u5730\u5740 / \u5168\u5C40\u5907\u7528\u5BC6\u94A5",
+  presetCustomCustom: "\u81EA\u5B9A\u4E49\uFF08\u624B\u52A8\u586B\u5199\uFF09",
+  presetCustomHint: "\u9009\u5B83\u540E\u7528\u300C\u63A5\u53E3\u5730\u5740 / \u6A21\u578B\u540D / API Key\u300D\u4E09\u4E2A\u8F93\u5165\u6846\u76F4\u63A5\u914D\u4EFB\u610F OpenAI \u517C\u5BB9\u670D\u52A1",
+  openaiAdvancedShow: "\u9AD8\u7EA7 \xB7 \u63A5\u53E3\u5730\u5740 / \u6A21\u578B / \u5168\u5C40\u5907\u7528\u5BC6\u94A5",
   openaiAdvancedHide: "\u6536\u8D77\u9AD8\u7EA7\u8986\u76D6\u9879",
   voiceServerDefaultOption: "\u670D\u52A1\u7AEF\u9ED8\u8BA4\u97F3\u8272",
   presetCosy: "\u7845\u57FA\u6D41\u52A8 \xB7 CosyVoice2",
   presetFish: "\u7845\u57FA\u6D41\u52A8 \xB7 Fish Speech 1.5",
   presetDafeiyu: "\u5927\u80A5\u9C7C TTS \xB7 Drama 3 \u4E2D\u6587\u60C5\u611F",
   presetCosyNote: "\u7EA6 $7.15/\u767E\u4E07 UTF-8 \u5B57\u8282\uFF0C150ms \u7EA7\uFF1B\u6587\u672C\u53D1\u5F80 api.siliconflow.cn",
-  presetFishNote: "\u7EA6 $15/\u767E\u4E07 UTF-8 \u5B57\u8282\uFF08\u6309 UTF-8 \u5B57\u8282\u8BA1\u8D39\uFF09\uFF1B\u6587\u672C\u53D1\u5F80 api.siliconflow.cn",
-  presetDafeiyuNote: "\u6309\u5957\u9910\u5468\u97F3\u9891\u65F6\u957F\u8BA1\u8D39\uFF08\u652F\u6301\u65B0\u5BA2 5 \u53E5\u514D\u8D39\u8BD5\u7528\uFF0C\u9996\u5305 ~280ms\uFF0C\u652F\u6301 [\u8F7B\u7B11]/[\u53F9\u6C14] \u7B49\u4E2D\u6587\u60C5\u7EEA\u6807\u7B7E\uFF09\uFF1B\u6587\u672C\u53D1\u5F80 tts.licoai.tech",
+  presetFishNote: "\u5982 fish-speech-1.5 \u4E0B\u7EBF\uFF0C\u8BF7\u5207\u6362\u5230 CosyVoice2 \u6216\u5728\u300C\u9AD8\u7EA7\u300D\u4E2D\u66F4\u6362\u6A21\u578B\u5E76\u5339\u914D\u97F3\u8272\u3002\u6587\u672C\u53D1\u5F80 api.siliconflow.cn\uFF0C\u7EA6 $15/\u767E\u4E07 UTF-8 \u5B57\u8282\u3002",
+  presetDafeiyuNote: "\u6309\u5957\u9910\u97F3\u9891\u65F6\u957F\u8BA1\u8D39\uFF0C\u652F\u6301\u5B98\u65B9\u4E0E\u514B\u9686\u97F3\u8272\u53CA\u65B9\u62EC\u53F7\u4E2D\u6587\u8BED\u6C14\u6807\u7B7E\uFF1B\u6587\u672C\u53D1\u5F80 tts.licoai.tech",
   presetOpenrouter: "OpenRouter \xB7 OpenAI \u8BED\u97F3",
-  presetOpenrouterNote: "\u6309\u6240\u7528\u6A21\u578B\u8BA1\u8D39\uFF1B\u6587\u672C\u53D1\u5F80 openrouter.ai\uFF1B\u5B98\u65B9\u8981\u6C42\u5411\u7EC8\u7AEF\u7528\u6237\u62AB\u9732\u8BE5\u8BED\u97F3\u4E3A AI \u751F\u6210",
+  presetOpenrouterNote: "OpenRouter \u5DF2\u4E0B\u67B6 openai/gpt-4o-mini-tts-2025-12-15\u3002\u8BF7\u5728\u300C\u9AD8\u7EA7\u300D\u4E2D\u586B\u5199\u53EF\u7528\u6A21\u578B\uFF08\u5982 minimax/speech-2.8-turbo \u6216 qwen/qwen3-tts-1.7b\uFF09\uFF0C\u518D\u9009\u62E9\u5BF9\u5E94\u97F3\u8272\u3002\u6587\u672C\u53D1\u5F80 openrouter.ai\uFF0C\u6309\u6A21\u578B\u8BA1\u8D39\uFF0C\u8BF7\u62AB\u9732\u8BED\u97F3\u7531 AI \u751F\u6210\u3002",
   presetOpenaiOfficial: "OpenAI \u5B98\u65B9 \xB7 gpt-4o-mini-tts",
-  presetOpenaiOfficialNote: "\u6309 OpenAI \u5B98\u65B9\u4EF7\u683C\u8BA1\u8D39\uFF1B\u6587\u672C\u53D1\u5F80 api.openai.com\uFF1B\u5B98\u65B9\u8981\u6C42\u5411\u7EC8\u7AEF\u7528\u6237\u62AB\u9732\u8BE5\u8BED\u97F3\u4E3A AI \u751F\u6210",
-  presetGroq: "Groq \xB7 PlayAI \u8BED\u97F3",
-  presetGroqNote: "\u6309 Groq \u4EF7\u683C\u8BA1\u8D39\uFF1B\u6587\u672C\u53D1\u5F80 api.groq.com\uFF1B\u82F1\u6587\u97F3\u8272\u7528 Fritz-PlayAI \u7B49",
+  presetOpenaiOfficialNote: "OpenAI \u5C06\u4E8E 2027-01-06 \u505C\u670D gpt-4o-mini-tts\u3001tts-1 \u548C tts-1-hd\u3002Realtime API \u4E0D\u517C\u5BB9 /v1/audio/speech\u3002\u8BF7\u6539\u7528\u7845\u57FA\u6D41\u52A8\u3001\u5C0F\u7C73 MiMo\u3001OpenRouter \u5176\u4ED6\u6A21\u578B\u6216\u672C\u5730\u5F15\u64CE\u3002\u6587\u672C\u53D1\u5F80 api.openai.com\uFF0C\u6309\u5B98\u65B9\u4EF7\u683C\u8BA1\u8D39\uFF0C\u987B\u62AB\u9732\u8BED\u97F3\u7531 AI \u751F\u6210\u3002",
+  presetGroqNote: "Orpheus \u5DF2\u66FF\u6362\u4E0B\u7EBF\u7684 PlayAI\u3002\u4EC5\u652F\u6301 WAV\uFF0C\u5EFA\u8BAE\u6BCF\u53E5\u4E0D\u8D85\u8FC7 200 \u4E2A\u5B57\u7B26\u3002\u6587\u672C\u53D1\u5F80 api.groq.com\uFF0C\u6309 Groq \u5B9A\u4EF7\u8BA1\u8D39\u3002",
   presetSelfKokoro: "\u81EA\u5EFA \xB7 Kokoro-FastAPI",
   presetSelfKokoroNote: "\u672C\u5730\u670D\u52A1\uFF08\u9ED8\u8BA4 127.0.0.1:8880\uFF09\uFF0C\u65E0\u9010\u6B21\u8D39\u7528\uFF1B\u6587\u672C\u4E0D\u51FA\u672C\u673A\u7F51\u7EDC\u3002\u9996\u6B21\u9700\u81EA\u884C\u90E8\u7F72",
   presetSelfVllm: "\u81EA\u5EFA \xB7 vLLM-Omni",
   presetSelfVllmNote: "\u672C\u5730\u670D\u52A1\uFF08\u9ED8\u8BA4 127.0.0.1:8000\uFF09\uFF0C\u65E0\u9010\u6B21\u8D39\u7528\uFF1B\u6587\u672C\u4E0D\u51FA\u672C\u673A\u7F51\u7EDC\u3002\u9996\u6B21\u9700\u81EA\u884C\u90E8\u7F72",
-  presetKeyNote: "\u9009\u597D\u540E\u5728\u4E0B\u9762\u300CAPI Key\u300D\u91CC\u586B\u5373\u53EF\uFF08\u4E5F\u53EF\u4EE5\u7EE7\u7EED\u7528 profile \u7684 openaiTts.apiKey/apiKeys\uFF09\u3002key \u53EA\u4FDD\u5B58\u5728\u5BBF\u4E3B\uFF0C\u4E0D\u56DE\u4F20\u6D4F\u89C8\u5668",
+  presetKeyNote: "\u9009\u597D\u540E\u5728\u300CAPI Key\u300D\u91CC\u586B\u5373\u53EF\uFF08\u4E5F\u53EF\u4EE5\u7EE7\u7EED\u7528 profile \u7684 openaiTts.apiKey/apiKeys\uFF09\u3002key \u53EA\u4FDD\u5B58\u5728\u5BBF\u4E3B\uFF0C\u4E0D\u56DE\u4F20\u6D4F\u89C8\u5668",
   presetKeySaved: "\u5DF2\u914D\uFF08\u9762\u677F\uFF09",
   presetKeyFromConfig: "\u5DF2\u914D\uFF08\u914D\u7F6E\u6587\u4EF6\uFF09",
   presetKeyMissing: "\u672A\u914D key",
@@ -2575,7 +2575,7 @@ var zh = {
   openaiApiKeyLabel: "\u63A5\u53E3\u5BC6\u94A5\uFF08API Key\uFF09",
   descOpenaiApiKey: "\u5BC6\u94A5\u53EA\u4FDD\u5B58\u5728\u5BBF\u4E3B\uFF080600 \u8BBE\u7F6E\u6587\u4EF6\uFF09\uFF0C\u4E0D\u56DE\u4F20\u6D4F\u89C8\u5668\u3001\u4E0D\u8FDB\u65E5\u5FD7\u3002\u7559\u7A7A = \u6CBF\u7528 profile \u91CC\u7684 openaiTts.apiKeys[\u9884\u8BBE]/apiKey\uFF1B\u586B\u4E86\u5219\u8986\u76D6",
   openaiApiKeysLabel: "\u5404\u9884\u8BBE\u5BC6\u94A5\uFF08\u8DDF\u9884\u8BBE\u8D70\uFF09",
-  descOpenaiApiKeys: "\u7ED9\u6BCF\u4E2A\u5728\u7EBF\u9884\u8BBE\u5355\u72EC\u914D key\uFF1A\u5207\u5230\u54EA\u4E2A\u9884\u8BBE\u5C31\u7528\u54EA\u628A\uFF0C\u4E92\u4E0D\u5E72\u6270\u3002\u7559\u7A7A\u7684\u9884\u8BBE\u56DE\u843D\u5230\u4E0A\u9762\u7684\u5168\u5C40\u5BC6\u94A5\uFF0C\u518D\u56DE\u843D profile\u3002\u53EA\u4FDD\u5B58\u5728\u5BBF\u4E3B\u4FA7",
+  descOpenaiApiKeys: "\u7ED9\u6BCF\u4E2A\u5728\u7EBF\u9884\u8BBE\u5355\u72EC\u914D key\uFF1A\u5207\u5230\u54EA\u4E2A\u9884\u8BBE\u5C31\u7528\u54EA\u628A\uFF0C\u4E92\u4E0D\u5E72\u6270\u3002\u7559\u7A7A\u7684\u9884\u8BBE\u56DE\u843D\u5230\u5168\u5C40\u5BC6\u94A5\uFF0C\u518D\u56DE\u843D profile\u3002\u53EA\u4FDD\u5B58\u5728\u5BBF\u4E3B\u4FA7",
   mimoApiKeyLabel: "\u5C0F\u7C73 MiMo \u5BC6\u94A5",
   descMimoApiKey: "\u5C0F\u7C73 MiMo \u7684 key\uFF08\u8D70 api-key \u5934\uFF0C\u4E0D\u662F Bearer\uFF09\u3002\u53EA\u4FDD\u5B58\u5728\u5BBF\u4E3B\u4FA7\uFF1B\u7559\u7A7A = \u6CBF\u7528 profile \u7684 mimoTts.apiKey",
   secretSaved: "\u5DF2\u4FDD\u5B58",
@@ -2631,12 +2631,12 @@ var zh = {
   engineEdge: "Edge \u4E91\u7AEF",
   engineOpenai: "OpenAI \u517C\u5BB9",
   engineMimo: "\u5C0F\u7C73 MiMo",
-  descVoiceOpenai: "\u5148\u9009\u4E0A\u9762\u7684\u5728\u7EBF\u9884\u8BBE\uFF0C\u4E0B\u9762\u5373\u5217\u51FA\u8BE5\u670D\u52A1\u7684\u97F3\u8272\uFF1B\u81EA\u5B9A\u4E49\u7AEF\u70B9\u7559\u7A7A = \u7528\u670D\u52A1\u7AEF\u9ED8\u8BA4\u97F3\u8272\u3002\u624B\u586B\u4F1A\u8986\u76D6\u5217\u8868\u9009\u62E9",
+  descVoiceOpenai: "\u9009\u62E9\u5728\u7EBF\u9884\u8BBE\u540E\u5373\u53EF\u67E5\u770B\u8BE5\u670D\u52A1\u7684\u97F3\u8272\uFF1B\u81EA\u5B9A\u4E49\u7AEF\u70B9\u7559\u7A7A = \u7528\u670D\u52A1\u7AEF\u9ED8\u8BA4\u97F3\u8272\u3002\u624B\u586B\u4F1A\u8986\u76D6\u5217\u8868\u9009\u62E9",
   descVoiceMimo: "MiMo \u9884\u7F6E\u97F3\u8272\u540D\uFF08\u7559\u7A7A = \u914D\u7F6E\u91CC\u7684 mimoTts.voice\uFF0C\u9ED8\u8BA4 mimo_default\uFF09\uFF1B\u9884\u7F6E\uFF1Amimo_default\u3001\u51B0\u7CD6\u3001\u8309\u8389\u3001\u82CF\u6253\u3001\u767D\u6866\u3001Mia\u3001Chloe\u3001Milo\u3001Dean",
   engineRemoteDown: "\u670D\u52A1\u4E0D\u53EF\u7528",
   errMimoKeyMissing: "\u672A\u914D\u7F6E\u5C0F\u7C73 MiMo \u7684 API Key\uFF1A\u8BF7\u5728\u672C\u8BBE\u7F6E\u5361\u7247\u586B\u5199\uFF0C\u6216\u5728 profile \u7684 mimoTts.apiKey \u4E2D\u914D\u7F6E",
   engineUnavailableShort: "\u4E0D\u53EF\u7528",
-  errOpenaiConfigMissing: "\u8FD8\u6CA1\u914D\u597D\u7AEF\u70B9\uFF1A\u5728\u4E0B\u65B9\u300C\u5728\u7EBF\u9884\u8BBE\u300D\u9009\u4E00\u5BB6\uFF08\u901A\u5E38\u53EA\u9700\u586B key\uFF09\uFF0C\u6216\u9009\u300C\u81EA\u5B9A\u4E49\u300D\u624B\u586B\u63A5\u53E3\u5730\u5740\u4E0E\u6A21\u578B\u540D",
+  errOpenaiConfigMissing: "\u8BF7\u5728\u300C\u5728\u7EBF\u9884\u8BBE\u300D\u4E2D\u9009\u62E9\u670D\u52A1\u5E76\u586B\u5199\u5BC6\u94A5\uFF0C\u6216\u9009\u300C\u81EA\u5B9A\u4E49\u300D\u586B\u5199\u63A5\u53E3\u5730\u5740\u548C\u6A21\u578B\u540D",
   engineMissingKey: "\u7F3A API Key",
   rowInfo: "\u8BF4\u660E",
   voiceDefaultOption: "\u9ED8\u8BA4\uFF08{name}\uFF09",
@@ -2648,7 +2648,7 @@ var zh = {
   segListLabel: "\u8BBE\u7F6E\u5206\u6BB5",
   segTuning: "\u8C03\u97F3\u4E0E\u6392\u969C",
   segReplacements: "\u7EA0\u9519\u8BCD\u8868",
-  errApiKeyMissingHint: "\u6717\u8BFB\u670D\u52A1\u9700\u8981 API Key\uFF1A\u8BF7\u5728\u4E0A\u65B9\u586B\u5199\u5BC6\u94A5\u540E\u518D\u70B9\u300C\u6D4B\u8BD5\u6717\u8BFB\u300D\uFF0C\u6216\u5207\u6362\u4E3A\u672C\u5730\u5F15\u64CE",
+  errApiKeyMissingHint: "\u6717\u8BFB\u670D\u52A1\u9700\u8981 API Key\uFF1A\u8BF7\u586B\u5199\u5BC6\u94A5\u540E\u518D\u70B9\u300C\u6D4B\u8BD5\u6717\u8BFB\u300D\uFF0C\u6216\u5207\u6362\u4E3A\u672C\u5730\u5F15\u64CE",
   ttsKeyMissingNotice: "\u5728\u7EBF\u6717\u8BFB\u7F3A\u5C11 API Key\uFF1A\u8BC6\u522B\u4E0E\u5B57\u5E55\u53EF\u7528\uFF0C\u6717\u8BFB\u4F1A\u5931\u8D25\uFF1B\u8BF7\u5230\u300C\u8BBE\u7F6E \u2192 \u8BED\u97F3\u6A21\u5F0F\u300D\u586B Key\uFF0C\u6216\u5207\u6362\u4E3A Edge / \u672C\u5730 VITS / Kokoro",
   ttsProbeAuthFail: "\u6717\u8BFB\u88AB\u670D\u52A1\u7AEF\u62D2\u7EDD\uFF08\u591A\u4E3A API Key \u7F3A\u5931\u6216\u65E0\u6548\uFF09\uFF1A\u8BF7\u5230\u300C\u8BBE\u7F6E \u2192 \u8BED\u97F3\u6A21\u5F0F\u300D\u586B\u5199\u6216\u66F4\u65B0 Key\uFF0C\u6216\u5207\u6362\u4E3A\u672C\u5730\u5F15\u64CE",
   previewAuth: "\u670D\u52A1\u7AEF\u62D2\u7EDD\u9274\u6743\uFF1AAPI Key \u7F3A\u5931\u6216\u65E0\u6548",
@@ -2897,6 +2897,8 @@ var zh = {
   voiceKokoroMale: "\u7537\u58F0",
   voiceKokoroFemale: "\u5973\u58F0",
   voiceKokoroGeneric: "\u97F3\u8272",
+  hostDefault: "\u9ED8\u8BA4\u6E90",
+  settingsLoading: "\u6B63\u5728\u52A0\u8F7D\u8BED\u97F3\u8BBE\u7F6E\u2026",
   hostOfficial: "\u5B98\u65B9\u6E90",
   hostMirror: "\u56FD\u5185\u955C\u50CF",
   engineBadgeCloud: "\u8BC6\u522B\u672C\u5730 \xB7 \u6717\u8BFB\u4E91\u7AEF",
@@ -3005,7 +3007,7 @@ var en = {
   previewNameFirst: "Enter a voice ShortName first",
   previewDisabled: "Voice mode disabled (plugin enabled=false); preview unavailable",
   // 批 G 任务 6：本地 TTS 引擎未下载模型时禁用试听按钮 + 提示。
-  previewModelMissing: "Download the local model first (see the engine status above)",
+  previewModelMissing: "Download the local model in Read-aloud engine before previewing.",
   previewModelLoading: "Local model is downloading \u2014 please wait",
   previewPlayFail: "Preview failed: cannot play this voice",
   previewAutoplay: "Autoplay blocked \u2014 click preview again",
@@ -3019,28 +3021,27 @@ var en = {
   openaiPresetLabel: "Online preset",
   descOpenaiPreset: "Pick a preset to auto-fill base URL and model (usually just enter the API key); choose Custom to enter your own URL/model, or Follow config file to use profile openaiTts values. Click Test read-aloud to test inline",
   presetCustom: "Follow the config file",
-  presetCustomCustom: "Custom (fill below)",
-  presetCustomHint: "With this selected, configure any OpenAI-compatible service in the Endpoint / Model / API key fields below",
-  openaiAdvancedShow: "Custom endpoint / fallback API key",
+  presetCustomCustom: "Custom (manual entry)",
+  presetCustomHint: "With this selected, configure any OpenAI-compatible service in the Endpoint / Model / API key fields",
+  openaiAdvancedShow: "Advanced \xB7 Endpoint / model / fallback API key",
   openaiAdvancedHide: "Hide advanced overrides",
   voiceServerDefaultOption: "Server default voice",
   presetCosy: "SiliconFlow \xB7 CosyVoice2",
   presetFish: "SiliconFlow \xB7 Fish Speech 1.5",
-  presetDafeiyu: "DaFeiYu TTS \xB7 Drama 3 Chinese",
+  presetDafeiyu: "DaFeiYu TTS \xB7 Drama 3 Chinese Expressive",
   presetCosyNote: "About $7.15 per million UTF-8 bytes, ~150ms; text goes to api.siliconflow.cn",
-  presetFishNote: "About $15 per million UTF-8 bytes (billed per UTF-8 byte); text goes to api.siliconflow.cn",
-  presetDafeiyuNote: "Weekly audio-hour subscription (5-sentence free trial, ~280ms TTFB, inline Chinese emotion tags like [\u8F7B\u7B11]/[\u53F9\u6C14]); text goes to tts.licoai.tech",
+  presetFishNote: "If fish-speech-1.5 is retired, switch to CosyVoice2 or override the model in Advanced and choose a matching voice. Text goes to api.siliconflow.cn at about $15 per million UTF-8 bytes.",
+  presetDafeiyuNote: "Billed by subscription audio hours; supports official/cloned voices and bracketed Chinese emotion tags; text goes to tts.licoai.tech",
   presetOpenrouter: "OpenRouter \xB7 OpenAI TTS",
-  presetOpenrouterNote: "Billed through the selected model; text goes to openrouter.ai; OpenAI terms require disclosing that the voice is AI-generated",
+  presetOpenrouterNote: "OpenRouter delisted openai/gpt-4o-mini-tts-2025-12-15. In Advanced, enter an available model such as minimax/speech-2.8-turbo or qwen/qwen3-tts-1.7b, then select a matching voice. Text goes to openrouter.ai at model rates. Disclose AI-generated speech.",
   presetOpenaiOfficial: "OpenAI official \xB7 gpt-4o-mini-tts",
-  presetOpenaiOfficialNote: "Billed at OpenAI list prices; text goes to api.openai.com; OpenAI terms require disclosing that the voice is AI-generated",
-  presetGroq: "Groq \xB7 PlayAI TTS",
-  presetGroqNote: "Billed at Groq prices; text goes to api.groq.com; English voices such as Fritz-PlayAI",
+  presetOpenaiOfficialNote: "OpenAI retires gpt-4o-mini-tts, tts-1 and tts-1-hd on 2027-01-06. The Realtime API is incompatible with /v1/audio/speech. Switch to SiliconFlow, Xiaomi MiMo, another OpenRouter model or a local engine. Text goes to api.openai.com at OpenAI rates. Disclose AI-generated speech.",
+  presetGroqNote: "Orpheus replaces the retired PlayAI model. WAV only. Keep each sentence to 200 characters or fewer. Text goes to api.groq.com at Groq rates.",
   presetSelfKokoro: "Self-hosted \xB7 Kokoro-FastAPI",
   presetSelfKokoroNote: "Local server (default 127.0.0.1:8880); no per-call fee; text stays on your network. You must deploy it first",
   presetSelfVllm: "Self-hosted \xB7 vLLM-Omni",
   presetSelfVllmNote: "Local server (default 127.0.0.1:8000); no per-call fee; text stays on your network. You must deploy it first",
-  presetKeyNote: "After picking one, fill the API Key field below (the profile openaiTts.apiKey/apiKeys still work). The key stays on the host and is never sent back to the browser",
+  presetKeyNote: "After picking one, fill the API Key field (the profile openaiTts.apiKey/apiKeys still work). The key stays on the host and is never sent back to the browser",
   presetKeySaved: "Saved (panel)",
   presetKeyFromConfig: "Configured (profile)",
   presetKeyMissing: "No key",
@@ -3054,7 +3055,7 @@ var en = {
   openaiApiKeyLabel: "API key",
   descOpenaiApiKey: "The key stays on the host (0600 settings file); it is never sent back to the browser and never logged. Empty = use the profile openaiTts.apiKeys[preset]/apiKey; a value here overrides it",
   openaiApiKeysLabel: "Per-preset keys (follow the preset)",
-  descOpenaiApiKeys: "One key per online preset: whichever preset is selected uses its own key. Empty entries fall back to the global key above, then the profile. Host-side only",
+  descOpenaiApiKeys: "One key per online preset: whichever preset is selected uses its own key. Empty entries fall back to the global key, then the profile. Host-side only",
   mimoApiKeyLabel: "MiMo API key",
   descMimoApiKey: "Xiaomi MiMo key (sent as the api-key header, not Bearer). Host-side only; empty = use the profile mimoTts.apiKey",
   secretSaved: "Saved",
@@ -3109,12 +3110,12 @@ var en = {
   engineEdge: "Edge cloud",
   engineOpenai: "OpenAI-compatible",
   engineMimo: "Xiaomi MiMo",
-  descVoiceOpenai: "Pick the online preset above first, then pick a voice from that service list below; for a custom endpoint, empty means the server default voice. A typed value overrides the list",
+  descVoiceOpenai: "Pick the online preset first, then pick a voice from its list; for a custom endpoint, empty means the server default voice. A typed value overrides the list",
   descVoiceMimo: "MiMo preset voice id (empty = mimoTts.voice from the config, default mimo_default). Presets: mimo_default, Mia, Chloe, Milo, Dean, plus four Chinese-named voices (Bingtang/Moli/Suda/Baihua) \u2014 enter them by their native Chinese names as listed on the MiMo docs",
   engineRemoteDown: "server unavailable",
   errMimoKeyMissing: "MiMo API key is not configured: enter it in this settings card or set mimoTts.apiKey in the profile",
   engineUnavailableShort: "Unavailable",
-  errOpenaiConfigMissing: "Endpoint is not configured yet: pick a provider under Online preset (usually only the key is needed), or choose Custom and fill the endpoint and model",
+  errOpenaiConfigMissing: "Select a provider in Online preset and enter its API key, or choose Custom and enter the endpoint and model.",
   engineMissingKey: "API key missing",
   rowInfo: "Details",
   voiceDefaultOption: "Default ({name})",
@@ -3126,7 +3127,7 @@ var en = {
   segListLabel: "Settings sections",
   segTuning: "Tuning & troubleshooting",
   segReplacements: "Corrections",
-  errApiKeyMissingHint: "Read-aloud requires an API key: fill the key above and click Test read-aloud, or switch to a local engine",
+  errApiKeyMissingHint: "Read-aloud requires an API key: enter the key and click Test read-aloud, or switch to a local engine",
   ttsKeyMissingNotice: "Online read-aloud has no API key: recognition and captions work, but speech will fail. Fill the key under Settings \u2192 Voice mode, or switch to Edge / local VITS / Kokoro",
   ttsProbeAuthFail: "The service rejected read-aloud (usually a missing or invalid API key): fill or update the key under Settings \u2192 Voice mode, or switch to a local engine",
   previewAuth: "The server rejected authentication: API key missing or invalid",
@@ -3366,6 +3367,8 @@ var en = {
   voiceKokoroMale: "Male",
   voiceKokoroFemale: "Female",
   voiceKokoroGeneric: "Voice",
+  hostDefault: "Default source",
+  settingsLoading: "Loading voice settings\u2026",
   hostOfficial: "Official",
   hostMirror: "Mirror (CN)",
   engineBadgeCloud: "ASR local \xB7 TTS cloud",
@@ -3647,38 +3650,44 @@ function pointerUpAction(armed, up) {
   if (!isGestureEnd(armed, up)) return "ignore";
   return "finish";
 }
-function focusFailureAction(status, attempt) {
-  if (status !== 403) return "silent";
-  return attempt === 1 ? "retry-later" : "report-once";
+var FOCUS_DELAYS = [400, 800, 1600, 3200];
+function waitForFocus(ms, signal) {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve2) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve2();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
 }
 async function reportFocus(o) {
-  const wait = o.wait ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
-  const warn = o.warn ?? (() => {
-  });
-  const retryMs = o.retryMs ?? 800;
+  const stale = () => !!o.signal?.aborted || o.stillRelevant?.() === false;
   let attempts = 0;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    attempts++;
-    let status;
+  const result = (ok, reported = false) => ({ ok, reported, attempts, skipped: stale() });
+  while (!stale()) {
+    let response;
     try {
-      status = (await o.fetchImpl()).status;
+      attempts++;
+      response = await o.fetchImpl();
     } catch {
-      return { ok: false, reported: false, attempts, skipped: false };
+      return result(false);
     }
-    const action = focusFailureAction(status, attempt);
-    if (action === "silent") return { ok: status >= 200 && status < 300, reported: false, attempts, skipped: false };
-    if (action === "retry-later") {
-      if (o.sessionId === null) return { ok: false, reported: false, attempts, skipped: false };
-      await wait(retryMs);
-      if (o.stillRelevant && !o.stillRelevant()) {
-        return { ok: false, reported: false, attempts, skipped: true };
-      }
-      continue;
+    if (stale()) return result(false);
+    const { status, code } = response;
+    if (status !== 403 || code !== "unknown_session" || o.sessionId === null) {
+      return result(status >= 200 && status < 300);
     }
-    warn({ sessionId: o.sessionId, status });
-    return { ok: false, reported: true, attempts, skipped: false };
+    const delay = FOCUS_DELAYS[attempts - 1];
+    if (delay === void 0) {
+      o.warn?.({ sessionId: o.sessionId, status });
+      return result(false, true);
+    }
+    await (o.wait ?? waitForFocus)(delay, o.signal);
   }
-  return { ok: false, reported: false, attempts, skipped: false };
+  return result(false);
 }
 var FOCUS_OWNER_DEFAULT = "default";
 function focusSession(owners) {
@@ -3920,6 +3929,7 @@ function genderFromEdge(g) {
 }
 function hostOptions() {
   return [
+    { v: "", label: t("hostDefault") },
     { v: "https://huggingface.co", label: `${t("hostOfficial")} huggingface.co` },
     { v: "https://hf-mirror.com", label: `${t("hostMirror")} hf-mirror.com` }
   ];
@@ -4978,7 +4988,7 @@ var focusVisibleCss = `
   display: inline-flex;
   align-items: center;
   width: 38px;
-  height: 22px;
+  height: 24px;
   cursor: pointer;
   user-select: none;
   flex-shrink: 0;
@@ -6424,7 +6434,7 @@ var PRESET_LABEL = {
   "dafeiyu-tts": () => t("presetDafeiyu"),
   "openrouter-openai": () => t("presetOpenrouter"),
   "openai-official": () => t("presetOpenaiOfficial"),
-  "groq-playai": () => t("presetGroq"),
+  "groq-playai": () => GROQ_PRESET_NAME,
   "selfhosted-kokoro": () => t("presetSelfKokoro"),
   "selfhosted-vllm": () => t("presetSelfVllm")
 };
@@ -6549,8 +6559,8 @@ function Row({ name: name2, desc, children }) {
             fontSize: 10.5,
             fontWeight: 600,
             lineHeight: 1,
-            width: 17,
-            height: 17,
+            width: 24,
+            height: 24,
             padding: 0,
             borderRadius: 999,
             display: "inline-flex",
@@ -6970,12 +6980,12 @@ function VoiceSettingsCard({
   const runtimeBoot2 = React.useSyncExternalStore(subscribeRuntimeBoot, getRuntimeBoot, getRuntimeBoot);
   const [snap, setSnap] = (0, import_react2.useState)(() => scope.getSnapshot());
   const [collapsed, setCollapsed] = (0, import_react2.useState)(!defaultOpen);
-  (0, import_react2.useEffect)(
-    () => scope.subscribe(() => {
-      setSnap({ ...scope.getSnapshot() });
-    }),
-    [scope]
-  );
+  (0, import_react2.useEffect)(() => {
+    const sync = () => setSnap({ ...scope.getSnapshot() });
+    const unsubscribe = scope.subscribe(sync);
+    sync();
+    return unsubscribe;
+  }, [scope]);
   const value = snap?.value ?? {};
   const unavailable = snap?.status === "unavailable" || snap?.status === "error";
   const [secretKeys, setSecretKeys] = (0, import_react2.useState)({ openaiApiKey: false, mimoApiKey: false, openaiApiKeys: {}, fromConfig: { openaiApiKey: false, mimoApiKey: false, openaiApiKeys: {} } });
@@ -7006,7 +7016,7 @@ function VoiceSettingsCard({
   const hostPresetState = useHostPresets();
   const hostPresets = hostPresetState.presets;
   const [tab, setTab] = (0, import_react2.useState)("read");
-  const [openaiAdvOpen, setOpenaiAdvOpen] = (0, import_react2.useState)(false);
+  const [openaiAdvOpen, setOpenaiAdvOpen] = (0, import_react2.useState)(null);
   const headStatus = useModelsStatus();
   const effectiveVoice = () => {
     const pid = typeof value.openaiPreset === "string" ? value.openaiPreset : "";
@@ -7045,7 +7055,11 @@ function VoiceSettingsCard({
   const curPresetId = typeof value.openaiPreset === "string" ? value.openaiPreset : "";
   const isKnownOpenaiPreset = hostPresets !== null && curPresetId !== "" && curPresetId !== "custom" && Object.hasOwn(hostPresets, curPresetId);
   const hasOpenaiOverrides = Boolean(String(value.openaiBaseUrl ?? "").trim() || String(value.openaiModel ?? "").trim());
-  const showOpenaiAdv = !isKnownOpenaiPreset || openaiAdvOpen || hasOpenaiOverrides;
+  (0, import_react2.useEffect)(() => setOpenaiAdvOpen(null), [curPresetId]);
+  const showOpenaiAdv = !isKnownOpenaiPreset || (openaiAdvOpen ?? hasOpenaiOverrides);
+  if (snap?.status === "loading") {
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-dshvm-settings": "card", role: "status", "aria-busy": "true", style: { ...cardStyle, padding: "14px 18px" }, children: t("settingsLoading") });
+  }
   if (unavailable) {
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { "data-dshvm-settings": "card", style: { color: t2.term, fontSize: 12, padding: "14px 18px", ...cardStyle }, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { color: "var(--dsw-alias-state-error-primary)" }, children: t("configUnavailable") }),
@@ -7266,7 +7280,7 @@ function VoiceSettingsCard({
               {
                 type: "button",
                 "aria-expanded": showOpenaiAdv,
-                onClick: () => setOpenaiAdvOpen((v) => !v),
+                onClick: () => setOpenaiAdvOpen(!showOpenaiAdv),
                 style: {
                   appearance: "none",
                   border: "none",
@@ -8575,23 +8589,43 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
   let voiceOwnerTab = null;
   const busGen = globalThis[BUS_GEN_KEY] = (globalThis[BUS_GEN_KEY] ?? 0) + 1;
   const focusWarned = /* @__PURE__ */ new Set();
+  let focusGeneration = 0;
+  let focusController;
+  let focusDisposed = false;
+  const cancelFocus = () => {
+    focusGeneration++;
+    focusController?.abort();
+    focusController = void 0;
+  };
   const postFocus = (sessionId) => {
+    if (focusDisposed) return;
+    cancelFocus();
+    const generation = focusGeneration;
+    const controller = new AbortController();
+    focusController = controller;
+    const { signal } = controller;
     void reportFocus({
       sessionId,
-      fetchImpl: () => fetch(`${location.origin}${basePath}/focus`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId, tabId: TAB_ID }),
-        signal: AbortSignal.timeout(3e3)
-      }).then((r) => ({ status: r.status })),
-      // 补报前复核焦点是否已变：403 → 等 800ms 期间用户切到别的会话 → 补报会把**旧**
-      // 会话重新 POST → host 的焦点归属指回旧会话（当前会话不朗读、旧会话被朗读）。
-      stillRelevant: () => focusedSessionId === sessionId,
-      // 留痕文案放在 client.tsx（mic-gesture.ts 不在 strings-coverage 白名单里）。
-      // 日志文案用英文：本仓红线禁止 console.* 里出现中文字面量（见 strings-coverage）。
-      // 含义：/focus 被 host 拒绝（host 不认识这个会话 = 会话表滞后）→ 焦点静默失败，
-      // readAloud=always 可能整页不朗读而用户看不到原因。
-      // 每会话只留一次痕：反复切标签页/可见性变化会反复触发 postFocus。
+      signal,
+      stillRelevant: () => generation === focusGeneration && focusedSessionId === sessionId,
+      fetchImpl: async () => {
+        const timeout = setTimeout(() => controller.abort(), 3e3);
+        const clear = () => clearTimeout(timeout);
+        signal.addEventListener("abort", clear, { once: true });
+        try {
+          const r = await fetch(`${location.origin}${basePath}/focus`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ sessionId, tabId: TAB_ID }),
+            signal
+          });
+          const code = r.status === 403 ? (await r.json().catch(() => null))?.code : void 0;
+          return { status: r.status, code };
+        } finally {
+          clear();
+          signal.removeEventListener("abort", clear);
+        }
+      },
       warn: ({ sessionId: warnedSession, status }) => {
         if (warnedSession !== null) {
           if (focusWarned.has(warnedSession)) return;
@@ -9291,7 +9325,10 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
     processAudioFrame(frame);
   });
   const onVisibilityChange = () => {
-    if (typeof document.hidden === "boolean" && document.hidden) return;
+    if (document.hidden || document.visibilityState === "hidden") {
+      cancelFocus();
+      return;
+    }
     if (hasHeldAudio() && Date.now() >= backchannelHoldUntil) flushHeldFrames(true);
     engine.recoverIfSuspended();
   };
@@ -9587,6 +9624,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
       if (sessionId === null) {
         const { changed, focused } = focusRelease(focusOwners, owner);
         if (!changed) return;
+        cancelFocus();
         if (focusedSessionId !== focused) doSkipAudio(focusedSessionId);
         focusedSessionId = focused;
         if (focused !== null) {
@@ -9600,6 +9638,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
       if (focusedSessionId !== null && focusedSessionId !== sessionId) doSkipAudio(focusedSessionId);
       focusedSessionId = sessionId;
       if (typeof document === "undefined" || document.visibilityState === "visible") postFocus(sessionId);
+      else cancelFocus();
     },
     stopReading(untilNextRun = false) {
       const sid = activeSessionId ?? focusedSessionId;
@@ -9616,6 +9655,8 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
       });
     },
     dispose() {
+      focusDisposed = true;
+      cancelFocus();
       if (noticeTimer) {
         clearTimeout(noticeTimer);
         noticeTimer = null;
