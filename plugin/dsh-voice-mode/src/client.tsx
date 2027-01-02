@@ -1536,27 +1536,43 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
   const busGen = ((globalThis as any)[BUS_GEN_KEY] = ((globalThis as any)[BUS_GEN_KEY] ?? 0) + 1) as number
   /** 已留痕的会话（/focus 被 403 拒绝）——每会话只留一次痕，避免反复切标签页时刷屏。 */
   const focusWarned = new Set<string>()
+  let focusGeneration = 0
+  let focusController: AbortController | undefined
+  let focusDisposed = false
+  const cancelFocus = (): void => {
+    focusGeneration++
+    focusController?.abort()
+    focusController = undefined
+  }
   const postFocus = (sessionId: string | null): void => {
-    // 403（host 不认识这个会话 = 会话表滞后）早期被完全静默吞掉 → 焦点静默失败、
-    // readAloud=always 整页不朗读而用户看不到原因。现在：403 → 退避补报一次，
-    // 仍被拒 → 留痕一次（**每会话一次**）；网络失败 → 静默（瞬时，不制造噪音）。
+    if (focusDisposed) return
+    cancelFocus()
+    const generation = focusGeneration
+    const controller = new AbortController()
+    focusController = controller
+    const { signal } = controller
     void reportFocus({
       sessionId,
-      fetchImpl: () =>
-        fetch(`${location.origin}${basePath}/focus`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sessionId, tabId: TAB_ID }),
-          signal: AbortSignal.timeout(3000),
-        }).then((r) => ({ status: r.status })),
-      // 补报前复核焦点是否已变：403 → 等 800ms 期间用户切到别的会话 → 补报会把**旧**
-      // 会话重新 POST → host 的焦点归属指回旧会话（当前会话不朗读、旧会话被朗读）。
-      stillRelevant: () => focusedSessionId === sessionId,
-      // 留痕文案放在 client.tsx（mic-gesture.ts 不在 strings-coverage 白名单里）。
-      // 日志文案用英文：本仓红线禁止 console.* 里出现中文字面量（见 strings-coverage）。
-      // 含义：/focus 被 host 拒绝（host 不认识这个会话 = 会话表滞后）→ 焦点静默失败，
-      // readAloud=always 可能整页不朗读而用户看不到原因。
-      // 每会话只留一次痕：反复切标签页/可见性变化会反复触发 postFocus。
+      signal,
+      stillRelevant: () => generation === focusGeneration && focusedSessionId === sessionId,
+      fetchImpl: async () => {
+        const timeout = setTimeout(() => controller.abort(), 3000)
+        const clear = (): void => clearTimeout(timeout)
+        signal.addEventListener('abort', clear, { once: true })
+        try {
+          const r = await fetch(`${location.origin}${basePath}/focus`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, tabId: TAB_ID }),
+            signal,
+          })
+          const code = r.status === 403 ? (await r.json().catch(() => null))?.code : undefined
+          return { status: r.status, code }
+        } finally {
+          clear()
+          signal.removeEventListener('abort', clear)
+        }
+      },
       warn: ({ sessionId: warnedSession, status }) => {
         if (warnedSession !== null) {
           if (focusWarned.has(warnedSession)) return
@@ -2476,7 +2492,10 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
   // 同理：页面重新可见时立即补投已过期的缓冲并把被挂起的上下文救回来（不依赖定时器）。
   // 句柄留存，dispose 时摘除——热重载反复挂载不会累积 document 监听。
   const onVisibilityChange = (): void => {
-    if (typeof document.hidden === 'boolean' && document.hidden) return
+    if (document.hidden || document.visibilityState === 'hidden') {
+      cancelFocus()
+      return
+    }
     if (hasHeldAudio() && Date.now() >= backchannelHoldUntil) flushHeldFrames(true)
     engine.recoverIfSuspended()
   }
@@ -2825,6 +2844,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
       if (sessionId === null) {
         const { changed, focused } = focusRelease(focusOwners, owner)
         if (!changed) return
+        cancelFocus()
         if (focusedSessionId !== focused) doSkipAudio(focusedSessionId)
         focusedSessionId = focused
         if (focused !== null) {
@@ -2839,6 +2859,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
       if (focusedSessionId !== null && focusedSessionId !== sessionId) doSkipAudio(focusedSessionId)
       focusedSessionId = sessionId
       if (typeof document === 'undefined' || document.visibilityState === 'visible') postFocus(sessionId)
+      else cancelFocus()
     },
     stopReading(untilNextRun = false) {
       const sid = activeSessionId ?? focusedSessionId
@@ -2854,6 +2875,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
       }).catch(() => {})
     },
     dispose() {
+      focusDisposed = true
+      cancelFocus()
       if (noticeTimer) {
         clearTimeout(noticeTimer)
         noticeTimer = null

@@ -53,7 +53,7 @@ import { EdgeTtsEngine, TtsQueue, listEdgeVoices, type TtsEngine } from './tts-q
 import { redactSecrets } from './redact.ts'
 import { createSherpaVitsEngine, createSherpaKokoroEngine, TTS_MODEL_REPO, kokoroModelDir, type KokoroModel } from './tts-local.ts'
 import { HOST_PRIMARY, validateModelHost } from './models.ts'
-import { isLoopbackRequest, sameOriginRequest, RateLimiter } from './security.ts'
+import { isLoopbackRequest, resolveClient, sameOriginRequest, RateLimiter } from './security.ts'
 import type { HostErrorCode } from './errors.ts'
 import { en } from './strings.ts'
 import { correctText } from './llm-correct.ts'
@@ -694,7 +694,7 @@ export interface OpenAiTtsConfig {
   model: string
   voice: string
   instructions: string
-  responseFormat: 'mp3' | 'wav'
+  responseFormat?: 'mp3' | 'wav'
   timeoutMs: number
   /** 远程不可达/超时/报错时改用的本地引擎；none = 不回退（失败照常重试后跳过该句）。 */
   fallback: 'none' | 'vits' | 'kokoro'
@@ -709,7 +709,7 @@ export const OpenAiTtsConfig: z<OpenAiTtsConfig> = z.object({
   model: z.string().default('').description('Model name sent to the server.'),
   voice: z.string().default('').description('Default voice name on the server (the voice setting overrides it).'),
   instructions: z.string().default('').description('Optional style instructions for models that accept them.'),
-  responseFormat: z.union([z.const('mp3'), z.const('wav')]).default('mp3'),
+  responseFormat: z.union([z.const('mp3'), z.const('wav')]).description('Overrides the preset format. Leave unset for automatic selection.'),
   timeoutMs: z.number().min(1000).max(60000).default(8000).description('Per-sentence timeout; slower counts as unavailable.'),
   fallback: z.union([z.const('none'), z.const('vits'), z.const('kokoro')]).default('none').description('Local engine used while the server is unreachable or slow.'),
   fallbackVoice: z.string().default('').description('Voice for the fallback engine (empty = its default).'),
@@ -1048,39 +1048,6 @@ export function apply(ctx: Context, config: Config): void {
     }
     return false
   }
-  /**
-   * 限流键的客户端标识（I4，Issue #15 审查 Important）。
-   *
-   * 反代部署下 dsh 只见回环 HTTP（TLS 在反代终止，security.ts 文件头与
-   * sameOriginRequest 均已自证反代受支持），此时 `req.socket.remoteAddress` 恒为
-   * 127.0.0.1——所有经反代的用户共享同一个限流桶：一人点满 20 次/分钟，其余人
-   * 全部 429（限流形同虚设，且误伤全体）。
-   *
-   * 取键：仅当请求确实来自回环（直连反代在同一主机）且带 X-Forwarded-For 时，取该头
-   * 首段（最左 = 原始客户端，后续每跳反代 append）；否则回退 remoteAddress。
-   * 非回环来源一律不采信 XFF——远端客户端可任意伪造该头绕过限流。
-   *
-   * 已知取舍（R2 验真轮补注）：回环上的**本地进程**仍可轮换伪造 XFF 换新桶绕过
-   * 限流。彻底防住需要「反代颁发的可信连接标识」（如反代注入的带密钥头），超出本
-   * 插件威胁模型——本地回环进程本就与插件同权限，可直连其它端口。现有兜底：
-   * RateLimiter.maxKeys=10000 在键满时 fail-closed 拒绝新键（security.ts:60-62，:61 即
-   * `if (this.buckets.size >= this.maxKeys) return false`），
-   * 伪造换桶最终会撞满键表而全体被拒，攻击者先伤己。
-   *
-   * 与 denyNonLoopback/denyCrossOrigin 同为本文件内的守卫助手（安全原语在
-   * security.ts），不新增对外导出。
-   */
-  const clientKey = (req: IncomingMessage): string => {
-    if (isLoopbackRequest(req)) {
-      const xff = req.headers['x-forwarded-for']
-      const first = (typeof xff === 'string' ? xff : Array.isArray(xff) ? xff[0] : '')
-        .split(',')[0]
-        .trim()
-      if (first) return first
-    }
-    return req.socket.remoteAddress ?? 'unknown'
-  }
-
   // --- SSE 客户端表：audio 帧 + mode 状态广播共用一条下行通道。 ---
   type SseSink = (event: string, payload: unknown) => void
   /** B2：客户端带 tabId 连接，供 owner 探活（关 tab 检测让出）。 */
@@ -1336,7 +1303,7 @@ export function apply(ctx: Context, config: Config): void {
           apiKeys: (vset.openaiApiKeys ?? {}) as Record<string, string>,
           voice: '',
         },
-        { baseUrl: o.baseUrl, model: o.model, voice: o.voice, apiKey: o.apiKey, apiKeys: o.apiKeys },
+        o,
       )
       return new OpenAiTtsEngine({
         baseUrl: resolved.baseUrl,
@@ -1345,7 +1312,7 @@ export function apply(ctx: Context, config: Config): void {
         model: resolved.model,
         voice: resolved.voice,
         instructions: o.instructions || undefined,
-        responseFormat: o.responseFormat,
+        responseFormat: resolved.responseFormat,
         timeoutMs: o.timeoutMs,
         fallback:
           fallbackKind === 'none'
@@ -1425,7 +1392,7 @@ export function apply(ctx: Context, config: Config): void {
       const o = config.openaiTts
       const r = resolveOnlineTts(
         { presetId: vset.openaiPreset ?? '', baseUrl: vset.openaiBaseUrl ?? '', model: vset.openaiModel ?? '', apiKey: vset.openaiApiKey ?? '', apiKeys: (vset.openaiApiKeys ?? {}) as Record<string, string>, voice: vset.voice },
-        { baseUrl: o.baseUrl, model: o.model, voice: o.voice, apiKey: o.apiKey, apiKeys: o.apiKeys },
+        o,
       )
       if (!r.baseUrl || !r.model) {
         console.warn('[dsh-voice-mode] tts engine is openai-compatible but baseUrl/model is missing: fill them in the settings card or the profile openaiTts block')
@@ -1780,7 +1747,7 @@ export function apply(ctx: Context, config: Config): void {
         if (denyNonLoopback(req, res)) return
         // 只接受同源 POST（形态同 /models/retry）：跨站 <img src> 的 GET **不带 Origin**，
         // sameOriginRequest 会放行——仅靠跨源校验挡不住「别的网页拿本机用户的回环地址反复打
-        // /preview」。限流键是 clientKey(req)（无反代时即 remoteAddress=回环），攻击者无需知道
+        // /preview」。限流键是 resolveClient(req).key（无反代时即 remoteAddress=回环），攻击者无需知道
         // 任何秘密就能与受害者**共用同一个桶**：20 次 GET 就把该用户 1 分钟的试听配额烧光
         // （表现为「试听一直提示请求过于频繁」）。故方法校验必须排在限流之前。
         // 响应走 respondJson（本仓 I2 铁律：第三方 gzip 包装器下 `statusCode + setHeader + end`
@@ -1820,12 +1787,13 @@ export function apply(ctx: Context, config: Config): void {
           }
           // fork 加固：试听限流（每来源 20 次/分钟——设置面板对比音色会连续点击，
           // 3 次/分钟误伤正常使用；20 次/分钟仍能防滥用打爆 TTS）。
-          // I4：键经 clientKey 取（反代部署下 remoteAddress 恒为回环，裸用会让
+          // I4：键经 resolveClient 取（同机反代下 remoteAddress 可能恒为回环，裸用会让
           // 所有经反代的用户共用一个桶——一人点满、全体 429）。
           // R15（Issue #15 Minor-H-13）：限流挪到**入参校验之后**——限流桶只保护真正会发起合成
           // 的请求。原先它排在 handler 最前面，于是「不带 body 的请求」（跨站 GET、空 POST）
           // 也能烧配额，而它们本来 400 就返回、不产生任何合成调用。
-          if (!limiter.hit(`preview:${clientKey(req)}`, 20, 60000)) {
+          const client = resolveClient(req)
+          if (!limiter.hit(`preview:${client.key}`, 20, 60000)) {
             respondJson(res, 429, { code: 'rate_limited', error: 'rate limited' })
             return
           }
@@ -1906,7 +1874,8 @@ export function apply(ctx: Context, config: Config): void {
             respondJson(res, 403, { code: 'voice_disabled', error: 'voice mode disabled', text: trimmed })
             return
           }
-          if (!limiter.hit(`correct:${clientKey(req)}`, 10, 60000)) {
+          const client = resolveClient(req)
+          if (!limiter.hit(`correct:${client.key}`, 10, 60000)) {
             respondJson(res, 429, { code: 'rate_limited', error: 'rate limited', text: trimmed })
             return
           }
@@ -2092,7 +2061,8 @@ export function apply(ctx: Context, config: Config): void {
           respondJson(res, 403, { code: 'forbidden', error: 'model cache writes are loopback-only' })
           return
         }
-        if (!limiter.hit(`models-retry:${clientKey(req)}`, 6, 60000)) {
+        const client = resolveClient(req)
+        if (!limiter.hit(`models-retry:${client.key}`, 6, 60000)) {
           respondJson(res, 429, { code: 'rate_limited', error: 'rate limited' })
           return
         }
@@ -2171,7 +2141,8 @@ export function apply(ctx: Context, config: Config): void {
           respondJson(res, 403, { code: 'forbidden', error: 'model cache writes are loopback-only' })
           return
         }
-        if (!limiter.hit(`models-clean:${clientKey(req)}`, 6, 60000)) {
+        const client = resolveClient(req)
+        if (!limiter.hit(`models-clean:${client.key}`, 6, 60000)) {
           respondJson(res, 429, { code: 'rate_limited', error: 'rate limited' })
           return
         }
@@ -2238,7 +2209,8 @@ export function apply(ctx: Context, config: Config): void {
           respondJson(res, 403, { code: 'forbidden', error: 'model cache writes are loopback-only' })
           return
         }
-        if (!limiter.hit(`models-download:${clientKey(req)}`, 6, 60000)) {
+        const client = resolveClient(req)
+        if (!limiter.hit(`models-download:${client.key}`, 6, 60000)) {
           respondJson(res, 429, { code: 'rate_limited', error: 'rate limited' })
           return
         }
@@ -2288,7 +2260,8 @@ export function apply(ctx: Context, config: Config): void {
         }
         if (denyNonLoopback(req, res)) return
         if (denyCrossOrigin(req, res)) return
-        if (!limiter.hit(`voices:${clientKey(req)}`, 10, 60000)) {
+        const client = resolveClient(req)
+        if (!limiter.hit(`voices:${client.key}`, 10, 60000)) {
           respondJson(res, 429, { code: 'rate_limited', error: 'rate limited' })
           return
         }
@@ -2463,7 +2436,8 @@ export function apply(ctx: Context, config: Config): void {
           return
         }
         // 写设置是重操作（原子落盘 + 引擎重建）：限 30 次/分钟（A3 审计：此前无限流）。
-        if (!limiter.hit(`settings:${clientKey(req)}`, 30, 60000)) {
+        const client = resolveClient(req)
+        if (!limiter.hit(`settings:${client.key}`, 30, 60000)) {
           respondJson(res, 429, { code: 'rate_limited', error: 'too many settings updates, retry in a minute' })
           return
         }
@@ -2532,7 +2506,8 @@ export function apply(ctx: Context, config: Config): void {
           respondJson(res, 403, { code: 'forbidden', error: 'settings writes are loopback-only' })
           return
         }
-        if (!limiter.hit(`mode:${clientKey(req)}`, 30, 60000)) {
+        const client = resolveClient(req)
+        if (!limiter.hit(`mode:${client.key}`, 30, 60000)) {
           respondJson(res, 429, { code: 'rate_limited', error: 'rate limited' })
           return
         }
@@ -2821,7 +2796,8 @@ async function* tapActiveStream(
   let firstTokenBroadcast = false
   let firstSentenceBroadcast = false
   let flushed = false
-  let finishReason: unknown = null
+  let completed = false
+  let normalFinish = true
   const flushOnce = (): void => {
     if (flushed) return
     flushed = true
@@ -2853,17 +2829,20 @@ async function* tapActiveStream(
         broadcast('tool', { sessionId, name: chunk.name })
       }
       if (chunk.type === 'finish') {
-        finishReason = chunk.reason
+        // A token limit truncates text. Unknown extension kinds are not proof of completion.
+        const kind = chunk.reason?.kind
+        if (kind === 'stop' || kind === 'tool-calls') completed = true
+        else normalFinish = false
       }
       yield chunk
     }
+    completed = true // Older streams may end normally without a finish chunk.
   } finally {
-    const aborted =
-      finishReason !== null &&
-      typeof finishReason === 'object' &&
-      (finishReason as { kind?: unknown }).kind === 'aborted'
-    if (!aborted) flushOnce()
-    onTurn('listening') // P2-4：回合结束 → 回听（用户可随时开口）
+    try {
+      if (completed && normalFinish) flushOnce()
+    } finally {
+      onTurn('listening')
+    }
   }
 }
 

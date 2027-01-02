@@ -497,7 +497,7 @@ await t('wiring：host /correct 路由存在（loopback+跨源守卫+collectBody
   // 审查 Minor-2：路由层 .catch 恒 200 与 limiter 门也要锁（删了全量套件仍绿过）
   assert.ok(win.includes('.catch('), '缺 .catch 恒 200——correctText 异常会逃逸成未处理 rejection+HTTP 永不响应')
   // M6：键从全局 'correct' 改为 per-client（反代部署下限流桶不塌缩）
-  assert.ok(/limiter\.hit\(`correct:\$\{clientKey\(req\)\}`/.test(win), '缺 per-client 限流门——本地页面可无上限触发 LLM 调用')
+  assert.ok(win.includes('const client = resolveClient(req)') && /limiter\.hit\(`correct:\$\{client\.key\}`/.test(win), '缺 per-client 限流门——本地页面可无上限触发 LLM 调用')
   // M6：enabled=false 返 403 voice_disabled（与限流 429 分流，不再混为一谈）
   assert.ok(win.includes("respondJson(res, 403, { code: 'voice_disabled'"), 'enabled=false 未返 403 voice_disabled')
   // M6：lang 归一化走 prompts.ts 单一真源，不再内联 === 'en'

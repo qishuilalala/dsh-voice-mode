@@ -44,7 +44,7 @@ stub('segmenter.mjs', 'export class SentenceSegmenter {}\n')
 stub('tts-queue.mjs', 'export class EdgeTtsEngine {}\nexport class TtsQueue {}\nexport function listEdgeVoices() { return [] }\n')
 stub('tts-local.mjs', 'export function createSherpaVitsEngine() { return {} }\nexport function createSherpaKokoroEngine() { return {} }\nexport const TTS_MODEL_REPO = ""\nexport function kokoroModelDir() { return "" }\n')
 stub('models.mjs', 'export const HOST_PRIMARY = "https://huggingface.co"\nexport function validateModelHost(h, _a) { return h || HOST_PRIMARY }\n')
-stub('security.mjs', 'export function isLoopbackRequest() { return false }\nexport function sameOriginRequest() { return false }\nexport class RateLimiter {}\n')
+stub('security.mjs', 'export function resolveClient() { return { key: "unknown" } }\nexport function isLoopbackRequest() { return false }\nexport function sameOriginRequest() { return false }\nexport class RateLimiter {}\n')
 stub('settings-store.mjs', 'export function pickKnownKeys() { return {} }\nexport function readLegacyVoiceSettings() { return {} }\nexport function readOverrides() { return { values: {} } }\nexport function settingsFilePath() { return "" }\nexport function unknownKeys() { return [] }\nexport function writeOverrides() {}\n')
 
 // --------------------------------------------------------------------------

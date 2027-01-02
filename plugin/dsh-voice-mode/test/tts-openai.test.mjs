@@ -7,6 +7,7 @@
  * 打断中止在途请求且不计为故障；未配置时不抛错。
  */
 import assert from 'node:assert/strict'
+import { resolveOnlineTts } from '../src/online-tts.ts'
 import { createServer } from 'node:http'
 import { OpenAiTtsEngine, OpenAiTtsError, OPENAI_PRESETS, resolveOpenAiEndpoint, speechUrl } from '../src/tts-openai.ts'
 
@@ -125,6 +126,14 @@ assert.throws(() => speechUrl('file:///etc/passwd'), OpenAiTtsError)
   assert.equal(last.body.voice, 'v', '空串 updateVoice 应回落到配置值 v，而非残留旧音色')
   assert.equal(last.body.response_format, 'wav')
   assert.equal(plain.mime, 'audio/wav')
+
+  const blank = { baseUrl: '', model: '', voice: '', apiKey: '' }
+  const groq = new OpenAiTtsEngine(resolveOnlineTts({ ...blank, presetId: 'groq-playai', baseUrl: origin + '/openai/v1' }, blank))
+  assert.equal((await groq.synthesizeWithMime('Hello')).mime, 'audio/wav')
+  assert.deepEqual(requests.at(-1).body, {
+    model: 'canopylabs/orpheus-v1-english', voice: 'autumn', input: 'Hello', response_format: 'wav',
+  })
+  await groq.close()
   await closeServer(server)
 }
 
@@ -308,7 +317,7 @@ assert.throws(() => speechUrl('file:///etc/passwd'), OpenAiTtsError)
   // E1 原计划的三类都要在（SiliconFlow / OpenRouter / 自建）。
   const or = resolveOpenAiEndpoint('openrouter-openai')
   assert.ok(or?.baseUrl.includes('openrouter.ai'))
-  // OpenRouter 官方示例用的是带日期 slug；写错的 model 会被 404 后静默回退本地。
+  // 保留已下架的旧 slug 兼容既有配置，面板提示用户手动换模型。
   assert.equal(or?.model, 'openai/gpt-4o-mini-tts-2025-12-15')
   const oa = resolveOpenAiEndpoint('openai-official')
   assert.equal(oa?.baseUrl, 'https://api.openai.com/v1')
@@ -359,7 +368,7 @@ assert.throws(() => speechUrl('file:///etc/passwd'), OpenAiTtsError)
     assert.ok(r.model.length > 0, `${id} 缺 model`)
     assert.ok(r.voice.length > 0, `${id} 缺示例音色`)
   }
-  console.log('  ✓ 预设组合：命中 / 自定义音色优先 / 未知 id 回落 Config / 三方缺失 / 六预设完整性')
+  console.log('  ✓ 预设组合：命中 / 自定义音色优先 / 未知 id 回落 Config / 三方缺失 / 七预设完整性')
 }
 
 

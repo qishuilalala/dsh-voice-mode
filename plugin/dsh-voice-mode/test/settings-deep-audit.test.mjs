@@ -418,6 +418,71 @@ async function test(name, fn) {
 console.log('settings-deep-audit (Batch 6)')
 
 try {
+  await test('首次加载隐藏默认值，空镜像选默认，帮助和开关保持可点击', async () => {
+    const env = installBrowserEnv()
+    try {
+      const { VoiceSettingsCard } = await loadFreshForm()
+      const scope = makeScope({ modelHost: '' })
+      const ready = scope.getSnapshot
+      scope.getSnapshot = () => ({ status: 'loading', value: {} })
+      const root = reactMod.createRoot(() => reactMod.createElement(VoiceSettingsCard, { scope, defaultOpen: true }))
+      assert.equal(textOf(root.tree), STRINGS.zh.settingsLoading)
+      assert.equal(findAll(root.tree, n => ['input', 'select', 'button'].includes(n.type)).length, 0)
+      scope.getSnapshot = ready
+      scope.emitExternal({})
+      activateTab(root, STRINGS.zh.segAdvanced)
+      await flush()
+      const mirror = findAll(root.tree, n => n.props['aria-label'] === STRINGS.zh.modelHostLabel)
+      assert.deepEqual(mirror.map(n => [n.type, n.props.value]), [['select', '']])
+      assert.ok(textOf(mirror[0]).includes(STRINGS.zh.hostDefault))
+      const help = () => findAll(root.tree, n => n.type === 'button' && textOf(n) === '?')[0]
+      assert.ok(help().props.style.width >= 24 && help().props.style.height >= 24)
+      help().props.onClick()
+      assert.equal(help().props['aria-expanded'], true)
+      activateTab(root, STRINGS.zh.segInput)
+      const toggle = findAll(root.tree, n => n.props.className === 'dshvm-switch-input')[0]
+      toggle.props.onChange({ target: { checked: !toggle.props.checked } })
+      assert.equal(scope.calls.at(-1)[1], !toggle.props.checked)
+      const css = textOf(findAll(root.tree, n => n.type === 'style')[0])
+      assert.match(css, /\.dshvm-switch \{[^}]*width: 38px;[^}]*height: 24px;/)
+      assert.match(css, /\.dshvm-switch-input \{[^}]*width: 100%;[^}]*height: 100%;/)
+      root.unmount()
+    } finally {
+      env.restore()
+    }
+  })
+
+  await test('高级覆盖项可显式收起，切换预设恢复自动展开，提示不依赖布局方位', async () => {
+    for (const lang of [STRINGS.zh, STRINGS.en]) {
+      for (const key of ['previewModelMissing', 'errOpenaiConfigMissing', 'errApiKeyMissingHint', 'descVoiceOpenai']) {
+        assert.doesNotMatch(lang[key], /[上下][方面]|above|below/i)
+      }
+    }
+    const data = { voice: 'x', voices: ['x'], baseUrl: 'https://example.test', model: 'model' }
+    const env = installBrowserEnv({ fetchImpl: async url => Response.json(String(url).endsWith('/presets')
+      ? { presets: { 'openai-official': data, 'groq-playai': data } } : {}) })
+    try {
+      const { VoiceSettingsCard } = await loadFreshForm()
+      const scope = makeScope({ ttsEngine: 'openai', openaiPreset: 'openai-official', openaiModel: 'override' })
+      const root = reactMod.createRoot(() => reactMod.createElement(VoiceSettingsCard, { scope, defaultOpen: true }))
+      await flush()
+      const modelRows = () => findAll(root.tree, n => n.props['data-dshvm-row'] === 'openaiModel').length
+      const advanced = () => findAll(root.tree, n => n.type === 'button' && textOf(n).includes(STRINGS.zh.openaiAdvancedHide))[0]
+      assert.equal(modelRows(), 1)
+      advanced().props.onClick()
+      scope.emitExternal({ openaiBaseUrl: data.baseUrl })
+      assert.equal(modelRows(), 0)
+      scope.emitExternal({ openaiPreset: 'groq-playai' })
+      await flush()
+      assert.equal(modelRows(), 1)
+      assert.ok(textOf(root.tree).includes('Groq · Orpheus (English)'))
+      assert.ok(textOf(root.tree).includes(STRINGS.zh.presetGroqNote))
+      root.unmount()
+    } finally {
+      env.restore()
+    }
+  })
+
   // 1. B10a：/models/status 同体去重，不触发无意义重渲染
   await test('B10a: pollModelsStatusOnce 同体 JSON 轮询不触发重渲染，内容变化才通知', async () => {
     let statusBody = JSON.stringify({ tts: { engine: 'edge', loading: false } })

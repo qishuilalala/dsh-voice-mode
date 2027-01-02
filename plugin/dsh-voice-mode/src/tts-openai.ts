@@ -312,6 +312,7 @@ export class OpenAiTtsEngine implements TtsEngine {
  * key 永不进预设表：各家 key 一律走 Config 文件 openaiTts.apiKey（host-only，不经过浏览器）。
  */
 export interface OpenAiPreset {
+  responseFormat?: OpenAiResponseFormat
   baseUrl: string
   model: string
   /** 客户端「填入示例音色」按钮的取值（SiliconFlow 形如 model:voice）。 */
@@ -364,9 +365,7 @@ export const OPENAI_PRESETS: Record<string, OpenAiPreset> = {
     voice: 'fishaudio/fish-speech-1.5:anna',
     voices: SILICONFLOW_SYSTEM_VOICES.map((v) => `fishaudio/fish-speech-1.5:${v}`),
   },
-  // OpenRouter 官方 TTS 文档（2026-05-01 公告）：POST /api/v1/audio/speech，
-  // 示例模型 slug 为带日期的 `openai/gpt-4o-mini-tts-2025-12-15`、voice `alloy`、response_format mp3。
-  // OpenRouter 透传 OpenAI 语音名，故沿用 OpenAI 全量音色表。
+  // Legacy default delisted. Users choose a replacement and its voice in settings.
   'openrouter-openai': {
     baseUrl: 'https://openrouter.ai/api/v1',
     model: 'openai/gpt-4o-mini-tts-2025-12-15',
@@ -389,15 +388,13 @@ export const OPENAI_PRESETS: Record<string, OpenAiPreset> = {
     voice: 'zf_xiaobei',
     voices: ['zf_xiaobei', 'zf_xiaoni', 'zf_xiaoxiao', 'zf_xiaoyi'],
   },
-  // Groq 官方 API Reference「Create speech」：POST /openai/v1/audio/speech（base 为
-  // https://api.groq.com/openai/v1），模型 playai-tts，音色列表形如 Fritz-PlayAI。
-  // 注意（2026-11-20 核实）：上游已有仓库把 playai-tts 标记为 decommissioned 并迁移到 Orpheus；
-  // 此处仅保留文档示例音色 + 自定义手输，若 Groq 下线该模型，用户切 Orpheus 端点手填即可。
+  // Keep the historical id for saved selections and per-preset credentials.
   'groq-playai': {
     baseUrl: 'https://api.groq.com/openai/v1',
-    model: 'playai-tts',
-    voice: 'Fritz-PlayAI',
-    voices: ['Fritz-PlayAI'],
+    model: 'canopylabs/orpheus-v1-english',
+    voice: 'autumn',
+    voices: ['autumn', 'diana', 'hannah', 'austin', 'daniel', 'troy'],
+    responseFormat: 'wav',
   },
   //   vLLM-Omni（ADR-0013 实测过 VoxCPM2 / Qwen3-TTS 部署）。音色名取决于部署的模型，保留默认 + 手输。
   'selfhosted-vllm': {

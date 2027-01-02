@@ -34,7 +34,14 @@ t("每个预设的默认 voice 必须在 voices 表内", () => {
   }
 })
 
-t("托管预设至少 8 个音色（单音色等于级联空架子）", () => {
+t("保留七个 ID，Groq 切换为 Orpheus 英文音色", () => {
+  assert.equal(Object.keys(OPENAI_PRESETS).length, 7)
+  const groq = OPENAI_PRESETS['groq-playai']
+  assert.equal(groq.voice, 'autumn')
+  assert.deepEqual(groq.voices, ['autumn', 'diana', 'hannah', 'austin', 'daniel', 'troy'])
+})
+
+t("硅基、OpenRouter 与 OpenAI 预设至少 8 个音色", () => {
   const ids = ["siliconflow-cosyvoice2", "siliconflow-fish", "openrouter-openai", "openai-official"]
   for (const id of ids) {
     assert.ok(OPENAI_PRESETS[id].voices.length >= 8, "预设 " + id + " 音色不足 8 个")

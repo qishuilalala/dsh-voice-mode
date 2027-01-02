@@ -18,7 +18,7 @@
  * 只回 has* 布尔；key 不进 /presets、/config、日志。
  */
 
-import { OPENAI_PRESETS, type OpenAiPreset } from './tts-openai.ts'
+import { OPENAI_PRESETS, type OpenAiPreset, type OpenAiResponseFormat } from './tts-openai.ts'
 
 /** 「自定义（OpenAI 兼容）」不是预设：选中它表示完全用设置里的 URL/模型。 */
 export const CUSTOM_PRESET_ID = 'custom'
@@ -39,6 +39,7 @@ export interface OnlineTtsOverrides {
 }
 
 export interface OnlineTtsFileConfig {
+  responseFormat?: OpenAiResponseFormat
   baseUrl: string
   model: string
   voice: string
@@ -50,6 +51,7 @@ export interface OnlineTtsFileConfig {
 export type OnlineTtsSource = 'settings' | 'preset' | 'config' | 'none'
 
 export interface ResolvedOnlineTts {
+  responseFormat: OpenAiResponseFormat
   presetId: string
   baseUrl: string
   model: string
@@ -120,6 +122,7 @@ export function resolveOnlineTts(
   const apiKey = settingsPresetKey || settingKey || presetKey || configKey
 
   return {
+    responseFormat: config.responseFormat ?? preset?.responseFormat ?? 'mp3',
     presetId,
     baseUrl,
     model,

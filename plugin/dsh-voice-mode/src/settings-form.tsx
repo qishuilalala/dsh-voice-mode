@@ -16,6 +16,7 @@
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { t as tr, useLang, activeLocale, type TKey } from './i18n.ts'
+import { GROQ_PRESET_NAME } from './strings.ts'
 import { errorText } from './error-text.ts'
 import { edgeAllOptions, edgeCommonOptions, hostOptions, kokoroOptions, vitsOptions, voiceLangHint, type EdgeRawVoice } from './voice-labels.ts'
 import { MIMO_VOICES } from './voice-catalog.ts'
@@ -218,7 +219,7 @@ const focusVisibleCss = `
   display: inline-flex;
   align-items: center;
   width: 38px;
-  height: 22px;
+  height: 24px;
   cursor: pointer;
   user-select: none;
   flex-shrink: 0;
@@ -1951,7 +1952,7 @@ const PRESET_LABEL: Record<string, () => string> = {
   'siliconflow-fish': () => tr('presetFish'),
   'openrouter-openai': () => tr('presetOpenrouter'),
   'openai-official': () => tr('presetOpenaiOfficial'),
-  'groq-playai': () => tr('presetGroq'),
+  'groq-playai': () => GROQ_PRESET_NAME,
   'selfhosted-kokoro': () => tr('presetSelfKokoro'),
   'selfhosted-vllm': () => tr('presetSelfVllm'),
 }
@@ -2107,8 +2108,8 @@ function Row({ name, desc, children }: { name: string; desc: string; children: R
               fontSize: 10.5,
               fontWeight: 600,
               lineHeight: 1,
-              width: 17,
-              height: 17,
+              width: 24,
+              height: 24,
               padding: 0,
               borderRadius: 999,
               display: 'inline-flex',
@@ -2699,13 +2700,13 @@ export function VoiceSettingsCard({
   const runtimeBoot = React.useSyncExternalStore(subscribeRuntimeBoot, getRuntimeBoot, getRuntimeBoot)
   const [snap, setSnap] = useState(() => scope.getSnapshot())
   const [collapsed, setCollapsed] = useState(!defaultOpen) // 默认折叠，与其他设置卡一致；独立设置页（settings.section）默认展开
-  useEffect(
-    () =>
-      scope.subscribe(() => {
-        setSnap({ ...scope.getSnapshot() })
-      }),
-    [scope],
-  )
+  useEffect(() => {
+    const sync = (): void => setSnap({ ...scope.getSnapshot() })
+    const unsubscribe = scope.subscribe(sync)
+    // A first load can resolve between rendering and subscribing.
+    sync()
+    return unsubscribe
+  }, [scope])
   const value = (snap?.value ?? {}) as Record<string, unknown>
   const unavailable = snap?.status === 'unavailable' || snap?.status === 'error'
   // E1 预设：数据来自 host 单一真源；验证按钮就地跑一次合成（保存前探针）。
@@ -2753,7 +2754,7 @@ export function VoiceSettingsCard({
   const hostPresets = hostPresetState.presets
   /** 2026-11-20 重构：顶部分段状态（默认停在「朗读」——打开设置最常见目的是让它出声）。 */
   const [tab, setTab] = useState<SettingsSegment>('read')
-  const [openaiAdvOpen, setOpenaiAdvOpen] = useState(false)
+  const [openaiAdvOpen, setOpenaiAdvOpen] = useState<boolean | null>(null)
   // 折叠态摘要用：一次轮询拿到引擎就绪/错误（与 EngineStatusInline 同源）。
   const headStatus = useModelsStatus()
   /** 生效音色：设置值优先，空则回落预设音色（与 host 侧 makeEngine 的口径一致）。 */
@@ -2826,7 +2827,16 @@ export function VoiceSettingsCard({
     curPresetId !== 'custom' &&
     Object.hasOwn(hostPresets, curPresetId)
   const hasOpenaiOverrides = Boolean(String(value.openaiBaseUrl ?? '').trim() || String(value.openaiModel ?? '').trim())
-  const showOpenaiAdv = !isKnownOpenaiPreset || openaiAdvOpen || hasOpenaiOverrides
+  useEffect(() => setOpenaiAdvOpen(null), [curPresetId])
+  const showOpenaiAdv = !isKnownOpenaiPreset || (openaiAdvOpen ?? hasOpenaiOverrides)
+
+  if (snap?.status === 'loading') {
+    return (
+      <div data-dshvm-settings="card" role="status" aria-busy="true" style={{ ...cardStyle, padding: '14px 18px' }}>
+        {tr('settingsLoading')}
+      </div>
+    )
+  }
 
   if (unavailable) {
     return (
@@ -3087,7 +3097,7 @@ export function VoiceSettingsCard({
                         <button
                           type="button"
                           aria-expanded={showOpenaiAdv}
-                          onClick={() => setOpenaiAdvOpen((v) => !v)}
+                          onClick={() => setOpenaiAdvOpen(!showOpenaiAdv)}
                           style={{
                             appearance: 'none',
                             border: 'none',

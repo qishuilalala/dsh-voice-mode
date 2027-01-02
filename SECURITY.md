@@ -13,9 +13,16 @@ Please do **not** disclose vulnerability details in a public issue. Use GitHub's
 ## 范围与威胁模型 / Scope
 
 插件的 HTTP 面（`/voice-mode/*`）遵循宿主安全模型：默认仅回环访问（显式开放 LAN 时需部署侧鉴权；设置与密钥写入要求来源地址为回环）、同源与跨站请求头校验、请求体大小上限、按端点限流及会话存在性校验；在线 TTS 密钥仅以权限 0600 保存在宿主侧覆盖层文件，读取接口永不回传明文，远程合成请求禁用跨源重定向并拒绝内嵌凭据的地址；模型下载限制目标主机，主要模型文件按固定 SHA256 校验，辅助目录文件使用文件清单与本地存在性检查。权限与数据流的完整披露见 [中文使用说明](plugin/dsh-voice-mode/README.md) 的「权限、隐私与安全边界」。
-**反代部署边界**：同机反向代理下到达插件的连接源地址恒为回环，插件自身的「仅回环」判断无法区分经反代的远端用户——此时身份与访问控制由宿主/反代鉴权承担（dsh 0.3.0+ 自带鉴权；旧宿主或将宿主直接暴露到 LAN 时须自行加鉴权）。`X-Forwarded-For` 仅用于限流分桶，其首段可由客户端伪造，不作为身份凭据；不要把限流当作认证。LAN/公网暴露前请阅读插件 README 的「权限、隐私与安全边界」。
+
+**反代部署边界**　同机反代连接插件时，远端请求也可能显示为回环。开放访问前必须由宿主或反代鉴权，旧宿主无鉴权时须在反代强制登录，并阻止绕过代理直连。设置、密钥和模型写入仍按 socket 来源判断。可信代理名单只影响限流，不授予写权限。
+
+限流默认信任 `127.0.0.1`、`::1` 和 `::ffff:127.0.0.1`。可在宿主环境用 `DSHVM_TRUSTED_PROXIES=192.0.2.10,2001:db8::10` 追加实际代理 IP（逗号分隔，不支持网段）。入口代理须覆盖客户端提供的 `X-Forwarded-For` 或在右端追加真实对端 IP，每一跳都须遵守。插件仅在直连方可信时从右向左跳过可信代理，取首个合法的非可信 IP。先遇到畸形或空条目、全链可信、缺头或直连方不可信时按 socket 分桶。能直接访问回环的进程仍能自报合法 IP，限流不能替代鉴权。
+
 The plugin's HTTP surface (`/voice-mode/*`) follows the host security model: loopback by default (explicit LAN exposure requires deployment authentication; settings and secret writes require a loopback source address), same-origin and cross-site fetch checks, body-size caps, per-endpoint rate limiting, and session existence checks; online TTS API keys are stored host-side only with 0600 permissions and never returned in plaintext, and remote synthesis requests disallow redirects and reject embedded URL credentials; model downloads restrict destination hosts, with pinned SHA256 digests for primary model files and manifest/presence checks for auxiliary directories. See "Permissions, Privacy & Security" in [English Documentation](plugin/dsh-voice-mode/README.en.md) for the full disclosure.
-**Reverse-proxy boundary**: behind a same-host reverse proxy, every connection reaching the plugin comes from loopback, so the plugin's loopback-only checks cannot distinguish remote users proxied through it. Authentication and access control must come from the host / proxy (dsh 0.3.0+ ships authentication; older hosts or direct LAN exposure need their own auth). `X-Forwarded-For` is used only for rate-limit bucketing, its leftmost entry is client-controlled and it is not an identity credential; do not treat rate limiting as authentication. Read "Permissions, Privacy & Security" in the plugin README before exposing the host to a LAN or the public internet.
+
+**Reverse proxies**  A same-host proxy can make remote requests appear local. Require authentication at the host or proxy before exposing it. Enforce proxy authentication for older hosts without it and block direct access around the proxy. Settings, secret and model writes still check the socket peer. Trusting a proxy only changes rate limiting.
+
+The default trusted peers are `127.0.0.1`, `::1` and `::ffff:127.0.0.1`. To add actual proxy IPs, set a comma-separated list on the host, e.g. `DSHVM_TRUSTED_PROXIES=192.0.2.10,2001:db8::10` (no CIDRs). Each proxy must overwrite `X-Forwarded-For` with its peer IP or append that IP on the right. Only a trusted socket peer enables right-to-left parsing. The first valid untrusted IP determines the bucket. An invalid or empty entry encountered first, an all-trusted chain, a missing header or an untrusted peer falls back to the socket. Local processes can still supply arbitrary valid IPs. Rate limiting cannot authenticate users.
 
 ## 遥测与启动外联 / Telemetry & Startup Network
 

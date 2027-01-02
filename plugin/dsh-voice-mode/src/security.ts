@@ -8,9 +8,53 @@
  *    与请求目标同源；跨站浏览器请求会被预检/Origin 拒绝。
  *  - 第 4 层 滥用抑制：按会话/IP 的滑动窗口限流，防打爆 ASR/TTS 队列。
  */
+import { isIP } from 'node:net'
 import type { IncomingMessage } from 'node:http'
 
 const LOOPBACK_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
+
+/** Reject scoped addresses and canonicalize IPv6, including hex IPv4 mappings. */
+function normalizeIp(raw: string): string {
+  const ip = raw.trim()
+  if (ip.length > 45 || ip.includes('%')) return ''
+  const family = isIP(ip)
+  if (family !== 6) return family === 4 ? ip : ''
+  const canonical = new URL(`http://[${ip}]`).hostname.slice(1, -1)
+  const mapped = /^::ffff:([\da-f]+):([\da-f]+)$/.exec(canonical)
+  if (!mapped) return canonical
+  const high = parseInt(mapped[1]!, 16)
+  const low = parseInt(mapped[2]!, 16)
+  return [high >> 8, high & 255, low >> 8, low & 255].join('.')
+}
+
+/** Resolve only the rate-limit identity. Write permissions still use the socket. */
+export function resolveClient(
+  req: IncomingMessage,
+  trustedProxies: Iterable<string> = (process.env.DSHVM_TRUSTED_PROXIES ?? '').split(','),
+) {
+  const remote = normalizeIp(req.socket.remoteAddress ?? '')
+  const socketLoopback = LOOPBACK_ADDRESSES.has(remote)
+  const direct = { key: remote || 'unknown', socketLoopback, proxied: false, clientLoopback: socketLoopback }
+  const header = req.headers['x-forwarded-for']
+  if (!remote || !header) return direct
+  const trusted = new Set(LOOPBACK_ADDRESSES)
+  for (const raw of trustedProxies) {
+    const ip = normalizeIp(raw)
+    if (ip) trusted.add(ip)
+  }
+  if (!trusted.has(remote)) return direct
+  const chain = Array.isArray(header) ? header.join(',') : header
+  // Stop at the first untrusted hop without splitting an arbitrary left prefix.
+  let end = chain.length
+  while (end > 0) {
+    const start = chain.lastIndexOf(',', end - 1) + 1
+    const ip = normalizeIp(chain.slice(start, end))
+    end = start - 1
+    if (!ip) return direct
+    if (!trusted.has(ip)) return { key: ip, socketLoopback, proxied: true, clientLoopback: false }
+  }
+  return direct
+}
 
 /** 请求是否来自回环地址。 */
 export function isLoopbackRequest(req: IncomingMessage): boolean {

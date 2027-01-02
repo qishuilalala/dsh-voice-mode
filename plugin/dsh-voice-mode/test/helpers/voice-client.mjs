@@ -69,7 +69,8 @@ export async function voiceClient(stubs = {}, busOpts = {}) {
   globalThis.location={origin:'http://localhost'}
   const windowEvents=new Map()
   globalThis.window={addEventListener(k,fn){if(!windowEvents.has(k))windowEvents.set(k,new Set());windowEvents.get(k).add(fn)},removeEventListener(k,fn){windowEvents.get(k)?.delete(fn)},getSelection:()=>null}
-  globalThis.document={createElement:()=>({remove(){}}),head:{appendChild(){}},visibilityState:'visible',hidden:false,documentElement:{classList:{add(){},remove(){}}},addEventListener(){},removeEventListener(){}}
+  const documentEvents = new EventTarget()
+  globalThis.document={createElement:()=>({remove(){}}),head:{appendChild(){}},visibilityState:'visible',hidden:false,documentElement:{classList:{add(){},remove(){}}},addEventListener:documentEvents.addEventListener.bind(documentEvents),removeEventListener:documentEvents.removeEventListener.bind(documentEvents),dispatchEvent:documentEvents.dispatchEvent.bind(documentEvents)}
   globalThis.HTMLElement=class {}
   globalThis.Audio=class {constructor(){this.paused=true;audios.push(this)} async play(){this.paused=false;this.onplaying?.()} pause(){this.paused=true} removeAttribute(){} load(){} }
   globalThis.EventSource=class {
