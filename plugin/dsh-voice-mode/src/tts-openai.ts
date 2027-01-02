@@ -350,6 +350,20 @@ export function presetRequiresKey(presetId: string | null | undefined): boolean 
 const SILICONFLOW_SYSTEM_VOICES = ['alex', 'benjamin', 'charles', 'david', 'anna', 'bella', 'claire', 'diana']
 // OpenAI TTS 全量音色（一手：OpenAI API Reference create speech；marin/cedar 为 gpt-4o-mini-tts 官方推荐）。
 const OPENAI_API_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'marin', 'cedar', 'nova', 'onyx', 'sage', 'shimmer']
+// 大肥鱼 TTS 官方音色（一手：https://tts.licoai.tech/skill.md 与 GET /tts-api/v1/audio/voices，2027-01-02 核实）：
+// 4 套官方推荐 AI 娘声线（deepseek/claude/gemini2/gpt2）+ 一代兼容与特色中文音色；个人克隆 dfyclone-* 走手动输入。
+const DAFEIYU_OFFICIAL_VOICES = [
+  'deepseek',
+  'claude',
+  'gemini2',
+  'gpt2',
+  'gemini',
+  'gpt',
+  'fish-ad-xuejie',
+  'fish-wenrou-dongting-nvsheng',
+  'fish-sp-yujieyin',
+  'qwen-cute-zh',
+]
 
 export const OPENAI_PRESETS: Record<string, OpenAiPreset> = {
   'siliconflow-cosyvoice2': {
@@ -363,6 +377,14 @@ export const OPENAI_PRESETS: Record<string, OpenAiPreset> = {
     model: 'fishaudio/fish-speech-1.5',
     voice: 'fishaudio/fish-speech-1.5:anna',
     voices: SILICONFLOW_SYSTEM_VOICES.map((v) => `fishaudio/fish-speech-1.5:${v}`),
+  },
+  // 大肥鱼 TTS（一手：https://tts.licoai.tech/openapi.json 与 /skill.md）：
+  // POST /tts-api/v1/audio/speech，模型 drama-3-tts，默认音色 deepseek，支持中文内联情绪标签（[轻笑]/[叹气] 等）。
+  'dafeiyu-tts': {
+    baseUrl: 'https://tts.licoai.tech/tts-api/v1',
+    model: 'drama-3-tts',
+    voice: 'deepseek',
+    voices: [...DAFEIYU_OFFICIAL_VOICES],
   },
   // OpenRouter 官方 TTS 文档（2026-05-01 公告）：POST /api/v1/audio/speech，
   // 示例模型 slug 为带日期的 `openai/gpt-4o-mini-tts-2025-12-15`、voice `alloy`、response_format mp3。

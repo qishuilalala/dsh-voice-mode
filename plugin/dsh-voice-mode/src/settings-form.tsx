@@ -330,6 +330,7 @@ const ENGINE_DEFAULT_VOICE: Record<string, string> = {
 const PRESET_NOTE: Record<string, () => string> = {
   'siliconflow-cosyvoice2': () => tr('presetCosyNote'),
   'siliconflow-fish': () => tr('presetFishNote'),
+  'dafeiyu-tts': () => tr('presetDafeiyuNote'),
   'openrouter-openai': () => tr('presetOpenrouterNote'),
   'openai-official': () => tr('presetOpenaiOfficialNote'),
   'groq-playai': () => tr('presetGroqNote'),
@@ -1949,6 +1950,7 @@ function useModelsStatus(): ModelsStatusPayload | null {
 const PRESET_LABEL: Record<string, () => string> = {
   'siliconflow-cosyvoice2': () => tr('presetCosy'),
   'siliconflow-fish': () => tr('presetFish'),
+  'dafeiyu-tts': () => tr('presetDafeiyu'),
   'openrouter-openai': () => tr('presetOpenrouter'),
   'openai-official': () => tr('presetOpenaiOfficial'),
   'groq-playai': () => tr('presetGroq'),

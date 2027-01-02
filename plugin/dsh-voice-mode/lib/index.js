@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "1c582d5";
+globalThis.__DSHVM_BUILD_TAG__ = "748f892";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -4953,8 +4953,10 @@ var en = {
   voiceServerDefaultOption: "Server default voice",
   presetCosy: "SiliconFlow \xB7 CosyVoice2",
   presetFish: "SiliconFlow \xB7 Fish Speech 1.5",
+  presetDafeiyu: "DaFeiYu TTS \xB7 Drama 3 Chinese",
   presetCosyNote: "About $7.15 per million UTF-8 bytes, ~150ms; text goes to api.siliconflow.cn",
   presetFishNote: "About $15 per million UTF-8 bytes (billed per UTF-8 byte); text goes to api.siliconflow.cn",
+  presetDafeiyuNote: "Weekly audio-hour subscription (5-sentence free trial, ~280ms TTFB, inline Chinese emotion tags like [\u8F7B\u7B11]/[\u53F9\u6C14]); text goes to tts.licoai.tech",
   presetOpenrouter: "OpenRouter \xB7 OpenAI TTS",
   presetOpenrouterNote: "Billed through the selected model; text goes to openrouter.ai; OpenAI terms require disclosing that the voice is AI-generated",
   presetOpenaiOfficial: "OpenAI official \xB7 gpt-4o-mini-tts",
@@ -5659,6 +5661,18 @@ function presetRequiresKey(presetId) {
 }
 var SILICONFLOW_SYSTEM_VOICES2 = ["alex", "benjamin", "charles", "david", "anna", "bella", "claire", "diana"];
 var OPENAI_API_VOICES2 = ["alloy", "ash", "ballad", "coral", "echo", "fable", "marin", "cedar", "nova", "onyx", "sage", "shimmer"];
+var DAFEIYU_OFFICIAL_VOICES = [
+  "deepseek",
+  "claude",
+  "gemini2",
+  "gpt2",
+  "gemini",
+  "gpt",
+  "fish-ad-xuejie",
+  "fish-wenrou-dongting-nvsheng",
+  "fish-sp-yujieyin",
+  "qwen-cute-zh"
+];
 var OPENAI_PRESETS = {
   "siliconflow-cosyvoice2": {
     baseUrl: "https://api.siliconflow.cn/v1",
@@ -5671,6 +5685,14 @@ var OPENAI_PRESETS = {
     model: "fishaudio/fish-speech-1.5",
     voice: "fishaudio/fish-speech-1.5:anna",
     voices: SILICONFLOW_SYSTEM_VOICES2.map((v) => `fishaudio/fish-speech-1.5:${v}`)
+  },
+  // 大肥鱼 TTS（一手：https://tts.licoai.tech/openapi.json 与 /skill.md）：
+  // POST /tts-api/v1/audio/speech，模型 drama-3-tts，默认音色 deepseek，支持中文内联情绪标签（[轻笑]/[叹气] 等）。
+  "dafeiyu-tts": {
+    baseUrl: "https://tts.licoai.tech/tts-api/v1",
+    model: "drama-3-tts",
+    voice: "deepseek",
+    voices: [...DAFEIYU_OFFICIAL_VOICES]
   },
   // OpenRouter 官方 TTS 文档（2026-05-01 公告）：POST /api/v1/audio/speech，
   // 示例模型 slug 为带日期的 `openai/gpt-4o-mini-tts-2025-12-15`、voice `alloy`、response_format mp3。

@@ -459,6 +459,7 @@ test('I12/Minor: 容器嗅探排错与新容器、无填充 base64url、空白�
 
 test('UX: 云预设是否必须 key + 引擎状态只回 keyPresent 布尔', () => {
   assert.equal(presetRequiresKey('siliconflow-cosyvoice2'), true)
+  assert.equal(presetRequiresKey('dafeiyu-tts'), true)
   assert.equal(presetRequiresKey('openrouter-openai'), true)
   assert.equal(presetRequiresKey('openai-official'), true)
   assert.equal(presetRequiresKey('groq-playai'), true)

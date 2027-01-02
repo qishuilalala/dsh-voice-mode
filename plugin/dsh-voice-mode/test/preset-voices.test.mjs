@@ -35,7 +35,7 @@ t("每个预设的默认 voice 必须在 voices 表内", () => {
 })
 
 t("托管预设至少 8 个音色（单音色等于级联空架子）", () => {
-  const ids = ["siliconflow-cosyvoice2", "siliconflow-fish", "openrouter-openai", "openai-official"]
+  const ids = ["siliconflow-cosyvoice2", "siliconflow-fish", "dafeiyu-tts", "openrouter-openai", "openai-official"]
   for (const id of ids) {
     assert.ok(OPENAI_PRESETS[id].voices.length >= 8, "预设 " + id + " 音色不足 8 个")
   }

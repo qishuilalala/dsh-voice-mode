@@ -92,7 +92,7 @@ t('未知预设 id 与 custom 一样按「无预设」处理', () => {
 
 t('预设表覆盖已知平台且每个都有三项（避免选了就 400）', () => {
   const ids = Object.keys(OPENAI_PRESETS)
-  for (const id of ['siliconflow-cosyvoice2', 'siliconflow-fish', 'openrouter-openai', 'openai-official', 'groq-playai', 'selfhosted-kokoro', 'selfhosted-vllm']) {
+  for (const id of ['siliconflow-cosyvoice2', 'siliconflow-fish', 'dafeiyu-tts', 'openrouter-openai', 'openai-official', 'groq-playai', 'selfhosted-kokoro', 'selfhosted-vllm']) {
     assert.ok(ids.includes(id), `缺预设：${id}`)
   }
   for (const [id, p] of Object.entries(OPENAI_PRESETS)) {
